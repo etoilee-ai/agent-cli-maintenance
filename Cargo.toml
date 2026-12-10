@@ -1,0 +1,42 @@
+[package]
+name = "agent-cli-maintenance"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+repository = "https://github.com/etoilee-ai/agent-cli-maintenance"
+description = "Inspect, install, update and verify the Codex CLI and Claude Code selected by a host application."
+autobins = false
+include = ["Cargo.toml", "Cargo.lock", "src/**", "tests/**", "examples/**", "docs/**", "README.md", "LICENSE", "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md"]
+
+[[bin]]
+name = "agent-cli-maintenance"
+path = "src/main.rs"
+
+[workspace]
+members = ["crates/contract"]
+resolver = "3"
+
+[dependencies]
+agent-cli-contract = { version = "0.2.0", path = "crates/contract" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+semver = { version = "1", features = ["serde"] }
+tokio = { version = "1.54", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "process", "io-util", "signal"] }
+process-wrap = { version = "10.0.1", default-features = false, features = ["tokio1", "process-group", "job-object", "kill-on-drop", "creation-flags"] }
+tempfile = "3"
+sha2 = "0.10.9"
+dunce = "1.0.5"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["process"] }
+nix = { version = "0.31.1", default-features = false, features = ["signal", "fs"] }
+
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1.11"
+windows = { version = "0.62.2", features = ["Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_SystemServices"] }
+
+
+[profile.release]
+strip = true

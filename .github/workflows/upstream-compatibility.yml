@@ -1,0 +1,84 @@
+name: Upstream native compatibility
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 2 * * *'
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-compatibility-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.changed.outputs.run }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: '24' }
+      - id: changed
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/upstream_changes.mjs
+
+  native:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+        provider: [codex, claude-code]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: '24' }
+      - run: cargo build --release --locked --bin agent-cli-maintenance --example upstream_manifest
+      - name: Inspect trusted recipes and exercise real first install and native upgrade
+        shell: pwsh
+        env:
+          PROVIDER: ${{ matrix.provider }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $exe = if ($IsWindows) { '.exe' } else { '' }
+          $manifest = Join-Path $env:RUNNER_TEMP 'upstream-manifest.json'
+          & "target/release/examples/upstream_manifest$exe" | Set-Content -Encoding utf8 $manifest
+          $scratch = Join-Path $env:RUNNER_TEMP "upstream $env:PROVIDER"
+          node scripts/upstream_compat.mjs $manifest "target/release/agent-cli-maintenance$exe" $env:PROVIDER $scratch
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: upstream-${{ matrix.os }}-${{ matrix.provider }}
+          path: '${{ runner.temp }}/upstream ${{ matrix.provider }}/upstream-result.json'
+          if-no-files-found: ignore
+
+  upstream-checks:
+    if: always()
+    needs: [changes, native]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require relevant native compatibility jobs to pass
+        env:
+          DETECTION: ${{ needs.changes.result }}
+          REQUIRED: ${{ needs.changes.outputs.run }}
+          NATIVE_RESULT: ${{ needs.native.result }}
+        run: |
+          python3 - <<'PY'
+          import os
+          required = os.environ['REQUIRED']
+          expected = 'success' if required == 'true' else 'skipped'
+          if os.environ['DETECTION'] != 'success' or required not in ('true', 'false') or os.environ['NATIVE_RESULT'] != expected:
+              raise SystemExit('Required upstream compatibility checks did not pass')
+          print('Upstream compatibility gate passed')
+          PY

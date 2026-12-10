@@ -1,0 +1,638 @@
+//! Exercise the published JSON boundary in isolated native layouts.
+#![cfg(unix)]
+
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::Value;
+mod common;
+
+fn executable(path: &Path, version: &str, update: &str) {
+    fs::create_dir_all(path.parent().expect("fixture bin directory")).expect("fixture directory");
+    fs::write(path, format!("#!/bin/sh\ncase \"$1\" in\n--version) echo '{version}';;\nupdate) {update};;\n*) exit 9;;\nesac\n")).expect("write fixture program");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("make fixture executable");
+}
+
+fn invoke(home: &Path, args: &[&str], ok: bool) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_agent-cli-maintenance"))
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", home.join(".local/bin"))
+        .args(args)
+        .output()
+        .expect("run JSON client");
+    let result: Value = serde_json::from_slice(&output.stdout).expect("JSON response");
+    assert_eq!(output.status.success(), ok, "{result}");
+    for line in output
+        .stderr
+        .split(|b| *b == b'\n')
+        .filter(|line| !line.is_empty())
+    {
+        assert!(serde_json::from_slice::<Value>(line).expect("JSON progress")["phase"].is_string());
+    }
+    result
+}
+
+#[test]
+fn codex_rediscovers_the_moving_launcher_and_checks_the_callers_floor() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let root = home.join(".codex/packages/standalone");
+    fs::create_dir_all(home.join(".local/bin")).unwrap();
+    executable(
+        &root.join("releases/old/bin/codex"),
+        "codex-cli 0.169.0",
+        "cd \"$HOME/.codex/packages/standalone\" && /bin/rm current && /bin/ln -s releases/new current",
+    );
+    executable(
+        &root.join("releases/new/bin/codex"),
+        "codex-cli 0.173.0",
+        "exit 0",
+    );
+    symlink("releases/old", root.join("current")).unwrap();
+    symlink(
+        root.join("current/bin/codex"),
+        home.join(".local/bin/codex"),
+    )
+    .unwrap();
+    assert_eq!(
+        invoke(home, &["inspect", "codex"], true)["version"],
+        "0.169.0"
+    );
+    assert_eq!(
+        invoke(home, &["plan", "codex"], true)["args"],
+        serde_json::json!(["update"])
+    );
+    let updated = invoke(home, &["update", "codex"], true);
+    assert_eq!(updated["before"]["version"], "0.169.0");
+    assert_eq!(updated["after"]["installation"]["version"], "0.173.0");
+    assert_ne!(
+        updated["before"]["resolved"],
+        updated["after"]["installation"]["resolved"]
+    );
+    assert_eq!(updated["after"]["channel_status"], "unknown");
+    assert_eq!(
+        invoke(home, &["update", "codex", "--minimum", "0.174.0"], false)["after"]["meets_minimum"],
+        false
+    );
+    assert!(invoke(home, &["verify", "codex"], true)["meets_minimum"].is_null());
+    fs::remove_file(home.join(".local/bin/codex")).unwrap();
+    symlink(root.join("releases/old/bin"), home.join("pinned")).unwrap();
+    let manual = Command::new(env!("CARGO_BIN_EXE_agent-cli-maintenance"))
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", home.join("pinned"))
+        .args(["update", "codex"])
+        .output()
+        .unwrap();
+    assert!(!manual.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&manual.stdout).unwrap()["error"],
+        "manual_required"
+    );
+}
+
+#[test]
+fn claude_current_on_channel_can_still_be_below_the_hosts_floor() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let selected = home.join(".local/bin/claude");
+    let version = home.join(".local/share/claude/versions/2.1.89");
+    fs::create_dir_all(selected.parent().unwrap()).unwrap();
+    executable(&version, "2.1.89 (Claude Code)", "echo updated > ran");
+    symlink(&version, &selected).unwrap();
+    assert_eq!(
+        invoke(home, &["inspect", "claude-code"], true)["method"],
+        "native"
+    );
+    assert_eq!(
+        invoke(home, &["plan", "claude-code"], true)["plan"]["automatic"],
+        true
+    );
+    let result = invoke(
+        home,
+        &[
+            "update",
+            "claude-code",
+            "--channel-version",
+            "2.1.89",
+            "--minimum",
+            "2.2.0",
+        ],
+        false,
+    );
+    assert_eq!(result["after"]["channel_status"], "current");
+    assert_eq!(result["after"]["meets_minimum"], false);
+    assert!(home.join("ran").is_file());
+    assert_eq!(
+        invoke(
+            home,
+            &["verify", "claude-code", "--channel-version", "2.1.89"],
+            true
+        )["channel_status"],
+        "current"
+    );
+    fs::remove_file(&selected).unwrap();
+    executable(&selected, "2.1.89 (Claude Code)", "exit 9");
+    let result = invoke(home, &["update", "claude-code"], false);
+    assert_eq!(result["error"], "manual_required");
+    assert_eq!(result["plan"]["reason"], "unknown_installation");
+}
+
+#[test]
+fn competing_client_is_busy_until_the_interrupted_installer_exits() {
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let bin = home.join(".local/bin");
+    let version = home.join(".local/share/claude/versions/2.1.89");
+    fs::create_dir_all(&bin).unwrap();
+    executable(
+        &version,
+        "2.1.89 (Claude Code)",
+        "echo started > started; exec /bin/sleep 15",
+    );
+    symlink(&version, bin.join("claude")).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_agent-cli-maintenance"))
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", &bin)
+        .args(["update", "claude-code"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !home.join("started").exists() {
+        assert!(Instant::now() < deadline, "installer did not start");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        invoke(home, &["update", "claude-code"], false)["error"],
+        "busy"
+    );
+    assert!(
+        Command::new("/bin/kill")
+            .arg("-INT")
+            .arg(child.id().to_string())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let stopped = child.wait_with_output().unwrap();
+    assert!(!stopped.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&stopped.stdout).unwrap()["error"],
+        "shutdown"
+    );
+    executable(&version, "2.1.89 (Claude Code)", "exit 0");
+    assert_eq!(
+        invoke(home, &["update", "claude-code"], true)["after"]["installation"]["version"],
+        "2.1.89"
+    );
+}
+
+#[test]
+fn updater_can_repair_an_unreadable_version_but_must_verify_the_result() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let versions = home.join(".local/share/claude/versions");
+    let selected = home.join(".local/bin/claude");
+    fs::create_dir_all(selected.parent().unwrap()).unwrap();
+    let old = versions.join("broken");
+    executable(&old, "invalid", "exit 0");
+    symlink(&old, &selected).unwrap();
+    assert!(invoke(home, &["update", "claude-code"], false)["error"].is_string());
+    executable(&versions.join("fixed"), "2.1.89 (Claude Code)", "exit 0");
+    executable(
+        &old,
+        "invalid",
+        "/bin/ln -sf \"$HOME/.local/share/claude/versions/fixed\" \"$HOME/.local/bin/claude\"",
+    );
+    let report = invoke(home, &["update", "claude-code"], true);
+    assert!(report["before"].is_null());
+    assert!(
+        report["before_error"]
+            .as_str()
+            .unwrap()
+            .contains("unrecognized version")
+    );
+    assert_eq!(report["after"]["installation"]["version"], "2.1.89");
+}
+
+#[test]
+fn oversized_version_output_reports_the_cap_and_reaps_the_probe() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let bin = home.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let probe = bin.join("claude");
+    fs::write(
+        &probe,
+        "#!/bin/sh\necho $$ > \"$HOME/probe-pid\"\nprintf '%070000d' 0\nexec /bin/sleep 20\n",
+    )
+    .unwrap();
+    fs::set_permissions(&probe, fs::Permissions::from_mode(0o755)).unwrap();
+    let result = invoke(home, &["inspect", "claude-code"], false);
+    assert!(
+        result["detail"]
+            .as_str()
+            .unwrap()
+            .contains("oversized version output"),
+        "{result}"
+    );
+    let pid = fs::read_to_string(home.join("probe-pid")).unwrap();
+    assert!(
+        !Command::new("/bin/kill")
+            .args(["-0", pid.trim()])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn writable_state_directory_allows_repair_with_a_read_only_home_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let state = if cfg!(target_os = "macos") {
+        home.join("Library/Application Support")
+    } else {
+        home.join(".local/state")
+    };
+    fs::create_dir_all(&state).unwrap();
+    let version = home.join(".local/share/claude/versions/2.1.89");
+    executable(&version, "2.1.89 (Claude Code)", "exit 0");
+    fs::create_dir_all(home.join(".local/bin")).unwrap();
+    symlink(&version, home.join(".local/bin/claude")).unwrap();
+    fs::set_permissions(home, fs::Permissions::from_mode(0o555)).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_agent-cli-maintenance"))
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", home.join(".local/bin"))
+        .args(["update", "claude-code"])
+        .output()
+        .unwrap();
+    fs::set_permissions(home, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(state.join("agent-cli-maintenance/update.lock").is_file());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_homebrew_confirmation_timeout_keeps_the_recovery_detail_in_json() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let prefix = home.join(".local");
+    let bin = prefix.join("bin");
+    let version = prefix.join("Caskroom/codex/0.173.0/codex");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(version.parent().unwrap()).unwrap();
+    fs::write(
+        &version,
+        "#!/bin/sh\nif test -f \"$HOME/confirm\"; then exec /bin/sleep 30; fi\necho 'codex-cli 0.173.0'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&version, fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(&version, bin.join("codex")).unwrap();
+    let brew = bin.join("brew");
+    fs::write(
+        &brew,
+        r#"#!/bin/sh
+case "$1" in
+    update) echo 'tap could not refresh' >&2; exit 1;;
+    info) : > "$HOME/confirm"; echo '{"casks":[{"token":"codex","version":"0.174.0"}]}';;
+    upgrade) : > "$HOME/upgraded";;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(brew, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let response = invoke(home, &["update", "codex"], false);
+    assert_eq!(response["error"], "timed_out");
+    let detail = response["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("tap could not refresh") && detail.contains("brew update"),
+        "{detail}"
+    );
+    assert!(!home.join("upgraded").exists());
+}
+
+#[test]
+fn a_plan_for_a_different_copy_cannot_start_the_updater() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let versions = home.join(".local/share/claude/versions");
+    let bin = home.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let launcher = bin.join("claude");
+    for name in ["a", "b"] {
+        executable(
+            &versions.join(name),
+            "2.1.89 (Claude Code)",
+            &format!("echo ran > \"$HOME/{name}-ran\""),
+        );
+    }
+    symlink(versions.join("a"), &launcher).unwrap();
+    let first = invoke(home, &["plan", "claude-code"], true);
+    let key = first["target_key"]
+        .as_str()
+        .expect("automatic plan must bind the selected copy");
+    fs::remove_file(&launcher).unwrap();
+    symlink(versions.join("b"), &launcher).unwrap();
+    assert_eq!(
+        invoke(
+            home,
+            &["update", "claude-code", "--expect-target", key],
+            false
+        )["error"],
+        "target_changed"
+    );
+    assert!(!home.join("a-ran").exists() && !home.join("b-ran").exists());
+    let second = invoke(home, &["plan", "claude-code"], true);
+    let key = second["target_key"].as_str().unwrap();
+    invoke(
+        home,
+        &["update", "claude-code", "--expect-target", key],
+        true,
+    );
+    assert!(!home.join("a-ran").exists() && home.join("b-ran").is_file());
+}
+
+#[test]
+fn updating_a_different_copy_leaves_the_selected_copy_behind_its_channel() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let versions = home.join(".local/share/claude/versions");
+    let bin = home.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    executable(
+        &versions.join("selected"),
+        "2.1.89 (Claude Code)",
+        "/bin/ln -sf \"$HOME/.local/share/claude/versions/latest\" \"$HOME/other\"",
+    );
+    executable(
+        &versions.join("other-old"),
+        "2.1.89 (Claude Code)",
+        "exit 0",
+    );
+    executable(&versions.join("latest"), "2.1.90 (Claude Code)", "exit 0");
+    symlink(versions.join("selected"), bin.join("claude")).unwrap();
+    symlink(versions.join("other-old"), home.join("other")).unwrap();
+    let plan = invoke(home, &["plan", "claude-code"], true);
+    let updated = invoke(
+        home,
+        &[
+            "update",
+            "claude-code",
+            "--expect-target",
+            plan["target_key"].as_str().unwrap(),
+            "--minimum",
+            "2.1.89",
+            "--channel-version",
+            "2.1.90",
+        ],
+        false,
+    );
+    assert_eq!(
+        updated["after"]["installation"]["version"], "2.1.89",
+        "{updated}"
+    );
+    assert_eq!(updated["after"]["channel_status"], "behind");
+    assert_eq!(updated["after"]["meets_minimum"], true);
+    assert_eq!(
+        Command::new(home.join("other"))
+            .arg("--version")
+            .output()
+            .unwrap()
+            .stdout,
+        b"2.1.90 (Claude Code)\n"
+    );
+}
+
+#[test]
+fn permission_denied_starting_the_manager_can_be_repaired_and_retried() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let bin = home.join(".local/bin");
+    let package = home.join(".local/lib/node_modules/@openai/codex");
+    let entry = package.join("bin/codex.js");
+    fs::create_dir_all(&bin).unwrap();
+    let payload = package.join("vendor/x86_64-unknown-linux-musl/bin/codex");
+    fs::create_dir_all(payload.parent().unwrap()).unwrap();
+    executable(&home.join("available"), "codex-cli 0.173.0", "exit 9");
+    fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    fs::write(
+        &entry,
+        r#"#!/bin/sh
+exec "$HOME/.local/lib/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/bin/codex" "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&entry, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"name":"@openai/codex","bin":{"codex":"bin/codex.js"}}"#,
+    )
+    .unwrap();
+    symlink(&entry, bin.join("codex")).unwrap();
+    let manager = bin.join("npm");
+    fs::write(&manager, r#"#!/bin/sh
+set -e
+/bin/cp "$HOME/available" "$HOME/.local/lib/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/bin/codex"
+echo ran > "$HOME/manager-ran"
+"#).unwrap();
+    // The manager passes discovery, but its interpreter cannot be executed until repaired.
+    let interpreter = home.join("manager-shell");
+    fs::copy(common::fixture_binary(), &interpreter).unwrap();
+    fs::set_permissions(&interpreter, fs::Permissions::from_mode(0o644)).unwrap();
+    let script = fs::read_to_string(&manager).unwrap().replacen(
+        "#!/bin/sh",
+        &format!("#!{}", interpreter.display()),
+        1,
+    );
+    fs::write(&manager, script).unwrap();
+    fs::set_permissions(&manager, fs::Permissions::from_mode(0o755)).unwrap();
+    let plan = invoke(home, &["plan", "codex"], true);
+    let key = plan["target_key"].as_str().unwrap();
+    let failed = invoke(home, &["update", "codex", "--expect-target", key], false);
+    assert!(
+        failed["detail"]
+            .as_str()
+            .unwrap()
+            .to_lowercase()
+            .contains("permission denied"),
+        "{failed}"
+    );
+    assert!(!home.join("manager-ran").exists());
+    fs::set_permissions(&interpreter, fs::Permissions::from_mode(0o755)).unwrap();
+    let retry = invoke(home, &["plan", "codex"], true);
+    let repaired = invoke(
+        home,
+        &[
+            "update",
+            "codex",
+            "--expect-target",
+            retry["target_key"].as_str().unwrap(),
+        ],
+        true,
+    );
+    assert!(repaired["before"].is_null() && repaired["before_error"].is_string());
+    assert_eq!(repaired["after"]["installation"]["version"], "0.173.0");
+    assert!(home.join("manager-ran").is_file());
+}
+
+#[test]
+fn a_launcher_redirected_by_the_version_probe_is_rechecked_before_updating() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let versions = home.join(".local/share/claude/versions");
+    let bin = home.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let launcher = bin.join("claude");
+    let first = versions.join("a");
+    executable(
+        &versions.join("b"),
+        "2.1.89 (Claude Code)",
+        "echo ran > \"$HOME/b-ran\"",
+    );
+    fs::write(
+        &first,
+        r#"#!/bin/sh
+case "$1" in
+--version) /bin/ln -sf "$HOME/.local/share/claude/versions/b" "$HOME/.local/bin/claude"; echo '2.1.89 (Claude Code)';;
+update) echo ran > "$HOME/a-ran";;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&first, fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(first, &launcher).unwrap();
+    let plan = invoke(home, &["plan", "claude-code"], true);
+    let key = plan["target_key"].as_str().unwrap();
+    let result = invoke(
+        home,
+        &["update", "claude-code", "--expect-target", key],
+        false,
+    );
+    assert_eq!(result["error"], "target_changed");
+    assert_eq!(fs::read_link(launcher).unwrap(), versions.join("b"));
+    assert!(!home.join("a-ran").exists() && !home.join("b-ran").exists());
+}
+
+#[test]
+fn non_unicode_environment_still_returns_a_json_error() {
+    use std::os::unix::ffi::OsStringExt;
+    let result = Command::new(env!("CARGO_BIN_EXE_agent-cli-maintenance"))
+        .env("PATH", std::ffi::OsString::from_vec(vec![0xff]))
+        .args(["plan", "codex"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()["error"],
+        "failed"
+    );
+}
+
+#[test]
+fn verify_rejects_a_launcher_that_moves_during_the_version_probe() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let versions = home.join(".local/share/claude/versions");
+    let launcher = home.join(".local/bin/claude");
+    fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+    executable(&versions.join("old"), "2.1.89 (Claude Code)", "exit 0");
+    fs::write(
+        versions.join("new"),
+        r#"#!/bin/sh
+/bin/ln -sf "$HOME/.local/share/claude/versions/old" "$HOME/.local/bin/claude"
+echo '2.1.90 (Claude Code)'
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(versions.join("new"), fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(versions.join("new"), &launcher).unwrap();
+    let result = invoke(
+        home,
+        &["verify", "claude-code", "--minimum", "2.1.90"],
+        false,
+    );
+    assert_eq!(result["error"], "target_changed");
+    assert_eq!(
+        launcher.canonicalize().unwrap(),
+        versions.join("old").canonicalize().unwrap()
+    );
+}
+
+#[test]
+fn inspect_rejects_same_path_executable_replacement() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let cli = home.join(".local/bin/claude");
+    fs::create_dir_all(cli.parent().unwrap()).unwrap();
+    fs::write(
+        &cli,
+        "#!/bin/sh\n/bin/mv \"$HOME/replacement\" \"$0\"\necho '2.1.90 (Claude Code)'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
+    executable(&home.join("replacement"), "2.1.89 (Claude Code)", "exit 0");
+    assert_eq!(
+        invoke(home, &["inspect", "claude-code"], false)["error"],
+        "target_changed"
+    );
+}
+
+#[test]
+fn update_rejects_payload_replacement_during_final_verification() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let package = home.join(".local/lib/node_modules/@openai/codex");
+    let entry = package.join("bin/codex.js");
+    let payload = package.join("vendor/x86_64-unknown-linux-musl/bin/codex");
+    let bin = home.join(".local/bin");
+    fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    fs::create_dir_all(payload.parent().unwrap()).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(&payload, "original payload").unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"name":"@openai/codex","bin":{"codex":"bin/codex.js"}}"#,
+    )
+    .unwrap();
+    fs::write(&entry, r#"#!/bin/sh
+if test -f "$HOME/updated"; then
+  echo 'different payload' > "$HOME/.local/lib/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/bin/codex"
+fi
+echo 'codex-cli 0.174.0'
+"#).unwrap();
+    fs::set_permissions(&entry, fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(&entry, bin.join("codex")).unwrap();
+    fs::write(bin.join("npm"), "#!/bin/sh\n: > \"$HOME/updated\"\n").unwrap();
+    fs::set_permissions(bin.join("npm"), fs::Permissions::from_mode(0o755)).unwrap();
+    let plan = invoke(home, &["plan", "codex"], true);
+    let result = invoke(
+        home,
+        &[
+            "update",
+            "codex",
+            "--expect-target",
+            plan["target_key"].as_str().unwrap(),
+        ],
+        false,
+    );
+    assert_eq!(result["error"], "target_changed");
+    assert!(home.join("updated").exists());
+}

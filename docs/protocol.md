@@ -1,0 +1,88 @@
+# JSON protocol version 2
+
+Run `agent-cli-maintenance --version` to read `{"name":"agent-cli-maintenance","version":"0.2.0","protocol_version":2}`. The package version changes with releases; protocol version 2 describes the shapes below. `--help` returns `usage` and the supported `agents` array. These metadata operations do not discover a provider or run an installer.
+
+For provider operations, use `agent-cli-maintenance OPERATION AGENT [OPTIONS]`. AGENT is `codex` or `claude-code`. Options are separate argument/value pairs; duplicates, unknown options and incomplete pairs fail. Pass arguments as an array rather than constructing a shell command.
+
+Every normal return writes one JSON object and newline to stdout. Exit 0 means the requested operation succeeded; exit 1 means an error, a login that did not authenticate, or unmet version requirements. A signal or forced termination can prevent any response. Consumers must tolerate unknown object fields and must not parse human-readable `detail` text as a machine code. Changes to existing field meanings or removal of fields require a protocol version change.
+
+## Operations and results
+
+| Operation | Options | Result |
+| --- | --- | --- |
+| `inspect` | None | An inspection: `executable`, `resolved`, `version`, `method`. |
+| `plan` | None | `plan`, `program`, `args`, `executable`, `remove_env`, `target_key`. |
+| `update` | `--expect-target KEY`, `--minimum VERSION`, `--channel-version VERSION` | `before` inspection or null, optional `before_error`, and `after` verification. |
+| `verify` | `--minimum VERSION`, `--channel-version VERSION` | A verification object. |
+| `install-plan` | None | `action`, `publisher`, `source`, `location`, `detail`. |
+| `install` | `--minimum VERSION`, `--channel-version VERSION` | `after` verification and `authentication`. |
+| `auth-status`, `login` | None | `authentication`: `authenticated`, `required` or `unknown`. |
+
+Versions use SemVer. `executable` is the selected launcher; `resolved` is its canonical target at inspection. `method` is `npm`, `homebrew`, `native`, `winget`, or null if no updater was identified. Version probes recheck the selected launcher, file identity and known provider payloads before reporting success.
+
+An automatic plan has `plan.automatic: true`, normally `plan.reason: null`, and an updater command. `target_key` is an opaque equality precondition; retain it unchanged only until execution and request a fresh plan after `target_changed`. It is not a signature or an authorization token. `plan.automatic` can be true while `target_key` is null if identity binding failed; callers requiring target-bound updates must require both. `args` are literal updater arguments, while `plan.commands[].command` is display/recovery text quoted for a Unix shell or PowerShell. Hosts should invoke `update`, not execute that display text.
+
+Manual reasons are `unknown_installation`, `custom_path`, `missing_manager`, `unsupported` and `requires_elevation`. A successful `plan` command means a decision was produced, including manual decisions.
+
+First-install actions are `install`, `ready`, `update`, `repair`, `unsupported` and `busy`. A plan does not perform installation. Installer phases are `downloading`, `installing` and `verifying`, reported through the progress callback or stderr events rather than installation-plan fields. The library does not encode application-specific admission rules or operation identifiers.
+
+## Migrating to protocol 2
+
+Use the `agent-cli-maintenance` executable and the `AGENT_CLI_CODEX_PATH` / `AGENT_CLI_CLAUDE_PATH` overrides. Earlier command names and override variables have no compatibility aliases. First-install plans no longer contain the reserved `phase` and `operation` fields or host-policy enum values. Keep application-specific policies and progress state in your host model. Rust callers use `CliProbeError` through `Error::Probe`; unconfirmed owned work reports `WORK_EXIT_UNCONFIRMED`.
+
+The maintenance lock uses an `agent-cli-maintenance` directory under the OS user-state root. Earlier state directories are not read or migrated. Stop earlier maintenance processes before upgrading: processes using different lock namespaces do not serialize each other. See [Rust embedding](rust.md) for state locations and lifetime requirements.
+
+## Verification and unmet requirements
+
+Example success:
+
+```json
+{
+  "installation": {
+    "executable": "/home/example/.local/bin/codex",
+    "resolved": "/home/example/.codex/packages/standalone/releases/example/bin/codex",
+    "version": "0.174.0",
+    "method": "native"
+  },
+  "minimum": "0.173.0",
+  "meets_minimum": true,
+  "channel_version": null,
+  "channel_status": "unknown"
+}
+```
+
+`minimum` and `meets_minimum` are null when the caller omits `--minimum`. The library has no default version floor. Minimum-version and authorization policies belong to the caller. Channel status is `unknown`, `current`, `behind` or `ahead`; the channel tip comes from `--channel-version`, not a network lookup. Success requires `meets_minimum != false` and `channel_status != "behind"`. Being ahead of the channel is accepted.
+
+If the installed CLI is below the floor, `verify` returns the same shape with `meets_minimum: false` and exit 1. If installation/update completed but verification requirements were unmet, `update` returns its normal `before`/`after` shape with exit 1. A first install that fails its verification returns `verification_failed`. `auth-status` may return `required` or `unknown` with exit 0 because the status read succeeded; `login` returns exit 0 only for `authenticated`.
+
+## Structured errors and recovery
+
+Example failure:
+
+```json
+{"error":"target_changed","detail":"CLI selection changed; request a new plan or verification"}
+```
+
+| `error` | Host recovery |
+| --- | --- |
+| `target_changed` | Rediscover, obtain a new target key and apply the caller's authorization policy before retrying. Do not reuse the old key. |
+| `manual_required` | Show the included `plan` and offer the appropriate provider/package-manager recovery. |
+| `busy` | Wait for the current maintenance operation to finish; prevent conflicting CLI work. |
+| `shutdown` | Wait for owned work to stop. `WORK_EXIT_UNCONFIRMED` in `detail` means cleanup was not confirmed; do not assume it is safe to retry. |
+| `timed_out` | The deadline expired. Inspect the installation before another attempt; preserve any Homebrew recovery guidance in `detail`. |
+| `installer_failed` | Show the bounded installer diagnostic and inspect the resulting installation. Failure can leave partial upstream changes. |
+| `integrity_failed` | The bootstrap differs from the reviewed SHA-256 pin. Use manual official installation or a reviewed library update; never bypass the check. |
+| `plan_changed` | Inspect the included first-install `plan` and follow its new action. |
+| `verification_failed` | Inspect the installed CLI and repair the selected copy or required version. |
+| `manual_login` | Offer the official terminal login command in `detail`, then recheck `auth-status`. |
+| `failed` | Argument, environment, I/O, version-format or other failure. Display `detail`; correct the cause before retrying. |
+
+Authentication commands intentionally do not return raw provider output. Installer error diagnostics may contain local paths or package-manager output; redact them before sharing a bug report.
+
+On Unix, independently terminating an authentication child with any signal returns `failed`; `shutdown` is reserved for actual host or operation cancellation. A signal-killed probe is not a successful status read and cannot be reported as `required` or `unknown` with exit 0. A completed authentication result remains valid if a signal arrives only after the work completes.
+
+## Progress and cancellation
+
+During updates, stderr carries newline-delimited `{"phase":"inspect"}`, `{"phase":"update"}` and `{"phase":"verify"}` events. Installation uses `downloading`, `installing` and `verifying`. Events indicate progress, not success. Terminal login may also stream the provider's plain text directly to the terminal, so stderr is not universally a JSON-only channel.
+
+Unix SIGINT and SIGTERM cancel owned work and produce a `shutdown` response after cleanup when confirmation succeeds. Windows console Ctrl-C supports cancellation; forced termination is not graceful. A timeout is bounded process ownership, not transactional rollback. See [the ownership design](design.md).

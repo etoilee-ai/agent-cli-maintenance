@@ -1,0 +1,568 @@
+//! Public JSON and blocking-library regressions shared by macOS and Windows.
+mod common;
+use agent_cli_maintenance::{HostEnv, providers};
+use serde_json::Value;
+use std::{fs, path::Path, process::Command};
+
+fn host(home: &Path, agent: &str) -> HostEnv {
+    let cli = home.join(if cfg!(windows) {
+        format!("{agent}.exe")
+    } else {
+        agent.into()
+    });
+    fs::copy(common::fixture_binary(), &cli).unwrap();
+    let key = if agent == "codex" {
+        "AGENT_CLI_CODEX_PATH"
+    } else {
+        "AGENT_CLI_CLAUDE_PATH"
+    };
+    HostEnv {
+        home: home.into(),
+        vars: [
+            (key.into(), cli.to_string_lossy().into_owned()),
+            ("MAINTENANCE_FIXTURE_AGENT".into(), agent.into()),
+        ]
+        .into(),
+    }
+}
+
+fn command(host: &HostEnv) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_agent-cli-maintenance"));
+    command
+        .env_clear()
+        .envs(&host.vars)
+        .env("HOME", &host.home)
+        .env("USERPROFILE", &host.home);
+    command
+}
+
+fn invoke(host: &HostEnv, operation: &str, agent: &str, ok: bool) -> Value {
+    let output = command(host).args([operation, agent]).output().unwrap();
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output.status.success(), ok, "{value}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("private-marker"));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("private-marker"));
+    value
+}
+
+#[test]
+fn version_requirements_belong_to_the_caller() {
+    use agent_cli_maintenance::{Requirements, Version, verify};
+
+    for (agent, id, target) in [
+        ("codex", "codex", providers::CODEX),
+        ("claude", "claude-code", providers::CLAUDE_CODE),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut host = host(temp.path(), agent);
+        // A version below the former provider floor still passes without caller requirements.
+        host.vars
+            .insert("MAINTENANCE_FIXTURE_VERSION".into(), "0.1.0".into());
+        let result = verify(&host, target, &Requirements::default()).unwrap();
+        assert!(result.minimum.is_none());
+        assert!(result.meets_minimum.is_none());
+        assert!(result.satisfies_requirements());
+        let json = invoke(&host, "verify", id, true);
+        assert!(json["minimum"].is_null());
+        assert!(json["meets_minimum"].is_null());
+        assert_eq!(invoke(&host, "install-plan", id, true)["action"], "ready");
+        let installed = invoke(&host, "install", id, true);
+        assert!(installed["after"]["minimum"].is_null());
+        assert!(installed["after"]["meets_minimum"].is_null());
+
+        for (minimum, satisfied) in [("0.0.1", true), ("9.0.0", false)] {
+            let result = verify(
+                &host,
+                target,
+                &Requirements {
+                    minimum: Some(Version::parse(minimum).unwrap()),
+                    ..Requirements::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(result.meets_minimum, Some(satisfied));
+            assert_eq!(result.satisfies_requirements(), satisfied);
+            let output = command(&host)
+                .args(["verify", id, "--minimum", minimum])
+                .output()
+                .unwrap();
+            let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(output.status.success(), satisfied, "{json}");
+            assert_eq!(json["minimum"], minimum);
+            assert_eq!(json["meets_minimum"], satisfied);
+        }
+        let output = command(&host)
+            .args(["verify", id, "--channel-version", "9.0.0"])
+            .output()
+            .unwrap();
+        let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(!output.status.success(), "{json}");
+        assert!(json["minimum"].is_null());
+        assert_eq!(json["channel_status"], "behind");
+    }
+}
+
+#[test]
+fn native_login_rechecks_status_and_reuses_authentication_for_both_providers() {
+    for (agent, id) in [("codex", "codex"), ("claude", "claude-code")] {
+        let temp = tempfile::tempdir().unwrap();
+        let host = host(temp.path(), agent);
+        assert_eq!(
+            invoke(&host, "auth-status", id, true)["authentication"],
+            "required"
+        );
+        for _ in 0..2 {
+            assert_eq!(
+                invoke(&host, "login", id, true)["authentication"],
+                "authenticated"
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(temp.path().join("logins")).unwrap(),
+            "attempt\n"
+        );
+    }
+}
+
+#[test]
+fn unknown_and_failed_native_login_never_expose_provider_output() {
+    for mode in ["unknown", "login-fails"] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut host = host(temp.path(), "claude");
+        host.vars
+            .insert("MAINTENANCE_FIXTURE_MODE".into(), mode.into());
+        assert_eq!(
+            invoke(&host, "login", "claude-code", false)["error"],
+            "manual_login"
+        );
+        assert_eq!(temp.path().join("logins").exists(), mode == "login-fails");
+    }
+}
+
+#[test]
+fn host_environment_and_home_are_used_by_version_probes() {
+    if std::env::var_os("MAINTENANCE_ENV_TEST_CHILD").is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "host_environment_and_home_are_used_by_version_probes",
+                "--nocapture",
+            ])
+            .env("MAINTENANCE_ENV_TEST_CHILD", "1")
+            .env("MAINTENANCE_AMBIENT_SECRET", "must-not-reach-the-provider")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let mut host = host(temp.path(), "codex");
+    host.vars
+        .insert("MAINTENANCE_FIXTURE_MODE".into(), "environment".into());
+    host.vars.insert(
+        "MAINTENANCE_FIXTURE_HOME".into(),
+        temp.path().to_string_lossy().into_owned(),
+    );
+    // These supplied values must be normalized to HostEnv.home, just as for installation/login.
+    host.vars.insert("HOME".into(), "incorrect-home".into());
+    host.vars
+        .insert("USERPROFILE".into(), "incorrect-profile".into());
+    assert_eq!(
+        agent_cli_maintenance::inspect(&host, providers::CODEX)
+            .unwrap()
+            .version
+            .to_string(),
+        "0.174.0"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn blocking_apis_work_via_spawn_blocking() {
+    let temp = tempfile::tempdir().unwrap();
+    let host = host(temp.path(), "codex");
+    let inspected = tokio::task::spawn_blocking(move || {
+        agent_cli_maintenance::inspect(&host, providers::CODEX)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(inspected.version.to_string(), "0.174.0");
+}
+
+fn native_claude(home: &Path) -> HostEnv {
+    let name = if cfg!(windows) {
+        "claude.exe"
+    } else {
+        "claude"
+    };
+    let bin = home.join(".local/bin");
+    let versions = home.join(".local/share/claude/versions");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&versions).unwrap();
+    #[cfg(unix)]
+    {
+        fs::copy(common::fixture_binary(), versions.join("fixture")).unwrap();
+        std::os::unix::fs::symlink(versions.join("fixture"), bin.join(name)).unwrap();
+    }
+    #[cfg(windows)]
+    fs::copy(common::fixture_binary(), bin.join(name)).unwrap();
+    HostEnv {
+        home: home.into(),
+        vars: [("PATH".into(), bin.to_string_lossy().into_owned())].into(),
+    }
+}
+
+#[test]
+fn native_guarded_update_and_minimum_verification_use_the_selected_installation() {
+    let temp = tempfile::tempdir().unwrap();
+    let host = native_claude(temp.path());
+    let plan = invoke(&host, "plan", "claude-code", true);
+    assert_eq!(plan["plan"]["automatic"], true);
+    let output = command(&host)
+        .args(["update", "claude-code", "--expect-target", "stale-key"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["error"],
+        "target_changed"
+    );
+    assert!(!temp.path().join("updated").exists());
+    let output = command(&host)
+        .args(["verify", "claude-code", "--minimum", "2.1.90"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["meets_minimum"],
+        false
+    );
+    let output = command(&host)
+        .args([
+            "update",
+            "claude-code",
+            "--expect-target",
+            plan["target_key"].as_str().unwrap(),
+            "--minimum",
+            "2.1.90",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["after"]["installation"]["version"],
+        "2.1.90"
+    );
+}
+
+/// Even a failing regression must clean up its fixture tree instead of leaking local processes.
+#[cfg(unix)]
+struct ClientGuard {
+    child: Option<std::process::Child>,
+    home: std::path::PathBuf,
+    confirmed: bool,
+}
+
+#[cfg(unix)]
+impl Drop for ClientGuard {
+    fn drop(&mut self) {
+        if !self.confirmed
+            && let Ok(pid) = fs::read_to_string(self.home.join("updater-pid"))
+            && let Ok(pid) = pid.parse::<i32>()
+        {
+            let _ = nix::sys::signal::killpg(
+                nix::unistd::Pid::from_raw(pid),
+                nix::sys::signal::Signal::SIGKILL,
+            );
+        }
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn sigterm_cleans_up_the_owned_update_tree_before_releasing_the_lock() {
+    use nix::{
+        sys::signal::{Signal, kill},
+        unistd::Pid,
+    };
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+    for (operation, mode, provider_signal, expected_error) in [
+        ("update", "hold", None, "shutdown"),
+        ("update", "hold-final-probe", None, "shutdown"),
+        ("inspect", "hold-probe", None, "shutdown"),
+        ("verify", "hold-probe", None, "shutdown"),
+        ("install-plan", "hold-probe", None, "shutdown"),
+        ("install", "hold-probe", None, "shutdown"),
+        ("install", "hold-status", None, "shutdown"),
+        ("auth-status", "hold-status", None, "shutdown"),
+        ("login", "hold-login", None, "shutdown"),
+        (
+            "auth-status",
+            "hold-status",
+            Some(Signal::SIGTERM),
+            "failed",
+        ),
+        (
+            "auth-status",
+            "hold-status",
+            Some(Signal::SIGKILL),
+            "failed",
+        ),
+        ("install", "hold-status", Some(Signal::SIGTERM), "failed"),
+        ("login", "hold-login", Some(Signal::SIGTERM), "failed"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut host = native_claude(temp.path());
+        host.vars
+            .insert("MAINTENANCE_FIXTURE_MODE".into(), mode.into());
+        let child = command(&host)
+            .args([operation, "claude-code"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut client = ClientGuard {
+            child: Some(child),
+            home: temp.path().into(),
+            confirmed: false,
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !temp.path().join("tree-ready").exists() {
+            assert!(Instant::now() < deadline, "updater failed to start");
+            thread::sleep(Duration::from_millis(10));
+        }
+        if ["update", "install", "login"].contains(&operation) {
+            assert_eq!(
+                invoke(&host, "update", "claude-code", false)["error"],
+                "busy"
+            );
+        }
+        let pid = if provider_signal.is_some() {
+            fs::read_to_string(temp.path().join("updater-pid"))
+                .unwrap()
+                .parse()
+                .unwrap()
+        } else {
+            client.child.as_ref().unwrap().id() as i32
+        };
+        kill(
+            Pid::from_raw(pid),
+            provider_signal.unwrap_or(Signal::SIGTERM),
+        )
+        .unwrap();
+        while client.child.as_mut().unwrap().try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "SIGTERM cleanup did not finish");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let output = client.child.take().unwrap().wait_with_output().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap()["error"],
+            expected_error
+        );
+        for file in ["updater-pid", "helper-pid"] {
+            let pid = fs::read_to_string(temp.path().join(file))
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert_eq!(
+                kill(Pid::from_raw(pid), None),
+                Err(nix::errno::Errno::ESRCH)
+            );
+        }
+        client.confirmed = true;
+        host.vars.remove("MAINTENANCE_FIXTURE_MODE");
+        invoke(&host, "update", "claude-code", true);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn sigterm_during_synchronous_progress_is_retained_between_phases() {
+    use agent_cli_maintenance::{Error, Phase, Requirements, shutdown::ShutdownError};
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+    if let Some(stage) = std::env::var_os("MAINTENANCE_PHASE_STAGE") {
+        let home = std::path::PathBuf::from(std::env::var_os("MAINTENANCE_PHASE_HOME").unwrap());
+        let host = HostEnv {
+            home: home.clone(),
+            vars: [(
+                "PATH".into(),
+                home.join(".local/bin").to_string_lossy().into_owned(),
+            )]
+            .into(),
+        };
+        let pause = || {
+            fs::write(home.join("phase-ready"), "ready").unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !home.join("resume").exists() {
+                assert!(
+                    Instant::now() < deadline,
+                    "progress callback was not released"
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let result = if stage == "install-verifying" {
+            agent_cli_maintenance::install(
+                &host,
+                providers::CLAUDE_CODE,
+                &Requirements::default(),
+                true,
+                |phase| {
+                    if phase == agent_cli_maintenance::CliInstallPhase::Verifying {
+                        pause();
+                    }
+                },
+            )
+            .map(|_| ())
+        } else {
+            agent_cli_maintenance::update(
+                &host,
+                providers::CLAUDE_CODE,
+                &Requirements::default(),
+                true,
+                |phase| {
+                    let current = match phase {
+                        Phase::Inspect => "inspect",
+                        Phase::Update => "update",
+                        Phase::Verify => "verify",
+                    };
+                    if stage == current {
+                        pause();
+                    }
+                },
+            )
+            .map(|_| ())
+        };
+        assert!(
+            matches!(result, Err(Error::Shutdown(ShutdownError::Stopping))),
+            "{result:?}"
+        );
+        assert_eq!(home.join("updated").exists(), stage == "verify");
+        return;
+    }
+    for stage in ["inspect", "update", "verify", "install-verifying"] {
+        let temp = tempfile::tempdir().unwrap();
+        native_claude(temp.path());
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "sigterm_during_synchronous_progress_is_retained_between_phases",
+                "--nocapture",
+            ])
+            .env("MAINTENANCE_PHASE_STAGE", stage)
+            .env("MAINTENANCE_PHASE_HOME", temp.path())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut client = ClientGuard {
+            child: Some(child),
+            home: temp.path().into(),
+            confirmed: false,
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !temp.path().join("phase-ready").exists() {
+            assert!(Instant::now() < deadline, "{stage} callback did not start");
+            thread::sleep(Duration::from_millis(5));
+        }
+        nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(client.child.as_ref().unwrap().id() as i32),
+            nix::sys::signal::Signal::SIGTERM,
+        )
+        .unwrap();
+        // The calling thread remains blocked here while the independent signal driver latches it.
+        thread::sleep(Duration::from_millis(100));
+        fs::write(temp.path().join("resume"), "resume").unwrap();
+        while client.child.as_mut().unwrap().try_wait().unwrap().is_none() {
+            assert!(
+                Instant::now() < deadline,
+                "{stage} cancellation did not return"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        let output = client.child.take().unwrap().wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "{stage}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        client.confirmed = true;
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_independently_terminated_embedded_auth_probe_does_not_close_the_host() {
+    use agent_cli_maintenance::{Error, shutdown::Shutdown};
+    use std::{
+        sync::Arc,
+        thread,
+        time::{Duration, Instant},
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let mut host = host(temp.path(), "claude");
+    host.vars
+        .insert("MAINTENANCE_FIXTURE_MODE".into(), "hold-status".into());
+    let shutdown = Arc::new(Shutdown::default());
+    let gate = shutdown.clone();
+    let worker = thread::spawn(move || {
+        agent_cli_maintenance::auth_status_with_shutdown(&host, providers::CLAUDE_CODE, &gate)
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !temp.path().join("tree-ready").exists() {
+        assert!(
+            Instant::now() < deadline,
+            "authentication probe failed to start"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    let pid = fs::read_to_string(temp.path().join("updater-pid"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(pid),
+        nix::sys::signal::Signal::SIGTERM,
+    )
+    .unwrap();
+    let result = worker.join().unwrap();
+    assert!(
+        matches!(result, Err(Error::Message(ref message)) if message.contains("authentication command terminated by signal")),
+        "{result:?}"
+    );
+    assert!(!shutdown.is_closing());
+    shutdown.wait(Instant::now()).unwrap();
+    let admission = shutdown
+        .admit()
+        .expect("the host still admits work after a child command fails");
+    admission.confirm();
+    for file in ["updater-pid", "helper-pid"] {
+        let pid = fs::read_to_string(temp.path().join(file))
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(
+            nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None),
+            Err(nix::errno::Errno::ESRCH)
+        );
+    }
+}

@@ -1,0 +1,150 @@
+//! Shared maintenance request, result and shutdown types for embedded hosts.
+pub mod shutdown;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, path::PathBuf};
+
+/// JSON protocol exposed by the standalone maintenance executable.
+pub const PROTOCOL_VERSION: u32 = 2;
+
+/// The home directory and environment the app runs in, passed down instead of read globally so
+/// tests and adapters see the same values.
+#[derive(Debug, Clone, Default)]
+pub struct HostEnv {
+    pub home: PathBuf,
+    /// On Windows, which ignores the case of environment names, the names are uppercase, so
+    /// callers ask for them in uppercase.
+    pub vars: BTreeMap<String, String>,
+}
+
+impl HostEnv {
+    pub fn var(&self, name: &str) -> Option<&str> {
+        self.vars
+            .get(name)
+            .map(String::as_str)
+            .filter(|value| !value.is_empty())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(transparent)]
+#[error("{0}")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SystemText(String);
+
+impl SystemText {
+    /// What a failed operation said.
+    pub fn of(error: &(impl std::error::Error + ?Sized)) -> Self {
+        Self(error.to_string())
+    }
+
+    /// Text another program wrote, such as its standard error or an agent's message, or a
+    /// diagnostic read back from storage.
+    pub fn verbatim(text: impl Into<String>) -> Self {
+        Self(text.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&std::io::Error> for SystemText {
+    fn from(error: &std::io::Error) -> Self {
+        Self::of(error)
+    }
+}
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct CliInstallPlan {
+    pub action: CliInstallAction,
+    pub publisher: Option<String>,
+    pub source: Option<String>,
+    pub location: Option<String>,
+    pub detail: Option<crate::SystemText>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum CliInstallAction {
+    Install,
+    Ready,
+    Update,
+    Repair,
+    Unsupported,
+    Busy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum CliInstallPhase {
+    Downloading,
+    Installing,
+    Verifying,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum CliAuthentication {
+    Authenticated,
+    Required,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct CliUpdatePlan {
+    pub automatic: bool,
+    pub reason: Option<CliUpdateReason>,
+    pub commands: Vec<CliUpdateCommand>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct CliUpdateCommand {
+    pub method: CliUpdateMethod,
+    /// A shell-quoted command for Terminal on Unix or PowerShell on Windows.
+    pub command: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum CliUpdateMethod {
+    Npm,
+    Homebrew,
+    Native,
+    Winget,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum CliUpdateReason {
+    UnknownInstallation,
+    CustomPath,
+    MissingManager,
+    Unsupported,
+    RequiresElevation,
+}
+
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum CliProbeError {
+    #[error(
+        "{program} was not found. Install the CLI or set {override_variable} to its executable."
+    )]
+    MissingCli {
+        program: String,
+        override_variable: String,
+    },
+    #[error("Could not check the {agent} CLI version: {detail}")]
+    VersionCheck { agent: String, detail: SystemText },
+    #[error(
+        "{agent} CLI did not report its version in time. Check the installation and try again."
+    )]
+    VersionTimeout { agent: String },
+    #[error("{agent} CLI --version exited with {status}. Check the installation.")]
+    VersionExited { agent: String, status: String },
+}

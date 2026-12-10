@@ -1,0 +1,261 @@
+//! Local CLI maintenance using the host application's adapter metadata and executable search.
+//!
+//! Process-running APIs are blocking. Async hosts must call them through `spawn_blocking`;
+//! calling them directly from an async task can panic when entering a nested Tokio runtime.
+//! Embedded operations should not opt into process-wide signal handlers.
+#![doc = include_str!("../docs/rust.md")]
+mod authentication;
+pub use authentication::{
+    auth_status, auth_status_interruptible, auth_status_with_shutdown, login, login_interruptible,
+};
+mod host;
+mod interrupt;
+mod runtime;
+mod selection;
+pub use agent_cli_contract::*;
+pub use host::{config_path, host_env_from_process};
+pub mod cli;
+mod cli_update_plan;
+mod cli_update_process;
+mod first_install;
+mod install_plan;
+mod planned_update;
+mod probe;
+pub mod process_child;
+pub mod providers;
+pub mod recipe;
+mod target;
+mod verification;
+#[cfg(windows)]
+mod windows_job;
+pub use target::Target;
+
+use std::{fs::File, path::PathBuf, sync::Arc};
+
+use crate::shutdown::{Shutdown, ShutdownError};
+use tokio::sync::watch;
+
+pub use cli_update_plan::{Installation, plan};
+pub use cli_update_process::Outcome;
+pub use first_install::{Install, install};
+pub use install_plan::{install_plan, install_plan_interruptible};
+pub use planned_update::{UpdatePlan, plan_update};
+pub use probe::version_output;
+pub use semver::Version;
+pub use verification::{
+    ChannelStatus, Inspection, Requirements, Verification, inspect, inspect_interruptible,
+    parse_version, verify, verify_interruptible,
+};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Shutdown(#[from] ShutdownError),
+    #[error(transparent)]
+    Probe(#[from] crate::CliProbeError),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    JoinPaths(#[from] std::env::JoinPathsError),
+    #[error("{0}")]
+    Message(String),
+    #[error("CLI selection changed; request a new plan or verification")]
+    TargetChanged,
+    #[error("another CLI update is in progress")]
+    Busy,
+    #[error("this installation requires a manual update")]
+    Manual(Box<CliUpdatePlan>),
+    #[error("{0}")]
+    ManualLogin(&'static str),
+    #[error("installer timed out")]
+    TimedOut,
+    #[error("{0}")]
+    HomebrewConfirmationTimedOut(String),
+    #[error("installer failed: {0}")]
+    Installer(String),
+    #[error("the first-install plan changed")]
+    InstallPlan(Box<crate::CliInstallPlan>),
+    #[error("the installer failed its SHA-256 integrity check")]
+    Integrity,
+    #[error("the installed CLI could not pass host verification: {0}")]
+    Verification(String),
+}
+
+/// Held from rediscovery through verification. OS locks are released on process exit.
+/// Keep the file in place so another caller cannot lock a different inode during handoff.
+pub struct Maintenance<'a> {
+    _lock: File,
+    host: &'a HostEnv,
+}
+
+fn state_directory(host: &HostEnv) -> PathBuf {
+    #[cfg(windows)]
+    let state = host
+        .var("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| host.home.join("AppData/Local"));
+    #[cfg(target_os = "macos")]
+    let state = host.home.join("Library/Application Support");
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let state = host
+        .var("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| host.home.join(".local/state"));
+    state.join("agent-cli-maintenance")
+}
+
+const LOCK_FILE: &str = "update.lock";
+
+impl<'a> Maintenance<'a> {
+    /// Advisory only: inspect an existing lock without creating state. Execution still takes
+    /// the exclusive lock and rediscovers the installation.
+    pub fn is_busy(host: &HostEnv) -> Result<bool, Error> {
+        let file = match File::open(state_directory(host).join(LOCK_FILE)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        match file.try_lock_shared() {
+            Ok(()) => Ok(false),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(true),
+            Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
+        }
+    }
+
+    pub fn acquire(host: &'a HostEnv) -> Result<Self, Error> {
+        let directory = state_directory(host);
+        std::fs::create_dir_all(&directory)?;
+        let lock = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(directory.join(LOCK_FILE))?;
+        match lock.try_lock() {
+            Ok(()) => Ok(Self { _lock: lock, host }),
+            Err(std::fs::TryLockError::WouldBlock) => Err(Error::Busy),
+            Err(std::fs::TryLockError::Error(err)) => Err(err.into()),
+        }
+    }
+
+    /// Callers coordinate conflicting CLI work, shutdown and their own capability recheck.
+    pub fn run(
+        &mut self,
+        target: Target<'_>,
+        shutdown: &Arc<Shutdown>,
+        stopping: watch::Receiver<bool>,
+    ) -> Result<Outcome, Error> {
+        let installation = plan(self.host, target);
+        if !installation.plan.automatic {
+            return Err(Error::Manual(Box::new(installation.plan)));
+        }
+        match cli_update_process::run(
+            &installation,
+            target,
+            self.host,
+            shutdown,
+            stopping,
+            false,
+            None,
+        ) {
+            Err(Error::HomebrewConfirmationTimedOut(detail)) => Ok(Outcome {
+                success: false,
+                timed_out: true,
+                detail,
+            }),
+            result => result,
+        }
+    }
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct Update {
+    pub before: Option<Inspection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_error: Option<String>,
+    pub after: Verification,
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Inspect,
+    Update,
+    Verify,
+}
+
+/// Update on explicit request, then probe through the host's normal resolver.
+/// Terminal callers can opt into Ctrl-C and Unix SIGTERM cancellation of the owned tree.
+/// With `interruptible: true`, Tokio changes signal dispositions permanently, even on error;
+/// see the crate-level Signal ownership documentation.
+pub fn update(
+    host: &HostEnv,
+    target: Target<'_>,
+    requirements: &Requirements,
+    interruptible: bool,
+    progress: impl FnMut(Phase),
+) -> Result<Update, Error> {
+    update_with_expected_target(host, target, requirements, None, interruptible, progress)
+}
+
+/// An expected key from `plan_update` must still match under the per-user maintenance lock.
+/// With `interruptible: true`, Tokio signal dispositions are not restored on return;
+/// see the crate-level Signal ownership documentation.
+pub fn update_with_expected_target(
+    host: &HostEnv,
+    target: Target<'_>,
+    requirements: &Requirements,
+    expected: Option<&str>,
+    interruptible: bool,
+    mut progress: impl FnMut(Phase),
+) -> Result<Update, Error> {
+    crate::interrupt::scope(interruptible, || {
+        let _maintenance = Maintenance::acquire(host)?;
+        progress(Phase::Inspect);
+        let installation = match expected {
+            Some(key) => planned_update::matching(host, target, key)?,
+            None => plan(host, target),
+        };
+        if !installation.plan.automatic {
+            return Err(Error::Manual(Box::new(installation.plan)));
+        }
+        let (before, before_error) = match verification::inspect_selected_interruptible(
+            host,
+            target,
+            &installation,
+            interruptible,
+        ) {
+            Ok(snapshot) => (Some(snapshot), None),
+            Err(error @ (Error::Shutdown(_) | Error::TargetChanged)) => {
+                return Err(error);
+            }
+            Err(error) => (None, Some(error.to_string())),
+        };
+        let shutdown = Arc::new(Shutdown::default());
+        let (_stop, stopping) = watch::channel(false);
+        progress(Phase::Update);
+        let outcome = cli_update_process::run(
+            &installation,
+            target,
+            host,
+            &shutdown,
+            stopping,
+            interruptible,
+            expected,
+        )?;
+        if outcome.timed_out {
+            return Err(Error::TimedOut);
+        }
+        if !outcome.success {
+            return Err(Error::Installer(outcome.detail));
+        }
+        progress(Phase::Verify);
+        Ok(Update {
+            before,
+            before_error,
+            after: verification::verify_with_interrupt(host, target, requirements, interruptible)?,
+        })
+    })
+}

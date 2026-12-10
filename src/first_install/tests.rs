@@ -1,0 +1,350 @@
+use super::*;
+use std::os::unix::fs::PermissionsExt;
+
+fn host() -> (tempfile::TempDir, HostEnv) {
+    let temp = tempfile::tempdir().expect("isolated installation home");
+    let host = HostEnv {
+        home: temp.path().into(),
+        vars: [("PATH".into(), "/usr/bin:/bin".into())].into(),
+    };
+    (temp, host)
+}
+
+fn installed_fixture() -> (tempfile::TempDir, HostEnv, std::path::PathBuf) {
+    let (temp, mut host) = host();
+    let bin = host.home.join(".local/bin");
+    std::fs::create_dir_all(&bin).expect("create isolated fixture bin directory");
+    let program = bin.join("codex");
+    host.vars.insert(
+        "AGENT_CLI_CODEX_PATH".into(),
+        program.to_string_lossy().into_owned(),
+    );
+    (temp, host, program)
+}
+
+fn recipe() -> CliFirstInstall {
+    CliFirstInstall {
+        publisher: "Test publisher",
+        url: "https://example.invalid/install.sh",
+        sha256: "invalid",
+        kind: InstallerKind::Shell,
+        unsupported_home_chars: &[],
+        args: &[],
+        env: &[],
+        remove_env: &[],
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn corrupted_installer_never_executes_and_valid_bytes_do() {
+    let (temp, host) = host();
+    let script = temp.path().join("installer.sh");
+    let bytes = b"#!/bin/sh\nprintf installed > \"$HOME/marker\"\n";
+    std::fs::write(&script, bytes).unwrap();
+    let shutdown = Arc::default();
+    let (_cancel, stopping) = watch::channel(false);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    assert!(matches!(
+        install_verified(
+            &host,
+            recipe(),
+            &script,
+            &shutdown,
+            stopping.clone(),
+            deadline,
+            &mut |_| {}
+        )
+        .await,
+        Err(Error::Integrity)
+    ));
+    assert!(!temp.path().join("marker").exists());
+    let mut trusted = recipe();
+    let digest = format!("{:x}", Sha256::digest(bytes));
+    // Keep this fixture's trust anchor local rather than adding production test URL overrides.
+    trusted.sha256 = Box::leak(digest.into_boxed_str());
+    install_verified(
+        &host,
+        trusted,
+        &script,
+        &shutdown,
+        stopping,
+        deadline,
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("marker")).unwrap(),
+        "installed"
+    );
+}
+
+#[test]
+fn planning_reuses_the_host_selected_cli_and_never_repairs_an_explicit_path_by_installing_elsewhere()
+ {
+    let (_temp, mut host) = host();
+    let adapter = crate::providers::CODEX;
+    let mut target: Target<'_> = adapter;
+    target.recipe.as_mut().unwrap().first_install = Some(recipe());
+    assert_eq!(
+        crate::install_plan(&host, target).action,
+        CliInstallAction::Install
+    );
+    host.vars.insert(
+        "AGENT_CLI_CODEX_PATH".into(),
+        host.home.join("missing").to_string_lossy().into_owned(),
+    );
+    assert_eq!(
+        crate::install_plan(&host, target).action,
+        CliInstallAction::Repair
+    );
+    host.vars.remove("AGENT_CLI_CODEX_PATH");
+    let program = host.home.join(".local/bin/codex");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    for version in ["0.174.0", "0.172.0"] {
+        std::fs::write(&program, format!("#!/bin/sh\necho 'codex-cli {version}'\n")).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            crate::install_plan(&host, target).action,
+            CliInstallAction::Ready
+        );
+    }
+}
+
+#[test]
+fn installer_success_is_not_enough_and_login_errors_are_not_called_signed_out() {
+    let (_temp, host, program) = installed_fixture();
+    let adapter = crate::providers::CODEX;
+    let mut target: Target<'_> = adapter;
+    target.recipe.as_mut().unwrap().first_install = Some(recipe());
+    let shutdown = Arc::default();
+    let mut guard = Maintenance::acquire(&host).unwrap();
+    for (status, expected) in [
+        (
+            "echo 'Not logged in' >&2; exit 1",
+            CliAuthentication::Required,
+        ),
+        (
+            "echo 'Error checking login status: config unreadable' >&2; exit 1",
+            CliAuthentication::Unknown,
+        ),
+        ("exec /bin/sleep 30", CliAuthentication::Unknown),
+        ("exit 0", CliAuthentication::Authenticated),
+    ] {
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.174.0'; else {status}; fi\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let (_cancel, stopping) = watch::channel(false);
+        let result = guard
+            .install(
+                target,
+                &Requirements::default(),
+                &shutdown,
+                stopping,
+                |_| {},
+            )
+            .unwrap();
+        assert_eq!(result.authentication, expected);
+    }
+}
+
+#[test]
+fn install_rejects_replacement_during_version_verification() {
+    let (_temp, host, program) = installed_fixture();
+    let adapter = crate::providers::CODEX;
+    let mut target: Target<'_> = adapter;
+    target.recipe.as_mut().unwrap().first_install = Some(recipe());
+    std::fs::write(
+        &program,
+        r#"#!/bin/sh
+if test -f "$0.verify"; then /bin/mv "$0.next" "$0"; fi
+echo 'codex-cli 0.174.0'
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::copy(&program, program.with_extension("next")).unwrap();
+    let result = install(&host, target, &Requirements::default(), false, |phase| {
+        if phase == CliInstallPhase::Verifying {
+            std::fs::write(program.with_extension("verify"), "").unwrap();
+        }
+    });
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("selection changed")
+    );
+}
+
+#[test]
+fn an_install_status_timeout_does_not_hide_executable_replacement() {
+    let (_temp, host, program) = installed_fixture();
+    let adapter = crate::providers::CODEX;
+    let mut target: Target<'_> = adapter;
+    target.recipe.as_mut().unwrap().first_install = Some(recipe());
+    std::fs::write(
+        &program,
+        r#"#!/bin/sh
+if test "$1" = login; then /bin/mv "$0.next" "$0"; exec /bin/sleep 30; fi
+echo 'codex-cli 0.174.0'
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::copy(&program, program.with_extension("next")).unwrap();
+    let error = install(&host, target, &Requirements::default(), false, |_| {}).unwrap_err();
+    assert!(error.to_string().contains("selection changed"));
+}
+
+#[test]
+fn first_install_can_target_an_official_native_launcher_without_a_standalone_release_tree() {
+    let (_temp, mut host) = host();
+    host.vars.insert(
+        "PATH".into(),
+        host.home.join("bin").to_string_lossy().into_owned(),
+    );
+    let adapter = crate::providers::CLAUDE_CODE;
+    let mut target: Target<'_> = adapter;
+    target.recipe.as_mut().unwrap().first_install = Some(recipe());
+    let expected = host.home.join(".local/bin/claude");
+    let plan = crate::install_plan(&host, target);
+    assert_eq!(plan.action, CliInstallAction::Install);
+    assert_eq!(plan.location.as_deref(), expected.to_str());
+    let child = commands::installer_host(&host, target, recipe(), &expected).unwrap();
+    assert_eq!(
+        child.var("CLAUDE_CONFIG_DIR"),
+        host.home.join(".claude").to_str()
+    );
+    host.vars.insert(
+        "AGENT_CLI_CLAUDE_PATH".into(),
+        host.home.join("missing").to_string_lossy().into_owned(),
+    );
+    assert_eq!(
+        crate::install_plan(&host, target).action,
+        CliInstallAction::Repair
+    );
+}
+
+#[test]
+fn a_bootstrap_with_wildcard_path_handling_is_manual_in_a_bracketed_home() {
+    let (_temp, mut host) = host();
+    host.home = host.home.join("Sam[Work]");
+    let adapter = crate::providers::CLAUDE_CODE;
+    let mut target: Target<'_> = adapter;
+    target.recipe.as_mut().unwrap().first_install = Some(CliFirstInstall {
+        unsupported_home_chars: &['[', ']', '`'],
+        ..recipe()
+    });
+    let plan = crate::install_plan(&host, target);
+    assert_eq!(plan.action, CliInstallAction::Unsupported);
+    assert!(plan.detail.unwrap().as_str().contains("wildcards"));
+}
+
+#[test]
+fn shutdown_waits_for_the_existing_installation_version_probe() {
+    use crate::shutdown::ShutdownError;
+    use std::time::Instant;
+    let (_temp, mut host, program) = installed_fixture();
+    host.vars
+        .insert("HOME".into(), host.home.to_str().unwrap().into());
+    std::fs::write(
+        &program,
+        br#"#!/bin/sh
+: > "$HOME/probing"
+while test ! -f "$HOME/release"; do /bin/sleep 0.01; done
+echo 'codex-cli 0.174.0'
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let shutdown = Arc::new(Shutdown::default());
+    let (_cancel, receiver) = watch::channel(false);
+    std::thread::scope(|scope| {
+        let install = scope.spawn(|| {
+            Maintenance::acquire(&host).unwrap().install(
+                crate::providers::CODEX,
+                &Requirements::default(),
+                &shutdown,
+                receiver,
+                |_| {},
+            )
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !host.home.join("probing").exists() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        shutdown.close();
+        assert!(shutdown.wait(Instant::now()).is_err());
+        std::fs::write(host.home.join("release"), b"").unwrap();
+        assert!(matches!(
+            install.join().unwrap(),
+            Err(Error::Shutdown(ShutdownError::Stopping))
+        ));
+        assert!(
+            shutdown
+                .wait(Instant::now() + Duration::from_secs(1))
+                .is_ok()
+        );
+    });
+}
+
+#[test]
+fn a_broken_launcher_needs_repair_before_bootstrap() {
+    let (_temp, host) = host();
+    let program = host.home.join(".local/bin/claude");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    std::fs::write(program, b"not executable").unwrap();
+    let mut target = crate::providers::CLAUDE_CODE;
+    target.cli.program = "fixture-claude";
+    target.recipe.as_mut().unwrap().first_install = Some(recipe());
+    let plan = crate::install_plan(&host, target);
+    assert_eq!(plan.action, CliInstallAction::Repair);
+}
+
+#[test]
+fn install_plan_identifies_a_broken_search_entry_and_skips_unrelated_directories() {
+    let (_temp, mut host) = host();
+    let bin = host.home.join("bin");
+    let path = bin.join("test-tool");
+    std::fs::create_dir_all(&path).unwrap();
+    host.vars
+        .insert("PATH".into(), bin.to_str().unwrap().into());
+    let mut target = crate::providers::CODEX;
+    target.cli.program = "test-tool";
+    target.recipe.as_mut().unwrap().first_install = Some(recipe());
+    assert_eq!(
+        crate::install_plan(&host, target).action,
+        CliInstallAction::Install
+    );
+    std::fs::remove_dir(&path).unwrap();
+    std::os::unix::fs::symlink("../unrelated/test-tool", &path).unwrap();
+    assert_eq!(
+        crate::install_plan(&host, target).action,
+        CliInstallAction::Install
+    );
+    std::fs::remove_file(&path).unwrap();
+    let alias = bin.join("helper");
+    std::os::unix::fs::symlink("../node_modules/@openai/codex/bin/missing", &alias).unwrap();
+    std::os::unix::fs::symlink("helper", &path).unwrap();
+    let broken_link = crate::install_plan(&host, target);
+    assert_eq!(broken_link.action, CliInstallAction::Repair);
+    assert_eq!(broken_link.location.as_deref(), path.to_str());
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, b"broken").unwrap();
+    let plan = crate::install_plan(&host, target);
+    assert_eq!(plan.action, CliInstallAction::Repair);
+    assert_eq!(plan.location.as_deref(), path.to_str());
+    assert!(
+        plan.detail
+            .unwrap()
+            .as_str()
+            .contains(path.to_str().unwrap())
+    );
+}

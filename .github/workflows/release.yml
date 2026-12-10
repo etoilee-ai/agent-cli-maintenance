@@ -1,0 +1,215 @@
+name: Build, test and package
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      publish_crates:
+        description: Publish the Rust workspace from main (also used to bootstrap the first release)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: darwin-arm64, exe: agent-cli-maintenance }
+          - { os: windows-2025, target: win32-x64, exe: agent-cli-maintenance.exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - run: cargo fmt --all -- --check
+      - run: rustfmt --edition 2024 --check tests/fixtures/cli.rs
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo test --workspace --all-features --locked
+      - run: cargo doc --workspace --all-features --no-deps --locked
+        env: { RUSTDOCFLAGS: '-D warnings' }
+      - run: cargo build --release --locked --bin agent-cli-maintenance
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: '24' }
+      - run: node --test tests/release-tools.test.mjs
+      - name: Verify interactive login and redirected output
+        if: runner.os == 'macOS'
+        run: python3 scripts/terminal_login.py target/release/agent-cli-maintenance
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.target }}
+          path: target/release/${{ matrix.exe }}
+          if-no-files-found: error
+
+  pack:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: '24' }
+      - name: Require release tags to point to merged main history
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: node scripts/check_release_source.mjs
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { path: native }
+      - run: python3 -B scripts/test_publish_crates.py
+      - run: cargo package --workspace --locked
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rust-candidates
+          path: target/package/*.crate
+          if-no-files-found: error
+      - run: node scripts/pack.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: npm-candidate
+          path: '*.tgz'
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: host-test
+          path: |
+            scripts/smoke.mjs
+            scripts/process.mjs
+            scripts/http.mjs
+            scripts/upstream_compat.mjs
+            scripts/upstream_changes.mjs
+            scripts/verify_release.mjs
+            scripts/check_release_source.mjs
+            tests/npm.test.mjs
+            tests/release-tools.test.mjs
+            examples/registry_consumer.rs
+            rust-toolchain.toml
+          include-hidden-files: false
+
+  installed-host:
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+        node: ['20', '24']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: '${{ matrix.node }}' }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: { name: npm-candidate }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: { name: host-test }
+      - name: Install tarball and run the host with a real old CLI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $candidate = (Get-ChildItem -Filter '*.tgz').FullName
+          npm install --offline --ignore-scripts --no-audit --no-fund $candidate
+          npm exec --offline -- agent-cli-maintenance plan codex
+          node --test tests/npm.test.mjs tests/release-tools.test.mjs
+          $version = (Get-Content -Raw node_modules/@etoilee-ai/agent-cli-maintenance/package.json | ConvertFrom-Json).version
+          node scripts/verify_release.mjs --npm-consumer . $version
+          $prefix = Join-Path $env:RUNNER_TEMP 'claude npm'
+          $baseline = Join-Path $env:RUNNER_TEMP 'claude-2.1.330.tgz'
+          Invoke-WebRequest 'https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.330.tgz' -OutFile $baseline
+          $digest = '290325ea48b12cc1874420d486450f79bb81870d77329c651f7fb5ed0cc7431e3414d55dd73dee14a512a905c1e7317dbcb406729a02ffcc167b9477e65b16bd'
+          if ((Get-FileHash -LiteralPath $baseline -Algorithm SHA512).Hash -ne $digest) { throw 'Unexpected baseline' }
+          npm install --global --prefix $prefix $baseline
+          node scripts/smoke.mjs $prefix $env:RUNNER_TEMP
+
+  required-checks:
+    if: always()
+    needs: [build, pack, installed-host]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every candidate validation job to pass
+        env:
+          NEEDS_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          results = json.loads(os.environ['NEEDS_RESULTS'])
+          failed = {name: job['result'] for name, job in results.items() if job['result'] != 'success'}
+          if failed:
+              raise SystemExit(f'Candidate validation failed: {failed}')
+          print('All required candidate checks passed')
+          PY
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: required-checks
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org/
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: { name: npm-candidate }
+      - name: Publish the verified tarball
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish ./*.tgz --access public --ignore-scripts
+
+  publish-crates:
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_crates)
+    needs: required-checks
+    runs-on: ubuntu-latest
+    environment: crates-io
+    concurrency: publish-crates-io
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: rust-candidates
+          path: ${{ runner.temp }}/rust-candidates
+      - name: Publish the contract and maintenance crates in dependency order
+        env:
+          CRATES_IO_RELEASE_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: python3 scripts/publish_crates.py "$RUNNER_TEMP/rust-candidates"
+
+  verify-published:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [publish, publish-crates]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: '24' }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: { name: npm-candidate, path: artifacts }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: { name: rust-candidates, path: artifacts }
+      - run: rustup show
+      - name: Verify public registry bytes and independent npm and Rust consumers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          node scripts/verify_release.mjs artifacts $version
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: published-verification-${{ matrix.os }}
+          path: release-verification-*.json
+          if-no-files-found: error

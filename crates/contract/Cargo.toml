@@ -1,0 +1,16 @@
+[package]
+name = "agent-cli-contract"
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.97"
+repository = "https://github.com/etoilee-ai/agent-cli-maintenance"
+description = "Shared installation, update and shutdown types for agent-cli-maintenance."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+specta = { version = "=2.0.0-rc.28", features = ["derive"], optional = true }
+
+[features]
+specta = ["dep:specta"]
