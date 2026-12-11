@@ -11,7 +11,7 @@ const HELP: &str = "maintenance demo [--agent codex|claude-code] [--action ACTIO
   --minimum VERSION          Caller-owned minimum; no default
   --channel-version VERSION  Caller-known channel version; no default
   --cancel-after-ms N         Request cancellation after N milliseconds
-  --cancel-stdin              Request cancellation on a stdin line containing cancel
+  --cancel-stdin              First stdin line must be exactly cancel followed by LF
 Update/install/login explicitly authorize those operations. Ctrl-C (and Unix SIGTERM)
 requests cancellation and waits for cleanup. See docs/examples.md.";
 

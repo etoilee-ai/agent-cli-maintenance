@@ -6,7 +6,7 @@ const help = `node npm/examples/maintenance.mjs [--agent codex|claude-code] [--a
   --minimum VERSION          Caller-owned minimum; no default
   --channel-version VERSION  Caller-known channel version; no default
   --cancel-after-ms N         Request cancellation after N milliseconds
-  --cancel-stdin              Request cancellation on a stdin line containing cancel
+  --cancel-stdin              First stdin line must be exactly cancel followed by LF
   --executable PATH          Use a locally built maintenance binary
 Update/install/login explicitly authorize those operations. Ctrl-C/SIGTERM requests
 cancellation and waits for cleanup. See docs/examples.md.`;
