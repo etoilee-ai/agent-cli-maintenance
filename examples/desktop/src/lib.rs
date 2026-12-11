@@ -19,7 +19,7 @@ pub enum State {
 }
 enum Outcome {
     Message(String),
-    UpdatePlan(Box<PlannedUpdate<'static>>),
+    UpdatePlan(Box<PlannedUpdate>),
     InstallPlan(CliInstallPlan, Requirements),
 }
 enum Event {
@@ -34,7 +34,7 @@ pub struct Controller {
     target: Target<'static>,
     state: State,
     active: Option<Cancellation>,
-    update: Option<PlannedUpdate<'static>>,
+    update: Option<PlannedUpdate>,
     install: Option<Requirements>,
     sender: Sender<Event>,
     receiver: Receiver<Event>,

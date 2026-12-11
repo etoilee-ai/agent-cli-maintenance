@@ -47,14 +47,15 @@ async fn close_host() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 ### Prepared updates
 
-`prepare_update` returns a single-use `PlannedUpdate` holding its client's environment snapshot, provider, requirements and target key. `plan()` and `requirements()` expose read-only information for the host's authorization UI. No maintenance lock is held while the user considers the plan. `execute` and `spawn` accept only execution controls: they cannot replace the target or requirements. They acquire the lock and recheck target identity before updating. A changed target requires a new plan; there is no automatic retry. Manual plans can be displayed but cannot execute automatically.
+`prepare_update` returns a single-use `PlannedUpdate` owning its target name and metadata, client environment snapshot, requirements and target key. It has no borrowed lifetime and is `Send + 'static`, so a host can store it between requests or move it to another task after the original runtime `String` has been dropped. `plan()` and `requirements()` expose read-only information for the host's authorization UI. No maintenance lock is held while the user considers the plan. `execute` and `spawn` accept only execution controls: they cannot replace the target or requirements. They acquire the lock and recheck target identity before updating. A changed target requires a new plan; there is no automatic retry. Manual plans can be displayed but cannot execute automatically.
 
 ```no_run
-use agent_cli_maintenance::{MaintenanceClient, OperationOptions, ExecutionOptions, providers};
+use agent_cli_maintenance::{MaintenanceClient, OperationOptions, ExecutionOptions, Target, providers};
 
 async fn authorized_update(client: MaintenanceClient) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let prepared = client.spawn(OperationOptions::default(), |client, options| {
-        client.prepare_update(providers::CODEX, options)
+        let name = String::from("Runtime adapter");
+        client.prepare_update(Target { name: &name, ..providers::CODEX }, options)
     })?.wait().await?;
     // Present prepared.plan() and prepared.requirements(), then apply the host's authorization policy.
     // Continue only after that policy permits execution.
