@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1
 
 - Prepared updates own runtime target names and can be stored or spawned across tasks without lifetime parameters.
 
