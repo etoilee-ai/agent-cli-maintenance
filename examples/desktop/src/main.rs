@@ -174,3 +174,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     runtime.shutdown_timeout(Duration::from_secs(1));
     Ok(())
 }
+
+#[test]
+fn native_renderer_has_a_compiled_backend() {
+    assert!(!eframe::wgpu::Instance::enabled_backend_features().is_empty());
+}

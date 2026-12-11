@@ -266,10 +266,21 @@ impl Controller {
                             }
                         }
                         Err(error) => {
-                            self.message = format!(
-                                "Operation failed: {error}\n{:?}\nInspect and prepare a new plan before retrying.",
-                                error.response()
-                            )
+                            // This controller owns its client exclusively. The worker result
+                            // has arrived, so a non-drained scope here means cleanup is uncertain
+                            // (including a panicked worker), not another UI operation in progress.
+                            if self.client.wait_closed(Instant::now()).is_err() {
+                                self.client.request_shutdown();
+                                self.state = State::CloseFailed;
+                                self.message = format!(
+                                    "Cleanup is not confirmed: {error}. Keep the application open and wait again."
+                                );
+                            } else {
+                                self.message = format!(
+                                    "Operation failed: {error}\n{:?}\nInspect and prepare a new plan before retrying.",
+                                    error.response()
+                                );
+                            }
                         }
                     }
                 }
@@ -285,5 +296,40 @@ impl Controller {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_cli_maintenance::{HostEnv, providers, shutdown::ShutdownError};
+
+    #[test]
+    fn an_uncertain_operation_result_closes_admission_before_the_next_click() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let client = MaintenanceClient::new(HostEnv::default());
+        let operation = {
+            let _enter = runtime.enter();
+            client
+                .spawn(OperationOptions::default(), |_, _| {
+                    Err(Error::Shutdown(ShutdownError::Unconfirmed))
+                })
+                .unwrap()
+        };
+        let mut ui = Controller::new(client, runtime.handle().clone(), providers::CODEX);
+        ui.observe(operation);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while ui.state() == State::Busy {
+            ui.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(ui.state(), State::CloseFailed);
+        assert!(ui.message.contains("not confirmed"));
+        assert!(ui.inspect().is_err());
+        assert!(ui.confirm_install().is_err());
     }
 }

@@ -12,12 +12,15 @@ agent-cli-maintenance = { path = "../.." }
 tokio = { version = "1.54", features = ["rt-multi-thread", "sync", "time"] }
 eframe = { version = "0.33", default-features = false, features = ["default_fonts", "wgpu", "x11"], optional = true }
 
+# eframe disables wgpu defaults; explicitly enable native backends in this application.
+wgpu = { version = "27", default-features = false, features = ["dx12", "metal", "vulkan"], optional = true }
+
 [dev-dependencies]
 tempfile = "3"
 
 [features]
 default = ["gui"]
-gui = ["dep:eframe"]
+gui = ["dep:eframe", "dep:wgpu"]
 
 [[bin]]
 name = "maintenance-desktop-example"
