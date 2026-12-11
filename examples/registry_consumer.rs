@@ -33,7 +33,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     host.vars
         .insert("AGENT_CLI_CODEX_PATH".into(), cli.into_os_string());
-    let client = MaintenanceClient::new(host);
+    let host_gate = std::sync::Arc::new(agent_cli_maintenance::shutdown::Shutdown::default());
+    let client = MaintenanceClient::with_shutdown(host, host_gate.clone());
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -68,6 +69,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             error.response().category,
             agent_cli_maintenance::ErrorCategory::Cancellation
         ));
+        let prepared = client
+            .spawn(OperationOptions::default(), |client, options| {
+                client.prepare_update(providers::CODEX, options)
+            })?
+            .wait()
+            .await?;
+        assert!(prepared.requirements().minimum.is_none());
+        drop(prepared);
+        client
+            .shutdown(std::time::Instant::now() + std::time::Duration::from_secs(1))
+            .await?;
         Ok::<_, Error>(())
     })?;
     client.close();

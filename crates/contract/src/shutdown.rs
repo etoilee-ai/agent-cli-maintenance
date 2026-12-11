@@ -1,7 +1,8 @@
 //! Admission and confirmed completion of owned background work.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::time::Instant;
 
 /// Why work was refused or its exit could not be confirmed.
@@ -25,6 +26,8 @@ struct State {
     closing: bool,
     pending: usize,
     failed: bool,
+    listeners: BTreeMap<u64, Box<dyn FnOnce() + Send>>,
+    next_listener: u64,
 }
 
 #[derive(Default)]
@@ -47,11 +50,48 @@ impl Shutdown {
         })
     }
 
+    /// Close admission, then notify listeners outside the state lock.
+    /// Listeners must return promptly. All listeners are notified even if one panics.
     pub fn close(&self) {
-        self.state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .closing = true;
+        let listeners = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.closing = true;
+            std::mem::take(&mut state.listeners)
+        };
+        let mut panic = None;
+        for listener in listeners.into_values() {
+            if let Err(error) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(listener)) {
+                panic.get_or_insert(error);
+            }
+        }
+        if let Some(error) = panic {
+            std::panic::resume_unwind(error);
+        }
+    }
+
+    /// Observe closure without taking ownership of this gate. An already closed gate
+    /// invokes the listener immediately. Dropping the registration removes a pending
+    /// listener; a listener already taken by concurrent `close` may still run.
+    pub fn on_close(
+        self: &Arc<Self>,
+        listener: impl FnOnce() + Send + 'static,
+    ) -> CloseRegistration {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.closing {
+            drop(state);
+            listener();
+            return CloseRegistration {
+                shutdown: Weak::new(),
+                id: 0,
+            };
+        }
+        let id = state.next_listener;
+        state.next_listener = id.checked_add(1).expect("too many shutdown listeners");
+        state.listeners.insert(id, Box::new(listener));
+        CloseRegistration {
+            shutdown: Arc::downgrade(self),
+            id,
+        }
     }
 
     pub fn is_closing(&self) -> bool {
@@ -79,6 +119,27 @@ impl Shutdown {
             Err(ShutdownError::Unconfirmed)
         } else {
             Ok(())
+        }
+    }
+}
+
+/// Keeps a close listener registered; does not keep its gate alive.
+#[must_use = "keep this registration while closure must be observed"]
+pub struct CloseRegistration {
+    shutdown: Weak<Shutdown>,
+    id: u64,
+}
+impl Drop for CloseRegistration {
+    fn drop(&mut self) {
+        if let Some(shutdown) = self.shutdown.upgrade() {
+            // Drop captured values outside the lock: they may own other registrations.
+            let listener = shutdown
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .listeners
+                .remove(&self.id);
+            drop(listener);
         }
     }
 }
@@ -131,6 +192,42 @@ impl Drop for Work {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_listeners_are_removable_reentrant_and_work_after_closure() {
+        let gate = Arc::new(Shutdown::default());
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let observed = count.clone();
+        let removed = gate.on_close(move || {
+            observed.fetch_add(100, Ordering::SeqCst);
+        });
+        drop(removed);
+        let observed = count.clone();
+        let nested = gate.clone();
+        let _live = gate.on_close(move || {
+            assert!(nested.is_closing());
+            let _immediate = nested.on_close(move || {
+                observed.fetch_add(1, Ordering::SeqCst);
+            });
+        });
+        gate.close();
+        gate.close();
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_panicking_listener_does_not_skip_other_listeners() {
+        let gate = Arc::new(Shutdown::default());
+        let _first = gate.on_close(|| panic!("fixture callback"));
+        let observed = Arc::new(AtomicBool::new(false));
+        let flag = observed.clone();
+        let _second = gate.on_close(move || {
+            flag.store(true, Ordering::SeqCst);
+        });
+        assert!(std::panic::catch_unwind(|| gate.close()).is_err());
+        assert!(observed.load(Ordering::SeqCst));
+        assert!(gate.is_closing());
+    }
 
     #[test]
     fn completion_requires_confirmation_and_survives_the_work_handle() {

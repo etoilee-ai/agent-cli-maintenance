@@ -22,7 +22,49 @@ async fn inspect_cli() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
-Cancellation is one-way and belongs to an operation. Use fresh options for a new operation after cancellation. `OperationHandle::cancel` requests cancellation; `wait` observes completion after cleanup. Dropping a handle does not cancel its worker. `MaintenanceClient::close` refuses new operations; cancel outstanding operations with their own handles, then call `wait_closed` from a blocking thread. Application policy still prevents conflicting CLI work.
+Cancellation is one-way and belongs to an operation. Use fresh options for a new operation after cancellation. `OperationHandle::cancel` requests cancellation; `wait` observes completion after cleanup. Dropping a handle does not cancel its worker. Client clones share admission and cancellation scope, including submitted workers that have not started yet.
+
+Call `client.shutdown(deadline).await` to refuse new work, cancel in-flight/queued operations and wait for confirmed cleanup. It requests cancellation immediately, even before its returned future is polled. Poll it in a Tokio runtime with time enabled. An expired deadline returns `ShutdownError::Unconfirmed`; it neither certifies exit nor forcibly unwinds callbacks. You can wait again for the same workers. A worker that panics or reports unconfirmed cleanup keeps the gate unconfirmed. Retain operation handles when you also need their individual results.
+
+Synchronous hosts can call `request_shutdown()` followed by `wait_closed(deadline)` on a blocking thread. `close()` only refuses admission and leaves existing cancellation handles unchanged. User callbacks must return cooperatively.
+
+To compose with a host's existing gate, use `MaintenanceClient::with_shutdown(host, host_gate.clone())`. Operations register with both gates. `host_gate.close()` also cancels this client's operations; shutting down the client never closes the host gate or cancels sibling clients. Keep each client's scope separate from the host's other work. The host still owns process-wide signals, window-close policy and coordination with other applications.
+
+```no_run
+use std::{sync::Arc, time::{Duration, Instant}};
+use agent_cli_maintenance::{MaintenanceClient, OperationOptions, host_env_from_process, providers, shutdown::Shutdown};
+
+async fn close_host() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let host_gate = Arc::new(Shutdown::default());
+    let client = MaintenanceClient::with_shutdown(host_env_from_process()?, host_gate.clone());
+    let operation = client.spawn(OperationOptions::default(), |client, options| client.inspect(providers::CODEX, options))?;
+    host_gate.close();
+    client.shutdown(Instant::now() + Duration::from_secs(10)).await?;
+    let _result = operation.wait().await;
+    Ok(())
+}
+```
+
+### Prepared updates
+
+`prepare_update` returns a single-use `PlannedUpdate` holding its client's environment snapshot, provider, requirements and target key. `plan()` and `requirements()` expose read-only information for the host's authorization UI. No maintenance lock is held while the user considers the plan. `execute` and `spawn` accept only execution controls: they cannot replace the target or requirements. They acquire the lock and recheck target identity before updating. A changed target requires a new plan; there is no automatic retry. Manual plans can be displayed but cannot execute automatically.
+
+```no_run
+use agent_cli_maintenance::{MaintenanceClient, OperationOptions, ExecutionOptions, providers};
+
+async fn authorized_update(client: MaintenanceClient) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let prepared = client.spawn(OperationOptions::default(), |client, options| {
+        client.prepare_update(providers::CODEX, options)
+    })?.wait().await?;
+    // Present prepared.plan() and prepared.requirements(), then apply the host's authorization policy.
+    // Continue only after that policy permits execution.
+    let updated = prepared.spawn(ExecutionOptions::default(), |phase| println!("{phase:?}"))?.wait().await?;
+    println!("Requirements satisfied: {}", updated.after.satisfies_requirements());
+    Ok(())
+}
+```
+
+A plan is consumed on execution, including on failure. Planning budgets and cancellation apply to preparation; `ExecutionOptions` supplies fresh execution budgets and cancellation. Planning does not reserve files against external programs. Installation keeps its separate planning/execution API because an absent installation has different identity preconditions.
 
 `Timeouts` supplies probe, authentication, update, installation, login and cleanup budgets. An optional `total` limits the whole operation, including time spent in synchronous progress callbacks. Callbacks must return cooperatively. Cleanup has a separate allowance, and failure to confirm exit remains `shutdown/unconfirmed`. Timeout budgets are scoped to the calling thread and its internal current-thread runtime, restored on return or panic, and never stored as global defaults. The blocking methods still require `spawn_blocking` when used inside Tokio; `client.spawn` handles that boundary.
 

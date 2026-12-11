@@ -1,0 +1,25 @@
+[package]
+name = "maintenance-desktop-example"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# A separate application: UI dependencies never enter either published library.
+[workspace]
+
+[dependencies]
+agent-cli-maintenance = { path = "../.." }
+tokio = { version = "1.54", features = ["rt-multi-thread", "sync", "time"] }
+eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "x11"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[features]
+default = ["gui"]
+gui = ["dep:eframe"]
+
+[[bin]]
+name = "maintenance-desktop-example"
+path = "src/main.rs"
+required-features = ["gui"]

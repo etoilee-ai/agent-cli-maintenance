@@ -87,6 +87,32 @@ jobs:
           path: target/release/${{ matrix.exe }}
           if-no-files-found: error
 
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            ~/.cargo/registry
+            examples/desktop/target
+          key: desktop-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'examples/desktop/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            desktop-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'examples/desktop/Cargo.lock') }}-
+      - run: cargo fmt --manifest-path examples/desktop/Cargo.toml -- --check
+      - run: cargo clippy --manifest-path examples/desktop/Cargo.toml --all-targets --locked -- -D warnings
+      - run: cargo test --manifest-path examples/desktop/Cargo.toml --locked
+      - run: cargo build --manifest-path examples/desktop/Cargo.toml --locked
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: '24' }
+      - run: node --test tests/desktop.test.mjs
+
   pack:
     needs: build
     runs-on: ubuntu-latest
@@ -189,7 +215,7 @@ jobs:
 
   required-checks:
     if: always()
-    needs: [changes, build, pack, installed-host]
+    needs: [changes, build, desktop, pack, installed-host]
     runs-on: ubuntu-latest
     steps:
       - name: Require every candidate validation job to pass

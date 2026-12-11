@@ -4,7 +4,7 @@
 
 Update the npm package, both Rust crate versions, the maintenance crate's contract dependency, Cargo.lock and CHANGELOG.md together. Versions must agree. Prepare these changes in a PR and wait for candidate validation before merging.
 
-`required-checks` is the stable candidate-validation gate. It succeeds only when change detection, native builds/tests, Rust/npm packaging and all four macOS/Windows × Node.js 20/24 installed-candidate jobs succeed. A failed, skipped or cancelled prerequisite fails the gate. Every PR retains these checks, including the runnable demos and their isolated provider fixtures. The optional networked upgrade step is selected by the change detector; a missing or invalid detector output fails the gate.
+`required-checks` is the stable candidate-validation gate. It succeeds only when change detection, native builds/tests, independent desktop-controller/window tests, Rust/npm packaging and all four macOS/Windows × Node.js 20/24 installed-candidate jobs succeed. A failed, skipped or cancelled prerequisite fails the gate. Every PR retains these checks, including the runnable demos and their isolated provider fixtures. The optional networked upgrade step is selected by the change detector; a missing or invalid detector output fails the gate.
 
 `upstream-checks` is the second main-branch gate: relevant source/installer changes must pass all real native compatibility jobs. Documentation, ordinary demo and fixture-only PRs skip those installations and still report a successful gate. Failed change detection never permits a skip. Both workflows still start on every PR, so required checks are never left pending by workflow-level path filters.
 
