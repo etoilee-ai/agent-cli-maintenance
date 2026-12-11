@@ -1,6 +1,6 @@
 # Desktop maintenance host
 
-A small independent Rust/egui application using the public maintenance facade. The library has no GUI or application-specific dependencies. This application is a separate Cargo workspace, is not published, and is excluded from the library's crate archive.
+A small independent Rust/egui application using the public maintenance facade. Rendering uses wgpu, including DirectX on Windows. The library has no GUI or application-specific dependencies. This application is a separate Cargo workspace, is not published, and is excluded from the library's crate archive.
 
 From the repository root, with the pinned Rust toolchain:
 

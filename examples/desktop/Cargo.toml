@@ -10,7 +10,7 @@ publish = false
 [dependencies]
 agent-cli-maintenance = { path = "../.." }
 tokio = { version = "1.54", features = ["rt-multi-thread", "sync", "time"] }
-eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "x11"], optional = true }
+eframe = { version = "0.33", default-features = false, features = ["default_fonts", "wgpu", "x11"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"
