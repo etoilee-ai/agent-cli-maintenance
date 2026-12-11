@@ -42,8 +42,10 @@ fn setup(
         ".codex"
     });
     if moved {
-        host.vars
-            .insert("CODEX_HOME".into(), home.to_string_lossy().into_owned());
+        host.vars.insert(
+            "CODEX_HOME".into(),
+            home.to_string_lossy().into_owned().into(),
+        );
     }
     let root = home.join("packages/standalone");
     let release = root.join("releases/0.169.0-test-target");
@@ -60,13 +62,15 @@ fn setup(
         let path = host.home.join("custom tools");
         host.vars.insert(
             "CODEX_INSTALL_DIR".into(),
-            path.to_string_lossy().into_owned(),
+            path.to_string_lossy().into_owned().into(),
         );
         path
     } else if cfg!(windows) {
         let local = host.home.join("AppData/Local");
-        host.vars
-            .insert("LOCALAPPDATA".into(), local.to_string_lossy().into_owned());
+        host.vars.insert(
+            "LOCALAPPDATA".into(),
+            local.to_string_lossy().into_owned().into(),
+        );
         local.join("Programs/OpenAI/Codex/bin")
     } else {
         host.home.join(".local/bin")
@@ -84,8 +88,10 @@ fn setup(
         std::fs::create_dir_all(&launcher_bin).unwrap();
         std::os::unix::fs::symlink(current_bin.join(&name), launcher_bin.join(&name)).unwrap();
     }
-    host.vars
-        .insert("PATH".into(), launcher_bin.to_string_lossy().into_owned());
+    host.vars.insert(
+        "PATH".into(),
+        launcher_bin.to_string_lossy().into_owned().into(),
+    );
     let adapter = crate::providers::CODEX;
     (temp, host, adapter, launcher_bin.join(name), root)
 }
@@ -125,11 +131,11 @@ fn standalone_rejects_pinned_executables_and_explicit_overrides() {
     let (_temp, mut host, adapter, launcher, root) = setup(true, false);
     let pinned = root.join("releases/0.169.0-test-target/bin");
     host.vars
-        .insert("PATH".into(), pinned.to_string_lossy().into_owned());
+        .insert("PATH".into(), pinned.to_string_lossy().into_owned().into());
     assert!(!discover(&host, &adapter).plan.automatic);
     host.vars.insert(
         "AGENT_CLI_CODEX_PATH".into(),
-        launcher.to_string_lossy().into_owned(),
+        launcher.to_string_lossy().into_owned().into(),
     );
     assert_eq!(
         discover(&host, &adapter).plan.reason,
@@ -181,12 +187,12 @@ fn standalone_launcher_directory_aliases_are_distinct_from_pinned_release_aliase
     let alias = host.home.join("launcher alias");
     link_directory(launcher.parent().unwrap(), &alias);
     host.vars
-        .insert("PATH".into(), alias.to_string_lossy().into_owned());
+        .insert("PATH".into(), alias.to_string_lossy().into_owned().into());
     assert!(discover(&host, &adapter).plan.automatic);
     let pinned = host.home.join("pinned release alias");
     link_directory(&root.join("releases/0.169.0-test-target/bin"), &pinned);
     host.vars
-        .insert("PATH".into(), pinned.to_string_lossy().into_owned());
+        .insert("PATH".into(), pinned.to_string_lossy().into_owned().into());
     assert!(!discover(&host, &adapter).plan.automatic);
 }
 
@@ -199,8 +205,10 @@ fn standalone_accepts_the_real_target_of_a_stable_launcher_directory_symlink() {
     std::fs::create_dir_all(real_bin.parent().unwrap()).unwrap();
     std::fs::rename(declared_bin, &real_bin).unwrap();
     link_directory(&real_bin, declared_bin);
-    host.vars
-        .insert("PATH".into(), real_bin.to_string_lossy().into_owned());
+    host.vars.insert(
+        "PATH".into(),
+        real_bin.to_string_lossy().into_owned().into(),
+    );
     assert!(discover(&host, &adapter).plan.automatic);
 }
 
@@ -215,7 +223,7 @@ fn missing_path_falls_back_to_the_installer_directory_and_respects_overrides() {
     );
     host.vars.insert(
         target.cli.override_variable.into(),
-        host.home.join("missing").display().to_string(),
+        host.home.join("missing").display().to_string().into(),
     );
     assert_eq!(
         cli::find_installed(&host, &[], &target.cli, target.recipe),

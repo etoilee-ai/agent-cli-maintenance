@@ -26,7 +26,7 @@ pub(super) fn installer_host(
     location: &Path,
 ) -> Result<HostEnv, Error> {
     let mut host = host.clone();
-    let config = host.var(target.config_variable).map_or_else(
+    let config = host.var_os(target.config_variable).map_or_else(
         || host.home.join(target.default_config_directory),
         PathBuf::from,
     );
@@ -35,19 +35,17 @@ pub(super) fn installer_host(
     }
     for key in ["HOME", "USERPROFILE"] {
         host.vars
-            .insert(key.into(), host.home.to_string_lossy().into_owned());
+            .insert(key.into(), host.home.as_os_str().to_owned());
     }
-    host.vars.insert(
-        target.config_variable.into(),
-        config.to_string_lossy().into_owned(),
-    );
+    host.vars
+        .insert(target.config_variable.into(), config.into_os_string());
     if let Some(standalone) = target.recipe.and_then(|recipe| recipe.standalone) {
         let parent = location
             .parent()
             .ok_or_else(|| Error::Message("invalid launcher location".into()))?;
         host.vars.insert(
             standalone.install_dir_variable.into(),
-            parent.to_string_lossy().into_owned(),
+            parent.as_os_str().to_owned(),
         );
     }
     for (key, value) in recipe.env {
@@ -132,7 +130,7 @@ pub(super) fn installer(
 
 fn powershell(host: &HostEnv) -> Result<PathBuf, Error> {
     let root = host
-        .var("SYSTEMROOT")
+        .var_os("SYSTEMROOT")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .ok_or_else(|| {
@@ -167,11 +165,7 @@ mod tests {
     fn both_windows_https_sessions_enable_tls12_without_disabling_certificate_checks() {
         let host = HostEnv {
             home: std::env::temp_dir(),
-            vars: [(
-                "SYSTEMROOT".into(),
-                std::env::temp_dir().to_string_lossy().into_owned(),
-            )]
-            .into(),
+            vars: [("SYSTEMROOT".into(), std::env::temp_dir().into_os_string())].into(),
         };
         let recipe = CliFirstInstall {
             publisher: "Fixture",

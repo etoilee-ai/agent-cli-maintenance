@@ -12,7 +12,17 @@ pub fn version_output<'a>(
     path: &OsStr,
     environment: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Result<Vec<u8>, Error> {
-    output(name, executable, path, environment, None, false, None)
+    output(
+        name,
+        executable,
+        path,
+        environment
+            .into_iter()
+            .map(|(k, v)| (OsStr::new(k), OsStr::new(v))),
+        None,
+        false,
+        None,
+    )
 }
 
 pub(crate) fn for_host(
@@ -29,7 +39,7 @@ pub(crate) fn for_host(
         path,
         host.vars
             .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str())),
+            .map(|(key, value)| (key.as_os_str(), value.as_os_str())),
         Some(&host.home),
         interruptible,
         control,
@@ -40,7 +50,7 @@ fn output<'a>(
     name: &str,
     executable: &Path,
     path: &OsStr,
-    environment: impl IntoIterator<Item = (&'a str, &'a str)>,
+    environment: impl IntoIterator<Item = (&'a OsStr, &'a OsStr)>,
     home: Option<&Path>,
     interruptible: bool,
     control: Option<&crate::operation::Control>,
@@ -62,7 +72,7 @@ fn output<'a>(
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null());
         });
-        crate::cli_update_process::contain(&mut command);
+        crate::process::contain(&mut command);
         control.check()?;
         let mut admission = gate.admit()?;
         let completion = admission.completion();
@@ -81,10 +91,6 @@ fn output<'a>(
                     .into()
                 }
             })?;
-        #[cfg(unix)]
-        let group = nix::unistd::Pid::from_raw(
-            i32::try_from(child.id().expect("child PID")).expect("PID fits"),
-        );
         let mut stdout = child
             .stdout()
             .take()
@@ -100,6 +106,7 @@ fn output<'a>(
         } else {
             VERSION_TIMEOUT
         };
+        let timeout = crate::options::budget(timeout, |t| t.probe);
         let read = tokio::time::timeout(timeout, async {
             let mut bytes = Vec::new();
             stdout.read_to_end(&mut bytes).await?;
@@ -108,7 +115,7 @@ fn output<'a>(
                     "{name} returned oversized version output"
                 )));
             }
-            crate::cli_update_process::probe(&mut *child).await?;
+            crate::process::probe(&mut *child).await?;
             Ok(bytes)
         });
         let result = tokio::select! {
@@ -120,21 +127,7 @@ fn output<'a>(
         };
         // A launcher can exit while a helper still owns the installation or a pipe.
         // Terminate the owned group/job on every outcome and confirm its exit before returning.
-        let _ = child.start_kill();
-        let status = child.wait().await.map_err(|_| ShutdownError::Unconfirmed)?;
-        #[cfg(unix)]
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            crate::process_child::wait_for_group_exit(
-                || nix::sys::signal::killpg(group, None),
-                |_| {},
-            ),
-        )
-        .await
-        .map_err(|_| ShutdownError::Unconfirmed)?
-        .map_err(|_| ShutdownError::Unconfirmed)?;
-        drop(child);
-        work.confirm();
+        let status = crate::process::finish(child, work).await?;
         match result {
             Ok(bytes) if status.success() => Ok(bytes),
             Ok(_) => Err(CliProbeError::VersionExited {

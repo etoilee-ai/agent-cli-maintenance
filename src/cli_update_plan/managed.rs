@@ -44,11 +44,11 @@ pub(super) fn winget(
     })?;
     let packages = package.parent()?.canonicalize().ok()?;
     let local = host
-        .var("LOCALAPPDATA")
+        .var_os("LOCALAPPDATA")
         .map_or_else(|| host.home.join("AppData/Local"), PathBuf::from);
     let user_packages = local.join("Microsoft/WinGet/Packages").canonicalize().ok();
     let machine_packages = host
-        .var("PROGRAMFILES")
+        .var_os("PROGRAMFILES")
         .map(PathBuf::from)
         .and_then(|root| root.join("WinGet/Packages").canonicalize().ok());
     let scope = if user_packages.as_ref() == Some(&packages) {
@@ -93,10 +93,10 @@ pub(super) fn vite_plus(host: &HostEnv, selected: &Path, resolved: &Path) -> boo
     let roots = [
         Some(host.home.join(".vite-plus")),
         Some(host.home.join(".local/share/vite-plus")),
-        host.var("VP_HOME").map(PathBuf::from),
-        host.var("XDG_DATA_HOME")
+        host.var_os("VP_HOME").map(PathBuf::from),
+        host.var_os("XDG_DATA_HOME")
             .map(|dir| Path::new(dir).join("vite-plus")),
-        host.var("LOCALAPPDATA")
+        host.var_os("LOCALAPPDATA")
             .map(|dir| Path::new(dir).join("vite-plus")),
     ];
     roots

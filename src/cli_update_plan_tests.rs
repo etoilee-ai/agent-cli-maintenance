@@ -66,7 +66,7 @@ fn custom_paths_are_manual_even_when_the_package_is_recognized() {
     let (_temp, mut host, adapter, executable) = installation();
     host.vars.insert(
         "AGENT_CLI_CODEX_PATH".into(),
-        executable.to_string_lossy().into_owned(),
+        executable.to_string_lossy().into_owned().into(),
     );
     let found = discover(&host, &adapter);
     assert!(!found.plan.automatic);
@@ -90,7 +90,7 @@ fn an_unknown_installation_does_not_guess_an_automatic_updater() {
     .unwrap();
     host.vars.insert(
         "AGENT_CLI_CODEX_PATH".into(),
-        executable.to_string_lossy().into_owned(),
+        executable.to_string_lossy().into_owned().into(),
     );
     let found = discover(&host, &adapter);
     assert!(!found.plan.automatic);
@@ -154,7 +154,7 @@ fn manual_recovery_never_names_a_missing_package_manager_executable() {
     std::fs::remove_file(&manager).unwrap();
     host.vars.insert(
         "AGENT_CLI_CODEX_PATH".into(),
-        executable.to_string_lossy().into_owned(),
+        executable.to_string_lossy().into_owned().into(),
     );
     let plan = discover(&host, &adapter).plan;
     assert!(
@@ -174,7 +174,7 @@ fn vite_plus_launcher_pointing_into_an_npm_layout_requires_manual_update() {
     std::fs::create_dir_all(&bin).unwrap();
     std::os::unix::fs::symlink(executable, bin.join("codex")).unwrap();
     host.vars
-        .insert("PATH".into(), bin.to_string_lossy().into_owned());
+        .insert("PATH".into(), bin.to_string_lossy().into_owned().into());
     assert!(!discover(&host, &adapter).plan.automatic);
 }
 
@@ -189,7 +189,8 @@ fn swapping_only_the_npm_platform_binary_invalidates_its_plan() {
     } else {
         modules.parent().unwrap().parent().unwrap().join("bin")
     };
-    host.vars.insert("PATH".into(), bin.display().to_string());
+    host.vars
+        .insert("PATH".into(), bin.display().to_string().into());
     std::fs::write(
         package.join("package.json"),
         r#"{"name":"@openai/codex","bin":{"codex":"bin/codex.js"}}"#,

@@ -94,3 +94,9 @@ On Unix, independently terminating an authentication child with any signal retur
 During updates, stderr carries newline-delimited `{"phase":"inspect"}`, `{"phase":"update"}` and `{"phase":"verify"}` events. Installation uses `downloading`, `installing` and `verifying`. Events indicate progress, not success. Terminal login may also stream the provider's plain text directly to the terminal, so stderr is not universally a JSON-only channel.
 
 Unix SIGINT and SIGTERM cancel owned work and produce a `shutdown` response after cleanup when confirmation succeeds. Windows console Ctrl-C supports cancellation; forced termination is not graceful. A timeout is bounded process ownership, not transactional rollback. See [the ownership design](design.md).
+
+Errors additionally include `category` and, when known, `stage`. Existing `error` codes retain their meanings. Categories distinguish invalid input, environment, I/O, probe, execution, state, cancellation, timeout and verification failures. Stages identify the operation or boundary that reported the error. Use these fields for diagnostics; retry and authorization policy remain with the host.
+
+`--cancel-stdin` selects the cooperative subprocess adapter. A single `cancel\n` on stdin requests cancellation; EOF alone does not. This mode does not register process-wide signal handlers. It waits for the same owned-process cleanup as the Rust facade before responding and is intended for the bundled Node client. Direct terminal use should keep the default signal-aware mode.
+
+The complete serialization schema and generated TypeScript declarations ship as `npm/protocol.schema.json` and `npm/protocol.d.ts`. Rust request/result/error/progress types are defined in `agent-cli-contract::protocol` and result types remain re-exported by the maintenance crate.

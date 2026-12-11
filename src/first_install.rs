@@ -7,18 +7,12 @@ use crate::{CliAuthentication, CliInstallAction, CliInstallPhase, HostEnv, shutd
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
-use crate::{Error, Installation, Maintenance, Requirements, Target, Verification};
+use crate::{Error, Install, Installation, Maintenance, Requirements, Target};
 
 pub(crate) mod commands;
 
 const TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_SCRIPT: usize = 256 * 1024;
-
-#[derive(Debug, serde::Serialize)]
-pub struct Install {
-    pub after: Verification,
-    pub authentication: CliAuthentication,
-}
 
 /// Install on explicit request. With `interruptible: true`, Tokio signal dispositions
 /// remain changed after return, including errors; see the crate-level Signal ownership guide.
@@ -164,7 +158,7 @@ async fn run(
     stopping: watch::Receiver<bool>,
     progress: &mut impl FnMut(CliInstallPhase),
 ) -> Result<(), Error> {
-    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    let deadline = tokio::time::Instant::now() + crate::options::budget(TIMEOUT, |t| t.install);
     let directory = tempfile::tempdir()?;
     let script = directory.path().join(match recipe.kind {
         InstallerKind::Shell | InstallerKind::Bash => "install.sh",

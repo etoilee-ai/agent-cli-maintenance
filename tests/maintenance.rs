@@ -532,18 +532,15 @@ esac
 }
 
 #[test]
-fn non_unicode_environment_still_returns_a_json_error() {
+fn non_unicode_path_is_preserved_without_rejecting_the_host() {
     use std::os::unix::ffi::OsStringExt;
     let result = Command::new(env!("CARGO_BIN_EXE_agent-cli-maintenance"))
         .env("PATH", std::ffi::OsString::from_vec(vec![0xff]))
         .args(["plan", "codex"])
         .output()
         .unwrap();
-    assert!(!result.status.success());
-    assert_eq!(
-        serde_json::from_slice::<Value>(&result.stdout).unwrap()["error"],
-        "failed"
-    );
+    assert!(result.status.success());
+    assert!(serde_json::from_slice::<Value>(&result.stdout).unwrap()["plan"].is_object());
 }
 
 #[test]

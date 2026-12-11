@@ -6,13 +6,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::{HostEnv, shutdown::Shutdown};
-use process_wrap::tokio::{CommandWrap, KillOnDrop};
+use process_wrap::tokio::CommandWrap;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::watch;
 
 mod homebrew;
 
-use crate::{Error, Target, cli_update_plan::Installation};
+use crate::{Error, Installation, Target};
 
 const TIMEOUT: Duration = Duration::from_secs(180);
 const TAIL_LIMIT: usize = 16 * 1024;
@@ -62,7 +62,8 @@ async fn run_steps(
     stopping: watch::Receiver<bool>,
     expected: Option<&str>,
 ) -> Result<Outcome, Error> {
-    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    let timeout = crate::options::budget(TIMEOUT, |t| t.update);
+    let deadline = tokio::time::Instant::now() + crate::options::remaining(timeout);
     let mut refresh_diagnostic = None;
     if installation
         .plan
@@ -77,7 +78,7 @@ async fn run_steps(
         }
         let mut refresh = installation.clone();
         refresh.args = vec!["update".into(), "--force".into()];
-        let outcome = execute(&refresh, host, shutdown, stopping.clone(), TIMEOUT).await?;
+        let outcome = execute(&refresh, host, shutdown, stopping.clone(), timeout).await?;
         if outcome.timed_out {
             return Ok(outcome);
         }
@@ -204,7 +205,7 @@ pub(crate) async fn execute_login(
         host,
         shutdown,
         stopping,
-        Duration::from_secs(300),
+        crate::options::budget(Duration::from_secs(300), |t| t.login),
         None,
         if terminal {
             CommandMode::TerminalLogin
@@ -224,7 +225,7 @@ async fn execute_command(
     stdout: Option<&mut Vec<u8>>,
     mode: CommandMode,
 ) -> Result<Outcome, Error> {
-    let deadline = tokio::time::Instant::now() + timeout;
+    let deadline = tokio::time::Instant::now() + crate::options::remaining(timeout);
     if *stopping.borrow() {
         return Err(crate::shutdown::ShutdownError::Stopping.into());
     }
@@ -263,7 +264,7 @@ async fn execute_command(
             command,
             host.vars
                 .iter()
-                .map(|(key, value)| (key.as_str(), value.as_str())),
+                .map(|(key, value)| (key.as_os_str(), value.as_os_str())),
             &path,
             Some(&host.home),
         );
@@ -281,15 +282,11 @@ async fn execute_command(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
     });
-    contain(&mut command);
+    crate::process::contain(&mut command);
     if tokio::time::Instant::now() >= deadline {
         return Ok(deadline_reached());
     }
     let (mut child, work) = crate::process_child::spawn(&mut command, shutdown.admit()?)?;
-    #[cfg(unix)]
-    let group = nix::unistd::Pid::from_raw(
-        i32::try_from(child.id().expect("child PID")).expect("PID fits"),
-    );
     let tail = Tail::default();
     let terminal = mode == CommandMode::TerminalLogin;
     let out = tokio::spawn(drain(
@@ -307,18 +304,11 @@ async fn execute_command(
     // Probe only until deciding to stop. Then wait once, without cancelling a partially completed
     // group wait; cached leader exit alone cannot establish that descendants have exited.
     let result = tokio::select! {
-        result = probe(&mut *child) => result.map(Some),
+        result = crate::process::probe(&mut *child) => result.map(Some),
         () = tokio::time::sleep_until(deadline) => Ok(None),
         _ = crate::operation::cancelled(&mut stopping) => Ok(None),
     };
-    let _ = child.start_kill();
-    let exited = child.wait().await;
-    #[cfg(unix)]
-    let group_exited = tokio::time::timeout(
-        Duration::from_secs(5),
-        crate::process_child::wait_for_group_exit(|| nix::sys::signal::killpg(group, None), |_| {}),
-    )
-    .await;
+    let exited = crate::process::finish(child, work).await;
     // Read EOF after tree cleanup so a fast exit does not drop diagnostics before the drains run.
     // A detached process can retain a pipe; it cannot hold maintenance open indefinitely.
     let (captured, _) = tokio::join!(finish_drain(out), finish_drain(err));
@@ -326,10 +316,6 @@ async fn execute_command(
         *destination = bytes;
     }
     let exited = exited?;
-    #[cfg(unix)]
-    group_exited.map_err(|_| crate::shutdown::ShutdownError::Unconfirmed)??;
-    drop(child);
-    work.confirm();
     if *stopping.borrow() {
         return Err(crate::shutdown::ShutdownError::Stopping.into());
     }
@@ -385,44 +371,6 @@ fn deadline_reached() -> Outcome {
         success: false,
         timed_out: true,
         detail: "update deadline reached before starting command".into(),
-    }
-}
-
-pub(crate) fn contain(command: &mut CommandWrap) {
-    command.wrap(KillOnDrop);
-    #[cfg(unix)]
-    command.wrap(process_wrap::tokio::ProcessGroup::leader());
-    #[cfg(windows)]
-    command.wrap(crate::windows_job::JobObject);
-}
-
-pub(crate) async fn probe(
-    child: &mut dyn process_wrap::tokio::ChildWrapper,
-) -> std::io::Result<()> {
-    // Observe without reaping on Unix. The zombie leader reserves the group ID until
-    // the owner has signalled the group and can consume the real status with wait().
-    #[cfg(unix)]
-    let pid = rustix::process::Pid::from_raw(
-        i32::try_from(child.id().expect("child PID")).expect("PID fits"),
-    )
-    .expect("positive PID");
-    loop {
-        #[cfg(unix)]
-        let exited = {
-            use rustix::process::{WaitId, WaitIdOptions, waitid};
-            let flags = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-            match waitid(WaitId::Pid(pid), flags) {
-                Ok(status) => status.is_some(),
-                Err(rustix::io::Errno::INTR) => continue,
-                Err(error) => return Err(error.into()),
-            }
-        };
-        #[cfg(windows)]
-        let exited = child.try_wait()?.is_some();
-        if exited {
-            return Ok(());
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 

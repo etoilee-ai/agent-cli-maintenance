@@ -1,5 +1,7 @@
 //! Shared maintenance request, result and shutdown types for embedded hosts.
+pub mod protocol;
 pub mod shutdown;
+pub use protocol::*;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -13,19 +15,28 @@ pub struct HostEnv {
     pub home: PathBuf,
     /// On Windows, which ignores the case of environment names, the names are uppercase, so
     /// callers ask for them in uppercase.
-    pub vars: BTreeMap<String, String>,
+    pub vars: BTreeMap<std::ffi::OsString, std::ffi::OsString>,
 }
 
 impl HostEnv {
+    /// Read a native environment value without Unicode conversion.
+    pub fn var_os(&self, name: &str) -> Option<&std::ffi::OsStr> {
+        self.vars
+            .get(std::ffi::OsStr::new(name))
+            .map(|value| value.as_os_str())
+            .filter(|value| !value.is_empty())
+    }
+
     pub fn var(&self, name: &str) -> Option<&str> {
         self.vars
-            .get(name)
-            .map(String::as_str)
+            .get(std::ffi::OsStr::new(name))
+            .and_then(|value| value.to_str())
             .filter(|value| !value.is_empty())
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 #[error("{0}")]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -53,7 +64,8 @@ impl From<&std::io::Error> for SystemText {
         Self::of(error)
     }
 }
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CliInstallPlan {
     pub action: CliInstallAction,
@@ -63,7 +75,8 @@ pub struct CliInstallPlan {
     pub detail: Option<crate::SystemText>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum CliInstallAction {
@@ -75,7 +88,8 @@ pub enum CliInstallAction {
     Busy,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum CliInstallPhase {
@@ -84,7 +98,8 @@ pub enum CliInstallPhase {
     Verifying,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum CliAuthentication {
@@ -93,7 +108,8 @@ pub enum CliAuthentication {
     Unknown,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CliUpdatePlan {
     pub automatic: bool,
@@ -101,7 +117,8 @@ pub struct CliUpdatePlan {
     pub commands: Vec<CliUpdateCommand>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CliUpdateCommand {
     pub method: CliUpdateMethod,
@@ -109,7 +126,8 @@ pub struct CliUpdateCommand {
     pub command: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum CliUpdateMethod {
@@ -119,7 +137,8 @@ pub enum CliUpdateMethod {
     Winget,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum CliUpdateReason {

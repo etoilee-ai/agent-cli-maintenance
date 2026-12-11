@@ -32,7 +32,7 @@ pub fn find_installed(
     recipe: Option<crate::recipe::CliUpdate>,
 ) -> Option<PathBuf> {
     find(host, paths, cli).or_else(|| {
-        if host.var(cli.override_variable).is_some() {
+        if host.var_os(cli.override_variable).is_some() {
             return None;
         }
         let path = recipe?.standalone?.launcher_path(host)?;
@@ -51,7 +51,7 @@ pub fn executable_name(name: &str) -> String {
 
 /// The CLI's override variable, when set, replaces the search with an absolute path to it.
 pub fn find(host: &HostEnv, paths: &[PathBuf], cli: &AgentCli) -> Option<PathBuf> {
-    if let Some(path) = host.var(cli.override_variable) {
+    if let Some(path) = host.var_os(cli.override_variable) {
         let path = Path::new(path);
         return (path.is_absolute() && path.is_file()).then(|| path.to_path_buf());
     }
@@ -174,7 +174,7 @@ pub(crate) fn broken_launcher(host: &HostEnv, target: crate::Target<'_>) -> Opti
 
 /// The directories searched for an agent's CLI: `PATH`, then where the usual installers put it.
 pub fn search_dirs(host: &HostEnv) -> Vec<PathBuf> {
-    let mut dirs: Vec<_> = std::env::split_paths(host.var("PATH").unwrap_or_default()).collect();
+    let mut dirs: Vec<_> = std::env::split_paths(host.var_os("PATH").unwrap_or_default()).collect();
     dirs.extend([
         host.home.join(".local/bin"),
         host.home.join(".claude/local"),

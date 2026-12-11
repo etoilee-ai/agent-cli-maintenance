@@ -33,3 +33,11 @@ To update a trust anchor, review the actual script changes, record the URL/revis
 ## Failure recovery
 
 Installation and update are not transactions. A failed or cancelled upstream installer may have modified files. Rediscover and verify the selected installation before another attempt. Preserve the distinction between an unknown authentication state and a confirmed signed-out state. Recovery and error mappings are in the [protocol reference](protocol.md).
+
+## Internal boundaries
+
+`identity` provides file and package fingerprints to selection and planning. Discovery does not depend on the update orchestration module. The shared `process` module owns containment, non-reaping exit observation and bounded, confirmed tree cleanup for both version probes and installer/authentication commands. Individual command paths retain their different output and interpretation policies.
+
+`MaintenanceClient` composes admission, cancellation, budgets and locking. The transport DTOs are in `agent-cli-contract::protocol`; the standalone CLI and optional Node client are adapters over those types. Shutdown coordination stays in its own module and is not part of serialized requests. Neither layer sets a provider minimum version, authorizes maintenance, or retries automatically.
+
+Lock opening is nonblocking on Unix and validates the opened descriptor as a regular file. FIFO and directory state entries fail rather than hang or masquerade as contention. Environment snapshots preserve native strings; text interpretation is limited to fields that need it.

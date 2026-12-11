@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::Target;
 use crate::{CliUpdateCommand, CliUpdateMethod, CliUpdatePlan, CliUpdateReason, HostEnv};
+use crate::{Installation, Target};
 use crate::{cli, recipe::CliUpdate};
 
 #[cfg(test)]
@@ -16,15 +16,6 @@ mod brew_launcher;
 mod managed;
 mod standalone;
 use managed::{native, winget};
-
-#[derive(Clone, serde::Serialize)]
-pub struct Installation {
-    pub plan: CliUpdatePlan,
-    pub program: Option<PathBuf>,
-    pub args: Vec<String>,
-    pub executable: Option<PathBuf>,
-    pub remove_env: Vec<String>,
-}
 
 pub fn plan(host: &HostEnv, target: Target<'_>) -> Installation {
     let executable = cli::find_installed(host, &cli::search_dirs(host), &target.cli, target.recipe);
@@ -105,7 +96,7 @@ pub fn plan(host: &HostEnv, target: Target<'_>) -> Installation {
             found.args = args;
         }
     }
-    if host.var(target.cli.override_variable).is_some() {
+    if host.var_os(target.cli.override_variable).is_some() {
         found.plan.automatic = false;
         found.plan.reason = Some(CliUpdateReason::CustomPath);
     }

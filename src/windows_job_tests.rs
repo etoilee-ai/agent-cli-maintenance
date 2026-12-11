@@ -68,7 +68,7 @@ async fn a_windows_installer_timeout_reaps_its_job_before_confirming_shutdown() 
     let root = std::env::var("SYSTEMROOT").unwrap();
     let host = HostEnv {
         home: temp.path().into(),
-        vars: [("SYSTEMROOT".into(), root.clone())].into(),
+        vars: [("SYSTEMROOT".into(), root.clone().into())].into(),
     };
     let command = crate::Installation {
         plan: crate::CliUpdatePlan {

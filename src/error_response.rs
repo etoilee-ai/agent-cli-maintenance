@@ -1,0 +1,71 @@
+//! Stable transport diagnostics without parsing human-readable messages.
+use crate::*;
+impl Error {
+    pub fn at_stage(self, stage: Stage) -> Self {
+        if matches!(self, Self::Context { .. }) {
+            self
+        } else {
+            Self::Context {
+                stage,
+                source: Box::new(self),
+            }
+        }
+    }
+    pub fn root(&self) -> &Self {
+        match self {
+            Self::Context { source, .. } => source.root(),
+            other => other,
+        }
+    }
+    pub fn response(&self) -> ErrorResponse {
+        let stage = match self {
+            Self::Context { stage, .. } => Some(*stage),
+            _ => None,
+        };
+        let error = self.root();
+        let code = match error {
+            Self::Manual(_) => ErrorCode::ManualRequired,
+            Self::TargetChanged => ErrorCode::TargetChanged,
+            Self::ManualLogin(_) => ErrorCode::ManualLogin,
+            Self::Busy => ErrorCode::Busy,
+            Self::Shutdown(_) => ErrorCode::Shutdown,
+            Self::TimedOut | Self::HomebrewConfirmationTimedOut(_) => ErrorCode::TimedOut,
+            Self::Installer(_) => ErrorCode::InstallerFailed,
+            Self::InstallPlan(_) => ErrorCode::PlanChanged,
+            Self::Integrity => ErrorCode::IntegrityFailed,
+            Self::Verification(_) => ErrorCode::VerificationFailed,
+            _ => ErrorCode::Failed,
+        };
+        let category = match error {
+            Self::Shutdown(_) => ErrorCategory::Cancellation,
+            Self::TimedOut
+            | Self::HomebrewConfirmationTimedOut(_)
+            | Self::Probe(CliProbeError::VersionTimeout { .. }) => ErrorCategory::Timeout,
+            Self::Probe(_) => ErrorCategory::Probe,
+            Self::Io(_) => ErrorCategory::Io,
+            Self::JoinPaths(_) => ErrorCategory::Environment,
+            Self::Verification(_) => ErrorCategory::Verification,
+            Self::Busy | Self::TargetChanged | Self::InstallPlan(_) => ErrorCategory::State,
+            _ => match stage {
+                Some(Stage::Request) => ErrorCategory::InvalidInput,
+                Some(Stage::Environment) => ErrorCategory::Environment,
+                _ => ErrorCategory::Execution,
+            },
+        };
+        ErrorResponse {
+            error: code,
+            category,
+            stage,
+            detail: self.to_string(),
+            reason: match error {
+                Self::Shutdown(reason) => Some(*reason),
+                _ => None,
+            },
+            plan: match error {
+                Self::Manual(plan) => Some(RecoveryPlan::Update(*plan.clone())),
+                Self::InstallPlan(plan) => Some(RecoveryPlan::Install(*plan.clone())),
+                _ => None,
+            },
+        }
+    }
+}

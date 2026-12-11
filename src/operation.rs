@@ -25,6 +25,7 @@ impl Control {
         if self.shutdown.is_closing() || *self.stopping.borrow() {
             return Err(ShutdownError::Stopping.into());
         }
+        crate::options::check()?;
         crate::interrupt::check()
     }
 }

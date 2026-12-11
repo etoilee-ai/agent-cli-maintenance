@@ -27,7 +27,7 @@ pub fn install_plan_interruptible(
     })
 }
 
-fn plan_with_probe(
+pub(crate) fn plan_with_probe(
     host: &HostEnv,
     target: Target<'_>,
     probe: impl FnOnce() -> Result<crate::Verification, crate::Error>,
@@ -112,13 +112,13 @@ pub(super) fn discover(
         !matches!(path.symlink_metadata(), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
     });
     let invalid_config = host
-        .var(target.config_variable)
+        .var_os(target.config_variable)
         .filter(|path| !std::path::Path::new(path).is_absolute());
     let invalid_location = standalone
-        .and_then(|recipe| host.var(recipe.install_dir_variable))
+        .and_then(|recipe| host.var_os(recipe.install_dir_variable))
         .filter(|_| plan.location.is_none());
     let repair = host
-        .var(target.cli.override_variable)
+        .var_os(target.cli.override_variable)
         .map(std::path::PathBuf::from)
         .or_else(|| occupied.map(std::path::Path::to_owned))
         .or_else(|| cli::broken_launcher(host, target))

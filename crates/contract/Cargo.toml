@@ -12,5 +12,9 @@ serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 specta = { version = "=2.0.0-rc.28", features = ["derive"], optional = true }
 
+semver = { version = "1", features = ["serde"] }
+schemars = { version = "1", features = ["semver1"], optional = true }
+
 [features]
+schema = ["dep:schemars"]
 specta = ["dep:specta"]

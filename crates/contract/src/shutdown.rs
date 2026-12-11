@@ -10,6 +10,7 @@ use std::time::Instant;
 )]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum ShutdownError {
     /// The gate is closed and admits no new work.
     #[error("the shutdown gate is closed and takes no new work")]

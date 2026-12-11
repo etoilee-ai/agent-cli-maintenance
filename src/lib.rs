@@ -8,9 +8,16 @@ mod authentication;
 pub use authentication::{
     auth_status, auth_status_interruptible, auth_status_with_shutdown, login, login_interruptible,
 };
+mod client;
+mod error_response;
 mod host;
+mod identity;
 mod interrupt;
 mod operation;
+mod options;
+mod process;
+pub use client::{Cancellation, MaintenanceClient, OperationHandle, OperationOptions};
+pub use options::Timeouts;
 mod runtime;
 mod selection;
 pub use agent_cli_contract::*;
@@ -36,20 +43,25 @@ use std::{fs::File, path::PathBuf, sync::Arc};
 use crate::shutdown::{Shutdown, ShutdownError};
 use tokio::sync::watch;
 
-pub use cli_update_plan::{Installation, plan};
+pub use cli_update_plan::plan;
 pub use cli_update_process::Outcome;
-pub use first_install::{Install, install};
+pub use first_install::install;
 pub use install_plan::{install_plan, install_plan_interruptible};
-pub use planned_update::{UpdatePlan, plan_update};
+pub use planned_update::plan_update;
 pub use probe::version_output;
 pub use semver::Version;
 pub use verification::{
-    ChannelStatus, Inspection, Requirements, Verification, inspect, inspect_interruptible,
-    parse_version, verify, verify_interruptible,
+    inspect, inspect_interruptible, parse_version, verify, verify_interruptible,
 };
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("{source}")]
+    Context {
+        stage: Stage,
+        #[source]
+        source: Box<Error>,
+    },
     #[error(transparent)]
     Shutdown(#[from] ShutdownError),
     #[error(transparent)]
@@ -92,7 +104,7 @@ pub struct Maintenance<'a> {
 fn state_directory(host: &HostEnv) -> PathBuf {
     #[cfg(windows)]
     let state = host
-        .var("LOCALAPPDATA")
+        .var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| host.home.join("AppData/Local"));
@@ -100,21 +112,51 @@ fn state_directory(host: &HostEnv) -> PathBuf {
     let state = host.home.join("Library/Application Support");
     #[cfg(not(any(windows, target_os = "macos")))]
     let state = host
-        .var("XDG_STATE_HOME")
+        .var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| host.home.join(".local/state"));
     state.join("agent-cli-maintenance")
 }
 
+// Explicit unlock also releases a lock if a concurrently forked child briefly inherited the
+// descriptor before exec closes it. All owned maintenance work is already finished at this point.
+impl Drop for Maintenance<'_> {
+    fn drop(&mut self) {
+        let _ = self._lock.unlock();
+    }
+}
+
 const LOCK_FILE: &str = "update.lock";
+
+fn open_lock(path: &std::path::Path, create: bool) -> std::io::Result<File> {
+    let mut options = File::options();
+    options
+        .read(true)
+        .write(create)
+        .create(create)
+        .truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(nix::fcntl::OFlag::O_NONBLOCK.bits());
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "maintenance lock is not a regular file",
+        ));
+    }
+    Ok(file)
+}
 
 impl<'a> Maintenance<'a> {
     /// Advisory only: inspect an existing lock without creating state. Execution still takes
     /// the exclusive lock and rediscovers the installation.
     pub fn is_busy(host: &HostEnv) -> Result<bool, Error> {
         let directory = state_directory(host);
-        let file = match File::open(directory.join(LOCK_FILE)) {
+        let file = match open_lock(&directory.join(LOCK_FILE), false) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 // Windows also reports a missing path when an ancestor is a regular file.
@@ -140,15 +182,11 @@ impl<'a> Maintenance<'a> {
             }
             Err(error) => return Err(error.into()),
         };
-        if !file.metadata()?.is_file() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "maintenance lock is not a regular file",
-            )
-            .into());
-        }
         match file.try_lock_shared() {
-            Ok(()) => Ok(false),
+            Ok(()) => {
+                file.unlock()?;
+                Ok(false)
+            }
             Err(std::fs::TryLockError::WouldBlock) => Ok(true),
             Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
         }
@@ -157,12 +195,7 @@ impl<'a> Maintenance<'a> {
     pub fn acquire(host: &'a HostEnv) -> Result<Self, Error> {
         let directory = state_directory(host);
         std::fs::create_dir_all(&directory)?;
-        let lock = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(directory.join(LOCK_FILE))?;
+        let lock = open_lock(&directory.join(LOCK_FILE), true)?;
         match lock.try_lock() {
             Ok(()) => Ok(Self { _lock: lock, host }),
             Err(std::fs::TryLockError::WouldBlock) => Err(Error::Busy),
@@ -198,22 +231,6 @@ impl<'a> Maintenance<'a> {
             result => result,
         }
     }
-}
-
-#[derive(Debug, serde::Serialize)]
-pub struct Update {
-    pub before: Option<Inspection>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub before_error: Option<String>,
-    pub after: Verification,
-}
-
-#[derive(Clone, Copy, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Phase {
-    Inspect,
-    Update,
-    Verify,
 }
 
 /// Update on explicit request, then probe through the host's normal resolver.
@@ -348,5 +365,27 @@ impl Maintenance<'_> {
             work.confirm();
         }
         result
+    }
+}
+
+#[cfg(all(test, unix))]
+mod lock_tests {
+    use super::*;
+    #[test]
+    fn guard_drop_unlocks_even_with_an_inherited_file_description() {
+        let temp = tempfile::tempdir().unwrap();
+        let host = HostEnv {
+            home: temp.path().into(),
+            vars: Default::default(),
+        };
+        let guard = Maintenance::acquire(&host).unwrap();
+        // A concurrent fork has this same open-file-description relationship until exec.
+        let inherited = guard._lock.try_clone().unwrap();
+        drop(guard);
+        assert!(!Maintenance::is_busy(&host).unwrap());
+        let next = Maintenance::acquire(&host).unwrap();
+        drop(inherited);
+        assert!(Maintenance::is_busy(&host).unwrap());
+        drop(next);
     }
 }

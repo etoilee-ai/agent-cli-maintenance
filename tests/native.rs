@@ -19,7 +19,7 @@ fn host(home: &Path, agent: &str) -> HostEnv {
     HostEnv {
         home: home.into(),
         vars: [
-            (key.into(), cli.to_string_lossy().into_owned()),
+            (key.into(), cli.as_os_str().to_owned()),
             ("MAINTENANCE_FIXTURE_AGENT".into(), agent.into()),
         ]
         .into(),
@@ -166,7 +166,7 @@ fn host_environment_and_home_are_used_by_version_probes() {
         .insert("MAINTENANCE_FIXTURE_MODE".into(), "environment".into());
     host.vars.insert(
         "MAINTENANCE_FIXTURE_HOME".into(),
-        temp.path().to_string_lossy().into_owned(),
+        temp.path().to_string_lossy().into_owned().into(),
     );
     // These supplied values must be normalized to HostEnv.home, just as for installation/login.
     host.vars.insert("HOME".into(), "incorrect-home".into());
@@ -213,7 +213,7 @@ fn native_claude(home: &Path) -> HostEnv {
     fs::copy(common::fixture_binary(), bin.join(name)).unwrap();
     HostEnv {
         home: home.into(),
-        vars: [("PATH".into(), bin.to_string_lossy().into_owned())].into(),
+        vars: [("PATH".into(), bin.as_os_str().to_owned())].into(),
     }
 }
 
@@ -391,7 +391,8 @@ fn sigterm_cleans_up_the_owned_update_tree_before_releasing_the_lock() {
             );
         }
         client.confirmed = true;
-        host.vars.remove("MAINTENANCE_FIXTURE_MODE");
+        host.vars
+            .remove(std::ffi::OsStr::new("MAINTENANCE_FIXTURE_MODE"));
         invoke(&host, "update", "claude-code", true);
     }
 }
@@ -408,11 +409,7 @@ fn sigterm_during_synchronous_progress_is_retained_between_phases() {
         let home = std::path::PathBuf::from(std::env::var_os("MAINTENANCE_PHASE_HOME").unwrap());
         let host = HostEnv {
             home: home.clone(),
-            vars: [(
-                "PATH".into(),
-                home.join(".local/bin").to_string_lossy().into_owned(),
-            )]
-            .into(),
+            vars: [("PATH".into(), home.join(".local/bin").into_os_string())].into(),
         };
         let pause = || {
             fs::write(home.join("phase-ready"), "ready").unwrap();
@@ -928,4 +925,157 @@ fn embedded_maintenance_cancels_owned_children_during_both_probes_and_execution(
             );
         }
     }
+}
+
+#[test]
+fn facade_preserves_caller_requirements_in_sync_and_async_hosts() {
+    use agent_cli_maintenance::{MaintenanceClient, OperationOptions, Version};
+    let temp = tempfile::tempdir().unwrap();
+    let client = MaintenanceClient::new(host(temp.path(), "codex"));
+    let mut options = OperationOptions::default();
+    assert!(
+        client
+            .verify(providers::CODEX, &options)
+            .unwrap()
+            .satisfies_requirements()
+    );
+    options.requirements.minimum = Some(Version::new(99, 0, 0));
+    assert!(
+        !client
+            .verify(providers::CODEX, &options)
+            .unwrap()
+            .satisfies_requirements()
+    );
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let handle = client
+            .spawn(options, |client, options| {
+                client.verify(providers::CODEX, options)
+            })
+            .unwrap();
+        assert!(!handle.wait().await.unwrap().satisfies_requirements());
+    });
+}
+
+#[test]
+fn facade_cancellation_and_deadlines_wait_for_cleanup() {
+    use agent_cli_maintenance::{
+        Error, MaintenanceClient, OperationOptions, shutdown::ShutdownError,
+    };
+    use std::time::{Duration, Instant};
+    for cancel in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut host = host(temp.path(), "codex");
+        host.vars
+            .insert("MAINTENANCE_FIXTURE_MODE".into(), "hold-probe".into());
+        let client = MaintenanceClient::new(host);
+        let mut options = OperationOptions::default();
+        options.timeouts.probe = Duration::from_secs(20);
+        if !cancel {
+            options.timeouts.total = Some(Duration::from_millis(100));
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let error = runtime.block_on(async {
+            let handle = client
+                .spawn(options, |client, options| {
+                    client.inspect(providers::CODEX, options)
+                })
+                .unwrap();
+            if cancel {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                handle.cancel();
+            }
+            handle.wait().await.unwrap_err()
+        });
+        if cancel {
+            assert!(matches!(
+                error.root(),
+                Error::Shutdown(ShutdownError::Stopping)
+            ));
+        } else {
+            assert!(matches!(
+                error.response().category,
+                agent_cli_maintenance::ErrorCategory::Timeout
+            ));
+        }
+        client.close();
+        client
+            .wait_closed(Instant::now() + Duration::from_secs(1))
+            .unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn process_environment_keeps_unrelated_non_unicode_values() {
+    use std::os::unix::ffi::OsStringExt;
+    let temp = tempfile::tempdir().unwrap();
+    let mut host = host(temp.path(), "codex");
+    host.vars.insert(
+        "UNRELATED_BINARY_VALUE".into(),
+        std::ffi::OsString::from_vec(vec![255]),
+    );
+    let result = invoke(&host, "inspect", "codex", true);
+    assert_eq!(result["version"], "0.174.0");
+}
+
+#[test]
+fn stdin_cancellation_returns_a_structured_response_after_cleanup() {
+    use std::{
+        io::Write,
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let mut host = host(temp.path(), "codex");
+    host.vars
+        .insert("MAINTENANCE_FIXTURE_MODE".into(), "hold-probe".into());
+    let mut child = command(&host)
+        .args(["inspect", "codex", "--cancel-stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    child.stdin.take().unwrap().write_all(b"cancel\n").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            let _ = child.wait();
+            panic!("stdin cancellation did not complete");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["error"], "shutdown");
+    assert_eq!(result["reason"], "stopping");
+}
+
+#[test]
+fn total_deadline_prevents_mutation_after_a_slow_progress_callback() {
+    use agent_cli_maintenance::{Error, Maintenance, MaintenanceClient, OperationOptions, Phase};
+    use std::time::Duration;
+    let temp = tempfile::tempdir().unwrap();
+    let host = native_claude(temp.path());
+    let client = MaintenanceClient::new(host.clone());
+    let mut options = OperationOptions::default();
+    options.timeouts.total = Some(Duration::from_millis(50));
+    let error = client
+        .update(providers::CLAUDE_CODE, &options, |phase| {
+            if matches!(phase, Phase::Inspect) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        })
+        .unwrap_err();
+    assert!(matches!(error.root(), Error::TimedOut));
+    assert!(!temp.path().join("updated").exists());
+    assert!(!Maintenance::is_busy(&host).unwrap());
 }

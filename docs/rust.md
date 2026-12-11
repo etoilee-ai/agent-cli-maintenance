@@ -82,3 +82,29 @@ The lock cannot stop existing CLI work or exclude external package managers. The
 Inspect `Error::TargetChanged`, `Error::Busy`, `Error::Manual` and `Error::Probe(CliProbeError)` by variant. The shared contract exports `PROTOCOL_VERSION` for its JSON shapes. Installer success alone does not prove that requirements were met: inspect `Update.after.satisfies_requirements()`. Only `Requirements.minimum` sets a version floor. With `None`, verification reports `minimum: null` and `meets_minimum: null` and imposes no minimum; `channel_version` is the authoritative channel tip supplied by your host, not a network lookup by this library.
 
 `Inspection`, `Verification` and plan types serialize to the [JSON protocol](https://github.com/etoilee-ai/agent-cli-maintenance/blob/main/docs/protocol.md). Authentication exposes only `Authenticated`, `Required` or `Unknown`; retain that distinction in your UI.
+
+## Recommended facade
+
+`MaintenanceClient` owns the environment snapshot and admission gate. Its mutation methods acquire and retain the maintenance lock through cleanup and final verification. Supply `OperationOptions` for requirements, target binding, cancellation and timeouts. Existing low-level entry points remain available.
+
+```no_run
+use agent_cli_maintenance::{MaintenanceClient, OperationOptions, providers};
+
+async fn inspect_cli() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let client = MaintenanceClient::from_process()?;
+    let operation = client.spawn(OperationOptions::default(), |client, options| {
+        client.inspect(providers::CODEX, options)
+    })?;
+    let _cancel = operation.cancellation();
+    // Keep `_cancel` wherever the host handles cancellation; call _cancel.cancel() if needed.
+    let inspection = operation.wait().await?;
+    println!("{}", inspection.version);
+    Ok(())
+}
+```
+
+Cancellation is one-way and belongs to an operation. Use fresh options for a new operation after cancellation. `OperationHandle::cancel` requests cancellation; `wait` observes completion after cleanup. Dropping a handle does not cancel its worker. `MaintenanceClient::close` refuses new operations; cancel outstanding operations with their own handles, then call `wait_closed` from a blocking thread. Application policy still prevents conflicting CLI work.
+
+`Timeouts` supplies probe, authentication, update, installation, login and cleanup budgets. An optional `total` limits the whole operation, including time spent in synchronous progress callbacks. Callbacks must return cooperatively. Cleanup has a separate allowance, and failure to confirm exit remains `shutdown/unconfirmed`. Timeout budgets are scoped to the calling thread and its internal current-thread runtime, restored on return or panic, and never stored as global defaults. The blocking methods still require `spawn_blocking` when used inside Tokio; `client.spawn` handles that boundary.
+
+**Unreleased 0.2.0 migration:** `HostEnv.vars` now stores `OsString` keys and values so unrelated native environment entries survive unchanged. Use `.into()` when inserting strings, `var` for text values, and `var_os` for paths or native values. Do not convert the whole environment with lossy Unicode conversion. Public result types now live in `agent-cli-contract` and remain re-exported from this crate. `Error::response()` supplies transport diagnostics; `Error::root()` accesses the underlying variant of a contextual error.
