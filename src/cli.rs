@@ -255,7 +255,7 @@ mod native_npm_tests {
         {
             let host = HostEnv {
                 home: temp.path().into(),
-                vars: [("PATH".into(), temp.path().display().to_string())].into(),
+                vars: [("PATH".into(), temp.path().as_os_str().to_owned())].into(),
             };
             assert_eq!(
                 broken_launcher(
