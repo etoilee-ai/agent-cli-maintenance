@@ -309,7 +309,7 @@ async fn execute_command(
     let result = tokio::select! {
         result = probe(&mut *child) => result.map(Some),
         () = tokio::time::sleep_until(deadline) => Ok(None),
-        _ = stopping.changed() => Ok(None),
+        _ = crate::operation::cancelled(&mut stopping) => Ok(None),
     };
     let _ = child.start_kill();
     let exited = child.wait().await;

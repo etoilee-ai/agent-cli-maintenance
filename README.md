@@ -39,7 +39,7 @@ The executable is `agent-cli-maintenance`. Each call writes one JSON result to s
 | `plan` | Read the automatic or manual decision and opaque target key. |
 | `update` | Pass `--expect-target KEY` to bind execution to that plan. |
 | `verify` | Rediscover from the original host environment. Pass `--minimum VERSION` and optionally the known `--channel-version VERSION`. |
-| `install-plan` / `install` | Inspect the first-install plan, then install using the reviewed upstream bootstrap. Recheck authentication. |
+| `install-plan` / `install` | Pass the same optional version requirements to both operations; inspect the first-install plan, then install using the reviewed upstream bootstrap. Recheck authentication. |
 | `auth-status` / `login` | Read the login state or start the provider's official sign-in flow. |
 
 Pass `codex` or `claude-code` after the operation. Preserve the host's environment across planning and execution. `AGENT_CLI_CODEX_PATH` and `AGENT_CLI_CLAUDE_PATH` are explicit overrides. A pinned copy, an unidentified installation or one needing elevation can return a manual plan. For interactive sign-in, run `agent-cli-maintenance login <agent-id>` from a terminal. The provider can display its browser fallback URL directly on that terminal. Piped and embedded hosts receive only the authentication result. If the browser asks for a code to be pasted into the CLI, or does not open, cancel and use the provider’s terminal login command (for Codex, `codex login`), then recheck `auth-status`.

@@ -11,28 +11,7 @@ const USAGE: &str = concat!(
 fn main() -> ExitCode {
     let (response, ok) = match run() {
         Ok(pair) => pair,
-        Err(error) => {
-            let code = match &error {
-                Error::Manual(_) => "manual_required",
-                Error::TargetChanged => "target_changed",
-                Error::ManualLogin(_) => "manual_login",
-                Error::Busy => "busy",
-                Error::Shutdown(_) => "shutdown",
-                Error::TimedOut | Error::HomebrewConfirmationTimedOut(_) => "timed_out",
-                Error::Installer(_) => "installer_failed",
-                Error::InstallPlan(_) => "plan_changed",
-                Error::Integrity => "integrity_failed",
-                Error::Verification(_) => "verification_failed",
-                _ => "failed",
-            };
-            let mut response = json!({"error": code, "detail": error.to_string()});
-            if let Error::Manual(policy) = error {
-                response["plan"] = json!(policy);
-            } else if let Error::InstallPlan(policy) = error {
-                response["plan"] = json!(policy);
-            }
-            (response, false)
-        }
+        Err(error) => (error_response(error), false),
     };
     println!("{response}");
     if ok {
@@ -40,6 +19,32 @@ fn main() -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+fn error_response(error: Error) -> Value {
+    let code = match &error {
+        Error::Manual(_) => "manual_required",
+        Error::TargetChanged => "target_changed",
+        Error::ManualLogin(_) => "manual_login",
+        Error::Busy => "busy",
+        Error::Shutdown(_) => "shutdown",
+        Error::TimedOut | Error::HomebrewConfirmationTimedOut(_) => "timed_out",
+        Error::Installer(_) => "installer_failed",
+        Error::InstallPlan(_) => "plan_changed",
+        Error::Integrity => "integrity_failed",
+        Error::Verification(_) => "verification_failed",
+        _ => "failed",
+    };
+    let mut response = json!({"error": code, "detail": error.to_string()});
+    if let Error::Shutdown(reason) = &error {
+        response["reason"] = json!(reason);
+    }
+    if let Error::Manual(policy) = error {
+        response["plan"] = json!(policy);
+    } else if let Error::InstallPlan(policy) = error {
+        response["plan"] = json!(policy);
+    }
+    response
 }
 
 fn run() -> Result<(Value, bool), Error> {
@@ -73,8 +78,10 @@ fn run() -> Result<(Value, bool), Error> {
             continue;
         }
         let slot = match (operation.as_str(), option.as_str()) {
-            ("verify" | "update" | "install", "--minimum") => &mut requirements.minimum,
-            ("verify" | "update" | "install", "--channel-version") => {
+            ("verify" | "update" | "install" | "install-plan", "--minimum") => {
+                &mut requirements.minimum
+            }
+            ("verify" | "update" | "install" | "install-plan", "--channel-version") => {
                 &mut requirements.channel_version
             }
             _ => return Err(usage()),
@@ -110,7 +117,9 @@ fn run() -> Result<(Value, bool), Error> {
         )),
         "install-plan" => Ok((
             json!(agent_cli_maintenance::install_plan_interruptible(
-                &host, target
+                &host,
+                target,
+                &requirements
             )?),
             true,
         )),
@@ -140,5 +149,25 @@ fn run() -> Result<(Value, bool), Error> {
             Ok((json!(updated), updated.after.satisfies_requirements()))
         }
         _ => Err(usage()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_cli_maintenance::shutdown::ShutdownError;
+
+    #[test]
+    fn shutdown_recovery_does_not_require_parsing_diagnostics() {
+        for (reason, expected) in [
+            (ShutdownError::Stopping, "stopping"),
+            (ShutdownError::Unconfirmed, "unconfirmed"),
+        ] {
+            let response = error_response(reason.into());
+            assert_eq!(response["error"], "shutdown");
+            assert_eq!(response["reason"], expected);
+            assert!(response["detail"].is_string());
+        }
+        assert!(error_response(Error::Busy).get("reason").is_none());
     }
 }

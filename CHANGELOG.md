@@ -2,6 +2,11 @@
 
 ## 0.2.0
 
+- Accept caller-supplied minimum/channel versions during installation planning, matching execution; Rust planning now takes `&Requirements` and returns `Result`.
+- Add `Maintenance::update` for target-bound updates with caller cancellation and final verification under one guard; track both version probes and phase callbacks with the caller's shutdown gate.
+- Include machine-readable `reason: stopping | unconfirmed` on JSON shutdown errors; recovery decisions remain with the caller.
+- Report lock-inspection I/O failures as errors instead of a busy installation plan.
+
 - Minimum versions are supplied only by callers through `Requirements.minimum` or `--minimum`; provider metadata has no default floor. Authorization and user confirmation are caller policies.
 
 - **Breaking:** use the `agent-cli-maintenance` executable, `AGENT_CLI_CODEX_PATH` / `AGENT_CLI_CLAUDE_PATH` overrides and the `agent-cli-maintenance` lock namespace; no legacy aliases or state migration are provided. Stop older maintenance processes before upgrading.

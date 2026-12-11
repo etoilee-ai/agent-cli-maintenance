@@ -14,7 +14,7 @@ Every normal return writes one JSON object and newline to stdout. Exit 0 means t
 | `plan` | None | `plan`, `program`, `args`, `executable`, `remove_env`, `target_key`. |
 | `update` | `--expect-target KEY`, `--minimum VERSION`, `--channel-version VERSION` | `before` inspection or null, optional `before_error`, and `after` verification. |
 | `verify` | `--minimum VERSION`, `--channel-version VERSION` | A verification object. |
-| `install-plan` | None | `action`, `publisher`, `source`, `location`, `detail`. |
+| `install-plan` | `--minimum VERSION`, `--channel-version VERSION` | `action`, `publisher`, `source`, `location`, `detail`. |
 | `install` | `--minimum VERSION`, `--channel-version VERSION` | `after` verification and `authentication`. |
 | `auth-status`, `login` | None | `authentication`: `authenticated`, `required` or `unknown`. |
 
@@ -24,7 +24,7 @@ An automatic plan has `plan.automatic: true`, normally `plan.reason: null`, and 
 
 Manual reasons are `unknown_installation`, `custom_path`, `missing_manager`, `unsupported` and `requires_elevation`. A successful `plan` command means a decision was produced, including manual decisions.
 
-First-install actions are `install`, `ready`, `update`, `repair`, `unsupported` and `busy`. A plan does not perform installation. Installer phases are `downloading`, `installing` and `verifying`, reported through the progress callback or stderr events rather than installation-plan fields. The library does not encode application-specific admission rules or operation identifiers.
+First-install actions are `install`, `ready`, `update`, `repair`, `unsupported` and `busy`. A plan does not perform installation. Pass the same explicit version requirements to `install-plan` and `install`; omitting them imposes no version floor or channel requirement. `ready` means the selected installation meets those requirements. A real lock conflict produces `busy`; a lock inspection I/O failure returns a nonzero error, not a busy plan. Installer phases are `downloading`, `installing` and `verifying`, reported through the progress callback or stderr events rather than installation-plan fields. The library does not encode application-specific admission rules or operation identifiers.
 
 ## Migrating to protocol 2
 
@@ -68,7 +68,7 @@ Example failure:
 | `target_changed` | Rediscover, obtain a new target key and apply the caller's authorization policy before retrying. Do not reuse the old key. |
 | `manual_required` | Show the included `plan` and offer the appropriate provider/package-manager recovery. |
 | `busy` | Wait for the current maintenance operation to finish; prevent conflicting CLI work. |
-| `shutdown` | Wait for owned work to stop. `WORK_EXIT_UNCONFIRMED` in `detail` means cleanup was not confirmed; do not assume it is safe to retry. |
+| `shutdown` | Wait for owned work to stop. `reason: "stopping"` reports cancellation or closed admission. `reason: "unconfirmed"` means cleanup was not confirmed; do not assume it is safe to retry. Use `reason`, never parse `detail`. |
 | `timed_out` | The deadline expired. Inspect the installation before another attempt; preserve any Homebrew recovery guidance in `detail`. |
 | `installer_failed` | Show the bounded installer diagnostic and inspect the resulting installation. Failure can leave partial upstream changes. |
 | `integrity_failed` | The bootstrap differs from the reviewed SHA-256 pin. Use manual official installation or a reviewed library update; never bypass the check. |
@@ -76,6 +76,14 @@ Example failure:
 | `verification_failed` | Inspect the installed CLI and repair the selected copy or required version. |
 | `manual_login` | Offer the official terminal login command in `detail`, then recheck `auth-status`. |
 | `failed` | Argument, environment, I/O, version-format or other failure. Display `detail`; correct the cause before retrying. |
+
+Shutdown responses include a stable machine-readable reason:
+
+```json
+{"error":"shutdown","reason":"unconfirmed","detail":"WORK_EXIT_UNCONFIRMED: could not confirm that owned work exited"}
+```
+
+`reason` describes an observed condition; retry and recovery policy belongs to the caller. Other error responses do not include this shutdown reason. Existing human-readable diagnostics are retained for display.
 
 Authentication commands intentionally do not return raw provider output. Installer error diagnostics may contain local paths or package-manager output; redact them before sharing a bug report.
 

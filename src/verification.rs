@@ -52,6 +52,16 @@ pub(crate) fn inspect_selected_interruptible(
     install: &Installation,
     interruptible: bool,
 ) -> Result<Inspection, Error> {
+    inspect_selected_controlled(host, target, install, interruptible, None)
+}
+
+pub(crate) fn inspect_selected_controlled(
+    host: &HostEnv,
+    target: Target<'_>,
+    install: &Installation,
+    interruptible: bool,
+    control: Option<&crate::operation::Control>,
+) -> Result<Inspection, Error> {
     let recipe = target
         .recipe
         .ok_or_else(|| Error::Message("adapter has no maintenance recipe".into()))?;
@@ -78,6 +88,7 @@ pub(crate) fn inspect_selected_interruptible(
         &std::env::join_paths(dirs)?,
         host,
         interruptible,
+        control,
     )?;
     selection.recheck(host, target)?;
     let version = parse_version(&output, recipe.version).ok_or_else(|| {
@@ -149,10 +160,20 @@ pub(crate) fn verify_with_interrupt(
     requirements: &Requirements,
     interruptible: bool,
 ) -> Result<Verification, Error> {
+    verify_controlled(host, target, requirements, interruptible, None)
+}
+
+pub(crate) fn verify_controlled(
+    host: &HostEnv,
+    target: Target<'_>,
+    requirements: &Requirements,
+    interruptible: bool,
+    control: Option<&crate::operation::Control>,
+) -> Result<Verification, Error> {
     crate::interrupt::scope(interruptible, || {
         use std::cmp::Ordering;
         let installation =
-            inspect_selected_interruptible(host, target, &plan(host, target), interruptible)?;
+            inspect_selected_controlled(host, target, &plan(host, target), interruptible, control)?;
         let minimum = requirements.minimum.clone();
         let meets_minimum = minimum
             .as_ref()

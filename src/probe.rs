@@ -12,7 +12,7 @@ pub fn version_output<'a>(
     path: &OsStr,
     environment: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Result<Vec<u8>, Error> {
-    output(name, executable, path, environment, None, false)
+    output(name, executable, path, environment, None, false, None)
 }
 
 pub(crate) fn for_host(
@@ -21,6 +21,7 @@ pub(crate) fn for_host(
     path: &OsStr,
     host: &crate::HostEnv,
     interruptible: bool,
+    control: Option<&crate::operation::Control>,
 ) -> Result<Vec<u8>, Error> {
     output(
         name,
@@ -31,6 +32,7 @@ pub(crate) fn for_host(
             .map(|(key, value)| (key.as_str(), value.as_str())),
         Some(&host.home),
         interruptible,
+        control,
     )
 }
 
@@ -41,12 +43,17 @@ fn output<'a>(
     environment: impl IntoIterator<Item = (&'a str, &'a str)>,
     home: Option<&Path>,
     interruptible: bool,
+    control: Option<&crate::operation::Control>,
 ) -> Result<Vec<u8>, Error> {
+    let mut control = control
+        .cloned()
+        .unwrap_or_else(crate::operation::Control::detached);
+    control.check()?;
     let runtime = crate::runtime::blocking()?;
     runtime.block_on(async {
         use tokio::io::AsyncReadExt;
         let mut interrupt = crate::interrupt::Interrupt::new(interruptible)?;
-        let gate = std::sync::Arc::new(crate::shutdown::Shutdown::default());
+        let gate = &control.shutdown;
         let mut command = process_wrap::tokio::CommandWrap::with_new(executable, |command| {
             crate::host::command_environment(command, environment, path, home);
             command
@@ -56,12 +63,15 @@ fn output<'a>(
                 .stderr(Stdio::null());
         });
         crate::cli_update_process::contain(&mut command);
+        control.check()?;
+        let mut admission = gate.admit()?;
+        let completion = admission.completion();
         let (mut child, work) =
-            crate::process_child::spawn(&mut command, gate.admit()?).map_err(|error| {
+            crate::process_child::spawn(&mut command, admission).map_err(|error| {
                 if matches!(error, Error::Shutdown(_)) {
                     return error;
                 }
-                if gate.wait(std::time::Instant::now()).is_err() {
+                if !completion.is_confirmed() {
                     Error::Shutdown(ShutdownError::Unconfirmed)
                 } else {
                     CliProbeError::VersionCheck {
@@ -106,6 +116,7 @@ fn output<'a>(
                 CliProbeError::VersionTimeout { agent: name.into() }.into()
             )),
             _ = interrupt.cancelled() => Err(Error::Shutdown(ShutdownError::Stopping)),
+            _ = crate::operation::cancelled(&mut control.stopping) => Err(Error::Shutdown(ShutdownError::Stopping)),
         };
         // A launcher can exit while a helper still owns the installation or a pipe.
         // Terminate the owned group/job on every outcome and confirm its exit before returning.

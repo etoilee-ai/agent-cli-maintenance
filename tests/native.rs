@@ -374,6 +374,12 @@ fn sigterm_cleans_up_the_owned_update_tree_before_releasing_the_lock() {
             serde_json::from_slice::<Value>(&output.stdout).unwrap()["error"],
             expected_error
         );
+        if expected_error == "shutdown" {
+            assert_eq!(
+                serde_json::from_slice::<Value>(&output.stdout).unwrap()["reason"],
+                "stopping"
+            );
+        }
         for file in ["updater-pid", "helper-pid"] {
             let pid = fs::read_to_string(temp.path().join(file))
                 .unwrap()
@@ -564,5 +570,319 @@ fn an_independently_terminated_embedded_auth_probe_does_not_close_the_host() {
             nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None),
             Err(nix::errno::Errno::ESRCH)
         );
+    }
+}
+
+#[test]
+fn install_planning_and_execution_share_caller_requirements() {
+    use agent_cli_maintenance::{CliInstallAction, Requirements, Version, install_plan};
+    for (agent, id, target) in [
+        ("codex", "codex", providers::CODEX),
+        ("claude", "claude-code", providers::CLAUDE_CODE),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let host = host(temp.path(), agent);
+        for option in ["--minimum", "--channel-version"] {
+            for (version, expected) in [
+                ("0.0.1", CliInstallAction::Ready),
+                ("9.0.0", CliInstallAction::Update),
+            ] {
+                let mut requirements = Requirements::default();
+                if option == "--minimum" {
+                    requirements.minimum = Some(Version::parse(version).unwrap());
+                } else {
+                    requirements.channel_version = Some(Version::parse(version).unwrap());
+                }
+                assert_eq!(
+                    install_plan(&host, target, &requirements).unwrap().action,
+                    expected
+                );
+                let planned = command(&host)
+                    .args(["install-plan", id, option, version])
+                    .output()
+                    .unwrap();
+                assert!(planned.status.success());
+                let planned: Value = serde_json::from_slice(&planned.stdout).unwrap();
+                assert_eq!(planned["action"], serde_json::to_value(expected).unwrap());
+                let installed = command(&host)
+                    .args(["install", id, option, version])
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    installed.status.success(),
+                    expected == CliInstallAction::Ready
+                );
+                let installed: Value = serde_json::from_slice(&installed.stdout).unwrap();
+                if expected == CliInstallAction::Update {
+                    assert_eq!(installed["error"], "plan_changed");
+                    assert_eq!(installed["plan"], planned);
+                }
+            }
+        }
+        let duplicate = command(&host)
+            .args([
+                "install-plan",
+                id,
+                "--minimum",
+                "1.0.0",
+                "--minimum",
+                "2.0.0",
+            ])
+            .output()
+            .unwrap();
+        assert!(!duplicate.status.success());
+    }
+}
+
+#[test]
+fn install_planning_distinguishes_lock_contention_from_io_failure() {
+    use agent_cli_maintenance::{CliInstallAction, Error, Maintenance, Requirements, install_plan};
+    let temp = tempfile::tempdir().unwrap();
+    let host = host(temp.path(), "codex");
+    let requirements = Requirements::default();
+    {
+        let _guard = Maintenance::acquire(&host).unwrap();
+        assert_eq!(
+            install_plan(&host, providers::CODEX, &requirements)
+                .unwrap()
+                .action,
+            CliInstallAction::Busy
+        );
+        assert_eq!(
+            invoke(&host, "install-plan", "codex", true)["action"],
+            "busy"
+        );
+    }
+    assert_eq!(
+        install_plan(&host, providers::CODEX, &requirements)
+            .unwrap()
+            .action,
+        CliInstallAction::Ready
+    );
+    // Put a regular file where the state directory must be. This is deterministic on both
+    // supported OSes, unlike chmod-based failures under administrators or root.
+    let directory = if cfg!(target_os = "macos") {
+        temp.path()
+            .join("Library/Application Support/agent-cli-maintenance")
+    } else if cfg!(windows) {
+        temp.path().join("AppData/Local/agent-cli-maintenance")
+    } else {
+        temp.path().join(".local/state/agent-cli-maintenance")
+    };
+    fs::remove_file(directory.join("update.lock")).unwrap();
+    fs::remove_dir(&directory).unwrap();
+    fs::write(directory, "not a directory").unwrap();
+    assert!(matches!(
+        install_plan(&host, providers::CODEX, &requirements),
+        Err(Error::Io(_))
+    ));
+    let response = invoke(&host, "install-plan", "codex", false);
+    assert_eq!(response["error"], "failed");
+    assert!(response.get("action").is_none());
+}
+
+#[test]
+fn embedded_update_binds_the_target_and_verifies_with_the_callers_requirements() {
+    use agent_cli_maintenance::{
+        Error, Maintenance, Phase, Requirements, Version, plan_update, shutdown::Shutdown,
+    };
+    use std::{sync::Arc, time::Instant};
+    let temp = tempfile::tempdir().unwrap();
+    let host = native_claude(temp.path());
+    let key = plan_update(&host, providers::CLAUDE_CODE)
+        .target_key
+        .unwrap();
+    let shutdown = Arc::new(Shutdown::default());
+    let (_cancel, stopping) = tokio::sync::watch::channel(false);
+    let mut guard = Maintenance::acquire(&host).unwrap();
+    let stale = guard.update(
+        providers::CLAUDE_CODE,
+        &Requirements::default(),
+        Some("stale"),
+        &shutdown,
+        stopping.clone(),
+        |_| {},
+    );
+    assert!(matches!(stale, Err(Error::TargetChanged)));
+    assert!(!temp.path().join("updated").exists());
+    let mut phases = Vec::new();
+    let result = guard
+        .update(
+            providers::CLAUDE_CODE,
+            &Requirements {
+                minimum: Some(Version::parse("9.0.0").unwrap()),
+                ..Requirements::default()
+            },
+            Some(&key),
+            &shutdown,
+            stopping,
+            |phase| {
+                assert!(Maintenance::is_busy(&host).unwrap());
+                assert!(
+                    shutdown.wait(Instant::now()).is_err(),
+                    "operation remains registered across callbacks"
+                );
+                phases.push(match phase {
+                    Phase::Inspect => "inspect",
+                    Phase::Update => "update",
+                    Phase::Verify => "verify",
+                });
+            },
+        )
+        .unwrap();
+    assert_eq!(phases, ["inspect", "update", "verify"]);
+    assert_eq!(result.before.unwrap().version.to_string(), "2.1.89");
+    assert_eq!(result.after.installation.version.to_string(), "2.1.90");
+    assert!(!result.after.satisfies_requirements());
+    shutdown.wait(Instant::now()).unwrap();
+    assert!(Maintenance::is_busy(&host).unwrap());
+    drop(guard);
+    assert!(!Maintenance::is_busy(&host).unwrap());
+}
+
+#[test]
+fn embedded_update_rechecks_the_target_after_the_update_callback() {
+    use agent_cli_maintenance::{Error, Maintenance, Phase, Requirements, plan_update};
+    let temp = tempfile::tempdir().unwrap();
+    let host = native_claude(temp.path());
+    let planned = plan_update(&host, providers::CLAUDE_CODE);
+    let launcher = planned.installation.executable.unwrap();
+    let (_cancel, stopping) = tokio::sync::watch::channel(false);
+    let result = Maintenance::acquire(&host).unwrap().update(
+        providers::CLAUDE_CODE,
+        &Requirements::default(),
+        planned.target_key.as_deref(),
+        &Default::default(),
+        stopping,
+        |phase| {
+            if matches!(phase, Phase::Update) {
+                let replaced = launcher.with_extension("previous");
+                fs::rename(&launcher, replaced).unwrap();
+                fs::copy(common::fixture_binary(), &launcher).unwrap();
+            }
+        },
+    );
+    assert!(matches!(result, Err(Error::TargetChanged)), "{result:?}");
+    assert!(!temp.path().join("updated").exists());
+}
+
+#[test]
+fn embedded_update_honors_cancellation_and_closed_admission_between_phases() {
+    use agent_cli_maintenance::{
+        Error, Maintenance, Phase, Requirements, plan_update,
+        shutdown::{Shutdown, ShutdownError},
+    };
+    use std::{sync::Arc, time::Instant};
+    for stage in ["before", "inspect", "update", "verify"] {
+        for close in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let host = native_claude(temp.path());
+            let key = plan_update(&host, providers::CLAUDE_CODE)
+                .target_key
+                .unwrap();
+            let shutdown = Arc::new(Shutdown::default());
+            let (cancel, stopping) = tokio::sync::watch::channel(false);
+            let stop = || {
+                if close {
+                    shutdown.close();
+                } else {
+                    cancel.send_replace(true);
+                }
+            };
+            if stage == "before" {
+                stop();
+            }
+            let result = Maintenance::acquire(&host).unwrap().update(
+                providers::CLAUDE_CODE,
+                &Requirements::default(),
+                Some(&key),
+                &shutdown,
+                stopping,
+                |phase| {
+                    if stage
+                        == match phase {
+                            Phase::Inspect => "inspect",
+                            Phase::Update => "update",
+                            Phase::Verify => "verify",
+                        }
+                    {
+                        stop();
+                    }
+                },
+            );
+            assert!(
+                matches!(result, Err(Error::Shutdown(ShutdownError::Stopping))),
+                "{stage}: {result:?}"
+            );
+            assert_eq!(temp.path().join("updated").exists(), stage == "verify");
+            shutdown.wait(Instant::now()).unwrap();
+            assert!(!Maintenance::is_busy(&host).unwrap());
+        }
+    }
+}
+
+#[test]
+fn embedded_update_cancels_owned_children_during_both_probes_and_execution() {
+    use agent_cli_maintenance::{
+        Error, Maintenance, Requirements, plan_update,
+        shutdown::{Shutdown, ShutdownError},
+    };
+    use std::{
+        sync::{Arc, mpsc},
+        thread,
+        time::{Duration, Instant},
+    };
+    for mode in ["hold-probe", "hold", "hold-final-probe"] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut host = native_claude(temp.path());
+        host.vars
+            .insert("MAINTENANCE_FIXTURE_MODE".into(), mode.into());
+        let key = plan_update(&host, providers::CLAUDE_CODE)
+            .target_key
+            .unwrap();
+        let shutdown = Arc::new(Shutdown::default());
+        let (cancel, stopping) = tokio::sync::watch::channel(false);
+        let gate = shutdown.clone();
+        let worker_host = host.clone();
+        let (done, result) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let result = Maintenance::acquire(&worker_host).unwrap().update(
+                providers::CLAUDE_CODE,
+                &Requirements::default(),
+                Some(&key),
+                &gate,
+                stopping,
+                |_| {},
+            );
+            done.send(result).unwrap();
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !temp.path().join("tree-ready").exists() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let ready = temp.path().join("tree-ready").exists();
+        cancel.send_replace(true);
+        let result = result
+            .recv_timeout(Duration::from_secs(10))
+            .expect("bounded cancellation and cleanup");
+        worker.join().unwrap();
+        assert!(ready, "{mode}: provider did not start");
+        assert!(
+            matches!(result, Err(Error::Shutdown(ShutdownError::Stopping))),
+            "{mode}: {result:?}"
+        );
+        shutdown.wait(Instant::now()).unwrap();
+        assert!(!Maintenance::is_busy(&host).unwrap());
+        #[cfg(unix)]
+        for file in ["updater-pid", "helper-pid"] {
+            let pid = fs::read_to_string(temp.path().join(file))
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert_eq!(
+                nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None),
+                Err(nix::errno::Errno::ESRCH)
+            );
+        }
     }
 }
