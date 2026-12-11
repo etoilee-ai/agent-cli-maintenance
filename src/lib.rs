@@ -10,6 +10,7 @@ pub use authentication::{
 };
 mod host;
 mod interrupt;
+mod operation;
 mod runtime;
 mod selection;
 pub use agent_cli_contract::*;
@@ -112,11 +113,40 @@ impl<'a> Maintenance<'a> {
     /// Advisory only: inspect an existing lock without creating state. Execution still takes
     /// the exclusive lock and rediscovers the installation.
     pub fn is_busy(host: &HostEnv) -> Result<bool, Error> {
-        let file = match File::open(state_directory(host).join(LOCK_FILE)) {
+        let directory = state_directory(host);
+        let file = match File::open(directory.join(LOCK_FILE)) {
             Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // Windows also reports a missing path when an ancestor is a regular file.
+                // Only an absent lock in a usable directory tree means "not busy".
+                for parent in directory.ancestors() {
+                    match parent.metadata() {
+                        Ok(metadata) if metadata.is_dir() => break,
+                        Ok(_) => {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::NotADirectory,
+                                format!(
+                                    "maintenance state parent is not a directory: {}",
+                                    parent.display()
+                                ),
+                            )
+                            .into());
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                return Ok(false);
+            }
             Err(error) => return Err(error.into()),
         };
+        if !file.metadata()?.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "maintenance lock is not a regular file",
+            )
+            .into());
+        }
         match file.try_lock_shared() {
             Ok(()) => Ok(false),
             Err(std::fs::TryLockError::WouldBlock) => Ok(true),
@@ -209,53 +239,114 @@ pub fn update_with_expected_target(
     requirements: &Requirements,
     expected: Option<&str>,
     interruptible: bool,
-    mut progress: impl FnMut(Phase),
+    progress: impl FnMut(Phase),
 ) -> Result<Update, Error> {
     crate::interrupt::scope(interruptible, || {
-        let _maintenance = Maintenance::acquire(host)?;
-        progress(Phase::Inspect);
-        let installation = match expected {
-            Some(key) => planned_update::matching(host, target, key)?,
-            None => plan(host, target),
-        };
-        if !installation.plan.automatic {
-            return Err(Error::Manual(Box::new(installation.plan)));
-        }
-        let (before, before_error) = match verification::inspect_selected_interruptible(
-            host,
+        Maintenance::acquire(host)?.update_inner(
             target,
-            &installation,
-            interruptible,
-        ) {
-            Ok(snapshot) => (Some(snapshot), None),
-            Err(error @ (Error::Shutdown(_) | Error::TargetChanged)) => {
-                return Err(error);
-            }
-            Err(error) => (None, Some(error.to_string())),
-        };
-        let shutdown = Arc::new(Shutdown::default());
-        let (_stop, stopping) = watch::channel(false);
-        progress(Phase::Update);
-        let outcome = cli_update_process::run(
-            &installation,
-            target,
-            host,
-            &shutdown,
-            stopping,
-            interruptible,
+            requirements,
             expected,
-        )?;
-        if outcome.timed_out {
-            return Err(Error::TimedOut);
-        }
-        if !outcome.success {
-            return Err(Error::Installer(outcome.detail));
-        }
-        progress(Phase::Verify);
-        Ok(Update {
-            before,
-            before_error,
-            after: verification::verify_with_interrupt(host, target, requirements, interruptible)?,
-        })
+            interruptible,
+            &operation::Control::detached(),
+            progress,
+        )
     })
+}
+
+impl Maintenance<'_> {
+    /// Update and verify under this guard, with optional target binding and caller-owned
+    /// cancellation. No signal handlers are installed. Keep the guard until this returns.
+    /// Send `true` to cancel; close the shutdown gate to refuse further work.
+    pub fn update(
+        &mut self,
+        target: Target<'_>,
+        requirements: &Requirements,
+        expected: Option<&str>,
+        shutdown: &Arc<Shutdown>,
+        stopping: watch::Receiver<bool>,
+        progress: impl FnMut(Phase),
+    ) -> Result<Update, Error> {
+        self.update_inner(
+            target,
+            requirements,
+            expected,
+            false,
+            &operation::Control {
+                shutdown: shutdown.clone(),
+                stopping,
+            },
+            progress,
+        )
+    }
+
+    fn update_inner(
+        &mut self,
+        target: Target<'_>,
+        requirements: &Requirements,
+        expected: Option<&str>,
+        interruptible: bool,
+        control: &operation::Control,
+        mut progress: impl FnMut(Phase),
+    ) -> Result<Update, Error> {
+        control.check()?;
+        // Track the entire operation, including callbacks and the intervals between children.
+        let work = control.shutdown.admit()?;
+        let result = (|| {
+            let host = self.host;
+            progress(Phase::Inspect);
+            control.check()?;
+            let installation = match expected {
+                Some(key) => planned_update::matching(host, target, key)?,
+                None => plan(host, target),
+            };
+            if !installation.plan.automatic {
+                return Err(Error::Manual(Box::new(installation.plan)));
+            }
+            let (before, before_error) = match verification::inspect_selected_controlled(
+                host,
+                target,
+                &installation,
+                interruptible,
+                Some(control),
+            ) {
+                Ok(snapshot) => (Some(snapshot), None),
+                Err(error @ (Error::Shutdown(_) | Error::TargetChanged)) => return Err(error),
+                Err(error) => (None, Some(error.to_string())),
+            };
+            progress(Phase::Update);
+            control.check()?;
+            let outcome = cli_update_process::run(
+                &installation,
+                target,
+                host,
+                &control.shutdown,
+                control.stopping.clone(),
+                interruptible,
+                expected,
+            )?;
+            if outcome.timed_out {
+                return Err(Error::TimedOut);
+            }
+            if !outcome.success {
+                return Err(Error::Installer(outcome.detail));
+            }
+            progress(Phase::Verify);
+            control.check()?;
+            Ok(Update {
+                before,
+                before_error,
+                after: verification::verify_controlled(
+                    host,
+                    target,
+                    requirements,
+                    interruptible,
+                    Some(control),
+                )?,
+            })
+        })();
+        if !matches!(result, Err(Error::Shutdown(ShutdownError::Unconfirmed))) {
+            work.confirm();
+        }
+        result
+    }
 }

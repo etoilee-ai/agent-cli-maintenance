@@ -4,10 +4,12 @@ use crate::{CliInstallAction, CliInstallPlan, HostEnv, SystemText};
 use crate::{Maintenance, Requirements, Target};
 
 /// Read installation evidence without starting an installer.
-pub fn install_plan(host: &HostEnv, target: Target<'_>) -> CliInstallPlan {
-    plan_with_probe(host, target, || {
-        crate::verify(host, target, &Requirements::default())
-    })
+pub fn install_plan(
+    host: &HostEnv,
+    target: Target<'_>,
+    requirements: &Requirements,
+) -> Result<CliInstallPlan, crate::Error> {
+    plan_with_probe(host, target, || crate::verify(host, target, requirements))
 }
 
 /// Standalone plan entry point with signal cancellation during version probes.
@@ -16,20 +18,12 @@ pub fn install_plan(host: &HostEnv, target: Target<'_>) -> CliInstallPlan {
 pub fn install_plan_interruptible(
     host: &HostEnv,
     target: Target<'_>,
+    requirements: &Requirements,
 ) -> Result<CliInstallPlan, crate::Error> {
     crate::interrupt::scope(true, || {
-        let mut shutdown = None;
-        let plan = plan_with_probe(host, target, || {
-            let result = crate::verify_interruptible(host, target, &Requirements::default());
-            if let Err(crate::Error::Shutdown(error)) = &result {
-                shutdown = Some(*error);
-            }
-            result
-        });
-        match shutdown {
-            Some(error) => Err(error.into()),
-            None => Ok(plan),
-        }
+        plan_with_probe(host, target, || {
+            crate::verify_interruptible(host, target, requirements)
+        })
     })
 }
 
@@ -37,13 +31,24 @@ fn plan_with_probe(
     host: &HostEnv,
     target: Target<'_>,
     probe: impl FnOnce() -> Result<crate::Verification, crate::Error>,
-) -> CliInstallPlan {
-    if Maintenance::is_busy(host).unwrap_or(true) {
+) -> Result<CliInstallPlan, crate::Error> {
+    if Maintenance::is_busy(host)? {
         let mut plan = metadata(host, target);
         plan.action = CliInstallAction::Busy;
-        return plan;
+        return Ok(plan);
     }
-    discover(host, target, probe)
+    let mut shutdown = None;
+    let plan = discover(host, target, || {
+        let result = probe();
+        if let Err(crate::Error::Shutdown(error)) = &result {
+            shutdown = Some(*error);
+        }
+        result
+    });
+    match shutdown {
+        Some(error) => Err(error.into()),
+        None => Ok(plan),
+    }
 }
 
 fn metadata(host: &HostEnv, target: Target<'_>) -> CliInstallPlan {

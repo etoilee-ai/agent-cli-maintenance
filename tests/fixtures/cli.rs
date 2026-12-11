@@ -45,6 +45,13 @@ fn main() {
         if mode == "hold-final-probe" && home.join("updated").exists() {
             hold(&home);
         }
+        if mode == "hold-second-probe" {
+            let visited = home.join("probe-visited");
+            if visited.exists() {
+                hold(&home);
+            }
+            fs::write(visited, "ready").unwrap();
+        }
         if mode == "environment" {
             assert!(env::var_os("MAINTENANCE_AMBIENT_SECRET").is_none());
             assert_eq!(

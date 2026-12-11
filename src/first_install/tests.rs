@@ -87,7 +87,9 @@ fn planning_reuses_the_host_selected_cli_and_never_repairs_an_explicit_path_by_i
     let mut target: Target<'_> = adapter;
     target.recipe.as_mut().unwrap().first_install = Some(recipe());
     assert_eq!(
-        crate::install_plan(&host, target).action,
+        crate::install_plan(&host, target, &Requirements::default())
+            .unwrap()
+            .action,
         CliInstallAction::Install
     );
     host.vars.insert(
@@ -95,7 +97,9 @@ fn planning_reuses_the_host_selected_cli_and_never_repairs_an_explicit_path_by_i
         host.home.join("missing").to_string_lossy().into_owned(),
     );
     assert_eq!(
-        crate::install_plan(&host, target).action,
+        crate::install_plan(&host, target, &Requirements::default())
+            .unwrap()
+            .action,
         CliInstallAction::Repair
     );
     host.vars.remove("AGENT_CLI_CODEX_PATH");
@@ -105,7 +109,9 @@ fn planning_reuses_the_host_selected_cli_and_never_repairs_an_explicit_path_by_i
         std::fs::write(&program, format!("#!/bin/sh\necho 'codex-cli {version}'\n")).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(
-            crate::install_plan(&host, target).action,
+            crate::install_plan(&host, target, &Requirements::default())
+                .unwrap()
+                .action,
             CliInstallAction::Ready
         );
     }
@@ -213,7 +219,7 @@ fn first_install_can_target_an_official_native_launcher_without_a_standalone_rel
     let mut target: Target<'_> = adapter;
     target.recipe.as_mut().unwrap().first_install = Some(recipe());
     let expected = host.home.join(".local/bin/claude");
-    let plan = crate::install_plan(&host, target);
+    let plan = crate::install_plan(&host, target, &Requirements::default()).unwrap();
     assert_eq!(plan.action, CliInstallAction::Install);
     assert_eq!(plan.location.as_deref(), expected.to_str());
     let child = commands::installer_host(&host, target, recipe(), &expected).unwrap();
@@ -226,7 +232,9 @@ fn first_install_can_target_an_official_native_launcher_without_a_standalone_rel
         host.home.join("missing").to_string_lossy().into_owned(),
     );
     assert_eq!(
-        crate::install_plan(&host, target).action,
+        crate::install_plan(&host, target, &Requirements::default())
+            .unwrap()
+            .action,
         CliInstallAction::Repair
     );
 }
@@ -241,7 +249,7 @@ fn a_bootstrap_with_wildcard_path_handling_is_manual_in_a_bracketed_home() {
         unsupported_home_chars: &['[', ']', '`'],
         ..recipe()
     });
-    let plan = crate::install_plan(&host, target);
+    let plan = crate::install_plan(&host, target, &Requirements::default()).unwrap();
     assert_eq!(plan.action, CliInstallAction::Unsupported);
     assert!(plan.detail.unwrap().as_str().contains("wildcards"));
 }
@@ -304,7 +312,7 @@ fn a_broken_launcher_needs_repair_before_bootstrap() {
     let mut target = crate::providers::CLAUDE_CODE;
     target.cli.program = "fixture-claude";
     target.recipe.as_mut().unwrap().first_install = Some(recipe());
-    let plan = crate::install_plan(&host, target);
+    let plan = crate::install_plan(&host, target, &Requirements::default()).unwrap();
     assert_eq!(plan.action, CliInstallAction::Repair);
 }
 
@@ -320,25 +328,29 @@ fn install_plan_identifies_a_broken_search_entry_and_skips_unrelated_directories
     target.cli.program = "test-tool";
     target.recipe.as_mut().unwrap().first_install = Some(recipe());
     assert_eq!(
-        crate::install_plan(&host, target).action,
+        crate::install_plan(&host, target, &Requirements::default())
+            .unwrap()
+            .action,
         CliInstallAction::Install
     );
     std::fs::remove_dir(&path).unwrap();
     std::os::unix::fs::symlink("../unrelated/test-tool", &path).unwrap();
     assert_eq!(
-        crate::install_plan(&host, target).action,
+        crate::install_plan(&host, target, &Requirements::default())
+            .unwrap()
+            .action,
         CliInstallAction::Install
     );
     std::fs::remove_file(&path).unwrap();
     let alias = bin.join("helper");
     std::os::unix::fs::symlink("../node_modules/@openai/codex/bin/missing", &alias).unwrap();
     std::os::unix::fs::symlink("helper", &path).unwrap();
-    let broken_link = crate::install_plan(&host, target);
+    let broken_link = crate::install_plan(&host, target, &Requirements::default()).unwrap();
     assert_eq!(broken_link.action, CliInstallAction::Repair);
     assert_eq!(broken_link.location.as_deref(), path.to_str());
     std::fs::remove_file(&path).unwrap();
     std::fs::write(&path, b"broken").unwrap();
-    let plan = crate::install_plan(&host, target);
+    let plan = crate::install_plan(&host, target, &Requirements::default()).unwrap();
     assert_eq!(plan.action, CliInstallAction::Repair);
     assert_eq!(plan.location.as_deref(), path.to_str());
     assert!(
