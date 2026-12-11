@@ -1080,7 +1080,9 @@ fn total_deadline_prevents_mutation_after_a_slow_progress_callback() {
     assert!(!Maintenance::is_busy(&host).unwrap());
 }
 
-#[cfg(unix)]
+// Linux permits these byte paths; APFS rejects their creation. The binary unit test
+// still checks fallible path serialization on all Unix platforms.
+#[cfg(target_os = "linux")]
 #[test]
 fn non_unicode_executable_paths_return_json_errors_instead_of_panicking() {
     use std::os::unix::{ffi::OsStringExt, fs::PermissionsExt};

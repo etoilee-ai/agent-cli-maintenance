@@ -224,6 +224,14 @@ mod tests {
     use super::*;
     use agent_cli_maintenance::shutdown::ShutdownError;
 
+    #[cfg(unix)]
+    #[test]
+    fn native_paths_that_json_cannot_represent_return_errors() {
+        use std::os::unix::ffi::OsStringExt;
+        let path = std::path::PathBuf::from(std::ffi::OsString::from_vec(vec![255]));
+        assert!(encode(&path).is_err());
+    }
+
     #[test]
     fn shutdown_recovery_does_not_require_parsing_diagnostics() {
         for (reason, expected) in [
