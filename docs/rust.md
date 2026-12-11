@@ -2,12 +2,29 @@
 
 Add the library with `cargo add agent-cli-maintenance`; Cargo resolves `agent-cli-contract` transitively. Hosts that only need shared types can use `agent-cli-contract` directly. The workspace pins Rust 1.97.0.
 
-For unreleased changes, depend on a reviewed Git revision. Replace `FULL_COMMIT_SHA` with the revision you reviewed:
+## Recommended facade
 
-```toml
-[dependencies]
-agent-cli-maintenance = { git = "https://github.com/etoilee-ai/agent-cli-maintenance", rev = "FULL_COMMIT_SHA" }
+`MaintenanceClient` owns the environment snapshot and admission gate. Its mutation methods acquire and retain the maintenance lock through cleanup and final verification. Supply `OperationOptions` for requirements, target binding, cancellation and timeouts. Low-level entry points are available for custom integrations.
+
+```no_run
+use agent_cli_maintenance::{MaintenanceClient, OperationOptions, providers};
+
+async fn inspect_cli() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let client = MaintenanceClient::from_process()?;
+    let operation = client.spawn(OperationOptions::default(), |client, options| {
+        client.inspect(providers::CODEX, options)
+    })?;
+    let _cancel = operation.cancellation();
+    // Keep `_cancel` wherever the host handles cancellation; call _cancel.cancel() if needed.
+    let inspection = operation.wait().await?;
+    println!("{}", inspection.version);
+    Ok(())
+}
 ```
+
+Cancellation is one-way and belongs to an operation. Use fresh options for a new operation after cancellation. `OperationHandle::cancel` requests cancellation; `wait` observes completion after cleanup. Dropping a handle does not cancel its worker. `MaintenanceClient::close` refuses new operations; cancel outstanding operations with their own handles, then call `wait_closed` from a blocking thread. Application policy still prevents conflicting CLI work.
+
+`Timeouts` supplies probe, authentication, update, installation, login and cleanup budgets. An optional `total` limits the whole operation, including time spent in synchronous progress callbacks. Callbacks must return cooperatively. Cleanup has a separate allowance, and failure to confirm exit remains `shutdown/unconfirmed`. Timeout budgets are scoped to the calling thread and its internal current-thread runtime, restored on return or panic, and never stored as global defaults. The blocking methods still require `spawn_blocking` when used inside Tokio; `client.spawn` handles that boundary.
 
 ## Synchronous hosts
 
@@ -73,9 +90,9 @@ async fn update_selected(
 }
 ```
 
-`install_plan(&host, target, &requirements)` now returns `Result<CliInstallPlan, Error>` so a state-directory I/O failure is distinguishable from `CliInstallAction::Busy`. Pass the same `Requirements` to planning and installation. Use `Requirements::default()` when the caller has no version constraints. These are Rust API changes in the unreleased 0.2.0 line; the CLI flags and structured shutdown `reason` are additive to JSON protocol 2.
+`install_plan(&host, target, &requirements)` returns `Result<CliInstallPlan, Error>` so a state-directory I/O failure is distinguishable from `CliInstallAction::Busy`. Pass the same `Requirements` to planning and installation. Use `Requirements::default()` when the caller has no version constraints.
 
-The maintenance lock serializes this library's installation, update and login operations per user. Its file is `agent-cli-maintenance/update.lock` under `Library/Application Support` in the supplied macOS home, absolute `LOCALAPPDATA` (or `AppData/Local` under the supplied home) on Windows, and absolute `XDG_STATE_HOME` (or `.local/state` under the supplied home) on other systems. Existing state in earlier namespaces is not read or migrated; stop earlier maintenance processes before upgrading.
+The maintenance lock serializes this library's installation, update and login operations per user. Its file is `agent-cli-maintenance/update.lock` under `Library/Application Support` in the supplied macOS home, absolute `LOCALAPPDATA` (or `AppData/Local` under the supplied home) on Windows, and absolute `XDG_STATE_HOME` (or `.local/state` under the supplied home) on other systems.
 
 The lock cannot stop existing CLI work or exclude external package managers. The caller must prevent conflicting CLI work and wait for it to exit before maintenance, through final verification. Application-specific admission policy belongs to that caller.
 
@@ -83,28 +100,4 @@ For low-level APIs, inspect `Error::TargetChanged`, `Error::Busy`, `Error::Manua
 
 `Inspection`, `Verification` and plan types serialize to the [JSON protocol](https://github.com/etoilee-ai/agent-cli-maintenance/blob/main/docs/protocol.md). Authentication exposes only `Authenticated`, `Required` or `Unknown`; retain that distinction in your UI.
 
-## Recommended facade
-
-`MaintenanceClient` owns the environment snapshot and admission gate. Its mutation methods acquire and retain the maintenance lock through cleanup and final verification. Supply `OperationOptions` for requirements, target binding, cancellation and timeouts. Existing low-level entry points remain available.
-
-```no_run
-use agent_cli_maintenance::{MaintenanceClient, OperationOptions, providers};
-
-async fn inspect_cli() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let client = MaintenanceClient::from_process()?;
-    let operation = client.spawn(OperationOptions::default(), |client, options| {
-        client.inspect(providers::CODEX, options)
-    })?;
-    let _cancel = operation.cancellation();
-    // Keep `_cancel` wherever the host handles cancellation; call _cancel.cancel() if needed.
-    let inspection = operation.wait().await?;
-    println!("{}", inspection.version);
-    Ok(())
-}
-```
-
-Cancellation is one-way and belongs to an operation. Use fresh options for a new operation after cancellation. `OperationHandle::cancel` requests cancellation; `wait` observes completion after cleanup. Dropping a handle does not cancel its worker. `MaintenanceClient::close` refuses new operations; cancel outstanding operations with their own handles, then call `wait_closed` from a blocking thread. Application policy still prevents conflicting CLI work.
-
-`Timeouts` supplies probe, authentication, update, installation, login and cleanup budgets. An optional `total` limits the whole operation, including time spent in synchronous progress callbacks. Callbacks must return cooperatively. Cleanup has a separate allowance, and failure to confirm exit remains `shutdown/unconfirmed`. Timeout budgets are scoped to the calling thread and its internal current-thread runtime, restored on return or panic, and never stored as global defaults. The blocking methods still require `spawn_blocking` when used inside Tokio; `client.spawn` handles that boundary.
-
-**Unreleased 0.2.0 migration:** `HostEnv.vars` now stores `OsString` keys and values so unrelated native environment entries survive unchanged. Use `.into()` when inserting strings, `var` for text values, and `var_os` for paths or native values. Do not convert the whole environment with lossy Unicode conversion. `Installation` also has optional `method` execution metadata; set it when constructing an installation directly, or use `None` to retain command-derived legacy metadata. Public result types now live in `agent-cli-contract` and remain re-exported from this crate. `Error::response()` supplies transport diagnostics; `Error::root()` accesses the underlying variant of a contextual error.
+`HostEnv.vars` stores `OsString` keys and values so unrelated native environment entries survive unchanged. Use `.into()` when inserting strings, `var` for text values, and `var_os` for paths or native values. Do not convert the whole environment with lossy Unicode conversion. `Installation` has optional `method` execution metadata; set it when constructing an installation directly, or use `None` to retain command-derived metadata. Public result types live in `agent-cli-contract` and remain re-exported from this crate. `Error::response()` supplies transport diagnostics; `Error::root()` accesses the underlying variant of a contextual error.

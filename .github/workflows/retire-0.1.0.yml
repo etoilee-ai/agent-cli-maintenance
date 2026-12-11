@@ -1,0 +1,53 @@
+name: Retire 0.1.0
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency: retire-0.1.0
+
+jobs:
+  verified-replacement:
+    if: github.ref == 'refs/tags/v0.2.0'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a successful 0.2.0 publication and consumer verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh api 'repos/{owner}/{repo}/actions/workflows/release.yml/runs?event=push&branch=v0.2.0' > runs.json
+          python3 - <<'PY'
+          import json, os
+          runs = json.load(open('runs.json'))['workflow_runs']
+          if not any(run['head_sha'] == os.environ['GITHUB_SHA'] and run['conclusion'] == 'success' for run in runs):
+              raise SystemExit('The tagged 0.2.0 release must pass publication and both published-consumer jobs first')
+          PY
+
+  npm:
+    needs: verified-replacement
+    runs-on: ubuntu-latest
+    environment: npm
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org/
+      - name: Unpublish only the old npm version
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm unpublish @etoilee-ai/agent-cli-maintenance@0.1.0 --force --ignore-scripts
+
+  crates:
+    needs: verified-replacement
+    runs-on: ubuntu-latest
+    environment: crates-io
+    steps:
+      - name: Yank only the old Rust crate versions
+        env:
+          CARGO_REGISTRIES_CRATES_IO_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          cargo yank agent-cli-contract --version 0.1.0 --registry crates-io
+          cargo yank agent-cli-maintenance --version 0.1.0 --registry crates-io

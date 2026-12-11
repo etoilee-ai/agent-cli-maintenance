@@ -125,6 +125,8 @@ jobs:
             scripts/verify_release.mjs
             scripts/check_release_source.mjs
             tests/client.test.mjs
+            tests/client-types.ts
+            tests/fixtures/registry-consumer.mjs
             tests/npm.test.mjs
             tests/release-tools.test.mjs
             examples/registry_consumer.rs
@@ -147,6 +149,9 @@ jobs:
         with: { name: npm-candidate }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with: { name: host-test }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: matrix.node == '24'
+        with: { name: rust-candidates }
       - name: Install tarball and verify the packaged host and demo
         shell: pwsh
         run: |
@@ -154,10 +159,20 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $candidate = (Get-ChildItem -Filter '*.tgz').FullName
           npm install --offline --ignore-scripts --no-audit --no-fund $candidate
+          npm install --ignore-scripts --no-audit --no-fund --save-dev --save-exact typescript@5.9.3
           npm exec --offline -- agent-cli-maintenance plan codex
           node --test tests/npm.test.mjs tests/release-tools.test.mjs tests/client.test.mjs
           $version = (Get-Content -Raw node_modules/@etoilee-ai/agent-cli-maintenance/package.json | ConvertFrom-Json).version
           node scripts/verify_release.mjs --npm-consumer . $version
+      - name: Verify independent Rust and Node consumers against candidate archives
+        if: matrix.node == '24'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup show
+          $version = (Get-Content -Raw node_modules/@etoilee-ai/agent-cli-maintenance/package.json | ConvertFrom-Json).version
+          node scripts/verify_release.mjs --candidate-consumer . $version
       - name: Upgrade a real old CLI when runtime or packaging changes
         if: needs.changes.outputs.real_upgrade == 'true'
         shell: pwsh

@@ -1,4 +1,5 @@
-import { run, type Inspection, type ErrorResponse } from '@etoilee-ai/agent-cli-maintenance/client';
+import { run, type Inspection, type ErrorResponse, type RunOptions } from '@etoilee-ai/agent-cli-maintenance/client';
+import type { Operation } from '@etoilee-ai/agent-cli-maintenance/protocol';
 async function consume() {
   const result = await run('inspect', 'codex');
   if (result.kind === 'response') {
@@ -17,5 +18,17 @@ async function consume() {
   }
   // @ts-expect-error unsupported operation
   await run('upgrade-all', 'codex');
+  // @ts-expect-error identity planning does not accept version requirements
+  await run('plan', 'codex', { minimum: '1.0.0' });
+  // @ts-expect-error only updates accept a target binding
+  await run('inspect', 'codex', { expectedTarget: 'key' });
+  // @ts-expect-error authentication does not accept channel versions
+  await run('login', 'codex', { channelVersion: '1.0.0' });
+  const versionOptions = { minimum: '1.0.0' };
+  // @ts-expect-error variables cannot bypass the operation's option constraints
+  await run('plan', 'codex', versionOptions);
+  const options: RunOptions<'update'> = { minimum: '1.0.0', expectedTarget: 'key' };
+  const operation: Operation = 'update';
+  await run(operation, 'codex', options);
 }
 void consume;

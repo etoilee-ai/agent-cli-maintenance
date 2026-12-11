@@ -278,10 +278,30 @@ test('registry consumers resolve exact public versions without Git or workspace 
   assert.doesNotMatch(cargo, /path\s*=|git\s*=|\[patch/);
   assert.ok(commands[0][1].includes('--ignore-scripts'));
   assert.ok(commands[0][1].includes('@etoilee-ai/agent-cli-maintenance@0.1.1'));
+  assert.ok(commands[0][1].includes('typescript@5.9.3'));
+  assert.ok(commands.some(([, args]) => args.includes('--strict') && args.includes(join(root, 'check-client-types.mts'))));
   assert.ok(commands.at(-1)[1].includes('--locked'));
   const source = consumerFiles('0.1.1').node;
   run(process.execPath, ['--input-type=module', '--check'], { input: source });
   assert.throws(() => candidates(root, '../invalid'), /match/);
+});
+
+test('candidate consumers use both extracted crates and the exact npm archive', t => {
+  const root = scratch(t);
+  const archives = scratch(t);
+  for (const name of ['candidate.tgz', 'agent-cli-contract-0.2.0.crate', 'agent-cli-maintenance-0.2.0.crate']) writeFileSync(join(archives, name), 'fixture');
+  const commands = [];
+  consumeRegistries('0.2.0', { scratch: root, candidateDirectory: archives, npmPath: join(root, 'npm-cli.js'),
+    execute: (program, args) => commands.push([program, args]) });
+  assert.deepEqual(commands.slice(0, 2).map(([program, args]) => [program, args[1]]), [
+    ['tar', join(archives, 'agent-cli-contract-0.2.0.crate')],
+    ['tar', join(archives, 'agent-cli-maintenance-0.2.0.crate')],
+  ]);
+  const cargo = readFileSync(join(root, 'Cargo.toml'), 'utf8');
+  assert.match(cargo, /\[patch.crates-io\]/);
+  for (const name of ['agent-cli-contract', 'agent-cli-maintenance']) assert.ok(cargo.includes(JSON.stringify(join(root, 'candidate-crates', `${name}-0.2.0`))));
+  assert.ok(commands[2][1].includes(join(archives, 'candidate.tgz')));
+  assert.ok(commands.at(-1)[1].includes('--locked'));
 });
 
 test('release authorization rejects an unmerged commit and accepts it only after merge', (t) => {

@@ -2,30 +2,34 @@
 
 A Rust library and JSON executable for hosts that use local Codex CLI or Claude Code installations. A host can plan an update for the executable it selected and independently check which copy it will launch next. Installation, login and update run only when explicitly invoked by the caller. Authorization, user confirmation, version requirements, admission and recovery policies belong to the caller.
 
-## Embed the native executable
+## Node.js
 
-Install with `npm install @etoilee-ai/agent-cli-maintenance`. The package contains both native executables. It has no runtime npm dependencies or install scripts.
+Install with `npm install @etoilee-ai/agent-cli-maintenance`. The package contains both native executables and has no runtime npm dependencies or install scripts.
 
 ```js
-import { execFileSync } from 'node:child_process';
-import { executablePath } from '@etoilee-ai/agent-cli-maintenance';
+import { run } from '@etoilee-ai/agent-cli-maintenance/client';
 
-const binary = executablePath();
-const result = execFileSync(binary, ['plan', 'claude-code'], { encoding: 'utf8' });
-console.log(JSON.parse(result).plan);
+const result = await run('inspect', 'codex');
+if (result.kind === 'error') {
+  console.error(result.error);
+} else {
+  console.log(result.value.version, result.value.executable);
+}
 ```
 
-Desktop hosts can copy the matching executable from `native/darwin-arm64/` or `native/win32-x64/` into their application resources at build time. Preserve the Unix executable bit. End users of the bundled native binary do not need Node.js.
+The typed asynchronous client handles progress, output validation and cooperative cancellation. See the [Node.js integration guide](docs/node.md) for caller-owned requirements and target-bound updates. `executablePath()` from the root export is available for direct process integration.
 
-## Embed the Rust library
+Desktop hosts can copy the matching executable from `native/darwin-arm64/` or `native/win32-x64/` into application resources at build time. Preserve the Unix executable bit. End users of a bundled native binary do not need Node.js.
 
-Run `cargo add agent-cli-maintenance`. Cargo resolves the contract crate transitively.
-The library exports the provider recipes, maintenance operations and shared types.
-Hosts that only need the types can depend on `agent-cli-contract` on its own.
+## Rust
+
+Run `cargo add agent-cli-maintenance`. `MaintenanceClient` owns the environment snapshot and operation lifecycle; `OperationOptions` supplies caller requirements, cancellation and timeouts. In Tokio hosts, `client.spawn` runs blocking work on the blocking pool. Synchronous hosts can call its methods directly. See the [Rust embedding guide](docs/rust.md) for examples and shutdown handling.
+
+Cargo resolves `agent-cli-contract` transitively. Applications that only need shared types can depend on that crate directly.
 
 Only macOS arm64 and Windows x64 are bundled. Intel macOS, Windows arm64 and Linux have no bundled executable, even though npm's separate `os` and `cpu` lists cannot express these paired restrictions. `executablePath()` throws on an unsupported pair. Node.js 20 or later is required only for the npm wrapper.
 
-For complete integrations, see the [Node.js host example](docs/node.md), [Rust embedding guide](docs/rust.md), [JSON protocol and recovery reference](docs/protocol.md), and [process ownership design](docs/design.md). Rust process-running APIs are synchronous; call them through `tokio::task::spawn_blocking` in an async host.
+For complete integrations, see the [Node.js host example](docs/node.md), [Rust embedding guide](docs/rust.md), [JSON protocol and recovery reference](docs/protocol.md), and [process ownership design](docs/design.md). Rust process-running APIs are synchronous; use `client.spawn` or `tokio::task::spawn_blocking` in an async host.
 
 For runnable Rust and Node callers, see [the demo guide](docs/examples.md). Both default to inspection and demonstrate explicit installation/update, caller-owned version requirements, progress, cancellation, shutdown and failure recovery. Their shared acceptance suite uses isolated fake providers on both supported operating systems.
 
@@ -46,7 +50,7 @@ The executable is `agent-cli-maintenance`. Each call writes one JSON result to s
 
 Pass `codex` or `claude-code` after the operation. Preserve the host's environment across planning and execution. `AGENT_CLI_CODEX_PATH` and `AGENT_CLI_CLAUDE_PATH` are explicit overrides. A pinned copy, an unidentified installation or one needing elevation can return a manual plan. For interactive sign-in, run `agent-cli-maintenance login <agent-id>` from a terminal. The provider can display its browser fallback URL directly on that terminal. Piped and embedded hosts receive only the authentication result. If the browser asks for a code to be pasted into the CLI, or does not open, cancel and use the provider’s terminal login command (for Codex, `codex login`), then recheck `auth-status`.
 
-## First release support
+## Supported installations
 
 | Platform | Codex | Claude Code |
 | --- | --- | --- |
@@ -71,6 +75,6 @@ Release tags must point into merged main history. After both registries are publ
 
 To publish the Rust crates for an existing npm version, run this workflow on `main` with the `publish_crates` input enabled. The default manual run only builds and tests.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks and fixture conventions, [SECURITY.md](SECURITY.md) for vulnerability reporting, and [CHANGELOG.md](CHANGELOG.md) for unreleased changes.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks and fixture conventions, [SECURITY.md](SECURITY.md) for vulnerability reporting, and [CHANGELOG.md](CHANGELOG.md) for release details.
 
 MIT licensed. See LICENSE.

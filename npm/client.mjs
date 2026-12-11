@@ -22,14 +22,23 @@ export class TransportError extends Error {
   constructor(message, options) { super(message, options); this.name = 'TransportError'; }
 }
 
+function validVersion(value) {
+  const parts = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/.exec(value);
+  return parts && parts[0] === value && parts.slice(1, 4).every(part => BigInt(part) <= 18446744073709551615n) && !parts[4]?.split('.').some(part => /^0\d+$/.test(part));
+}
+
 /** Run one operation and wait for native cleanup, including after cancellation. */
 export function run(operation, agent, options = {}) {
   const operations = new Set(['inspect', 'verify', 'plan', 'install-plan', 'install', 'update', 'auth-status', 'login']);
   if (!operations.has(operation) || typeof agent !== 'string' || !agent || agent.startsWith('-')) return Promise.reject(new TypeError('Invalid operation or agent'));
+  if (options === null || typeof options !== 'object' || Array.isArray(options)) return Promise.reject(new TypeError('Invalid options'));
   const args = [operation, agent, '--cancel-stdin'];
   for (const [key, flag] of [['minimum', '--minimum'], ['channelVersion', '--channel-version'], ['expectedTarget', '--expect-target']]) {
     if (options[key] !== undefined) {
+      const supported = key === 'expectedTarget' ? operation === 'update' : ['verify', 'update', 'install', 'install-plan'].includes(operation);
+      if (!supported) return Promise.reject(new TypeError(`${key} is not supported for ${operation}`));
       if (typeof options[key] !== 'string' || !options[key]) return Promise.reject(new TypeError(`Invalid ${key}`));
+      if (key !== 'expectedTarget' && !validVersion(options[key])) return Promise.reject(new TypeError(`Invalid ${key} version`));
       args.push(flag, options[key]);
     }
   }
