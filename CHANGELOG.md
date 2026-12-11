@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Refuse new work after unconfirmed cleanup or panic, including replacement clients sharing the same host gate. Expose read-only cleanup/admission status without confusing a waiting deadline with abandoned work.
+- Derive environment snapshots with `with_environment` while preserving the client lifecycle and cancellation scope.
+- Preserve typed invalid/oversized version probe errors, include optional structured `probe` diagnostics, and report final verification and cleanup stages directly. Worker panics report unconfirmed cleanup.
+- Rust compatibility: `CliProbeError` gains variants and `ErrorResponse` gains an optional field; update exhaustive matches and struct literals. JSON protocol remains 2 with additive diagnostics.
+
 ## 0.2.1
 
 - Prepared updates own runtime target names and can be stored or spawned across tasks without lifetime parameters.

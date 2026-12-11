@@ -45,6 +45,26 @@ async fn close_host() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
+### Cleanup evidence and derived environments
+
+`client.status()` reports local pending registrations, closure, and sticky `unconfirmed` cleanup evidence. `client.check_admission()` checks whether new work is allowed without registering it; actual operations still check atomically when admitted. `Shutdown` exposes the same methods. Unconfirmed cleanup takes precedence over ordinary closure. A worker panic reports `ShutdownError::Unconfirmed` from `OperationHandle::wait`.
+
+Dropping admitted work without confirmation, including panic, permanently refuses further admission in that gate. This evidence also reaches the parent supplied to `with_shutdown`, so creating a replacement client with the same parent cannot clear it. There is no reset API. Keep that gate for the lifetime of the host scope. An unrelated fresh gate has independent state; do not recreate gates to bypass unconfirmed cleanup. Hosts decide how this state affects their own sessions and UI. Existing admitted work remains tracked and can finish; call `shutdown` to cancel and drain it.
+
+A waiting deadline expiring is different: it does not mark pending work as permanently unconfirmed. A later wait can succeed after the work confirms exit. Do not infer sticky failure from `wait_closed(now)`; read `status().unconfirmed` instead.
+
+For probes requiring a modified environment, call `let probe_client = client.with_environment(effective_host);`. It shares the original client's admission, cancellation and cleanup scope, including its parent gate. Closing either client closes both. The environment snapshots and previously prepared plans remain immutable. For configuration replacement with separately cancellable generations, use `with_shutdown(new_host, same_host_gate.clone())` and cancel the retired client; retain the shared parent across generations.
+
+### Structured diagnostics (0.3)
+
+Use `error.stage()` or `error.response().stage` to distinguish final `Verify` failures from installation/update execution. Cleanup uncertainty always reports `Cleanup`, even through an operation context. `error.root()` retains the concrete cause; final installation verification no longer converts probe errors into strings.
+
+`Error::Probe(CliProbeError::VersionInvalid { .. })` means a version could not be parsed using the provider format. `VersionOutputTooLarge { agent, limit }` identifies a bounded-output violation. Other typed causes include missing CLI, launch failure, timeout and unsuccessful exit. Do not classify `Error::Message` as a version error or infer error stages from progress callbacks.
+
+JSON errors include optional `probe` diagnostics with a discriminant `kind` and the cause's fields. The generated Node/TypeScript types expose the same union. `detail` remains display text, not a machine-readable classifier. JSON protocol 2 keeps its existing error codes and optional-field compatibility. Rust consumers upgrading from 0.2 must update exhaustive `CliProbeError` matches and `ErrorResponse` struct literals for the new variants/field.
+
+Keep request/plan IDs, configuration generations, session admission, progress presentation and restoration policy in the host. Share the cleanup gate, map structured diagnostics to UI messages, and retain the prepared plan until explicit authorization. The independent registry consumer and desktop controller demonstrate this separation.
+
 ### Prepared updates
 
 `prepare_update` returns a single-use `PlannedUpdate` owning its target name and metadata, client environment snapshot, requirements and target key. It has no borrowed lifetime and is `Send + 'static`, so a host can store it between requests or move it to another task after the original runtime `String` has been dropped. `plan()` and `requirements()` expose read-only information for the host's authorization UI. No maintenance lock is held while the user considers the plan. `execute` and `spawn` accept only execution controls: they cannot replace the target or requirements. They acquire the lock and recheck target identity before updating. A changed target requires a new plan; there is no automatic retry. Manual plans can be displayed but cannot execute automatically.

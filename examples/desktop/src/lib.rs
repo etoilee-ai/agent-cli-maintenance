@@ -266,10 +266,8 @@ impl Controller {
                             }
                         }
                         Err(error) => {
-                            // This controller owns its client exclusively. The worker result
-                            // has arrived, so a non-drained scope here means cleanup is uncertain
-                            // (including a panicked worker), not another UI operation in progress.
-                            if self.client.wait_closed(Instant::now()).is_err() {
+                            // Read sticky cleanup evidence independently of pending work.
+                            if self.client.status().unconfirmed {
                                 self.client.request_shutdown();
                                 self.state = State::CloseFailed;
                                 self.message = format!(

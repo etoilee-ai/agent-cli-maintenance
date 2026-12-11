@@ -10,6 +10,12 @@ async function consume() {
   } else {
     const error: ErrorResponse = result.error;
     error.category.toUpperCase();
+    if (error.probe?.kind === 'version_output_too_large') {
+      const limit: number = error.probe.limit;
+      void limit;
+      // @ts-expect-error a capped probe is not an exited process
+      error.probe.status;
+    }
   }
   const verification = await run('verify', 'codex', { minimum: '1.0.0', signal: AbortSignal.abort() });
   if (verification.kind === 'response') {

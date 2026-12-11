@@ -61,6 +61,24 @@ pub struct MaintenanceClient {
     lifecycle: Arc<Lifecycle>,
 }
 impl MaintenanceClient {
+    /// Derive an immutable environment snapshot while sharing admission, cancellation
+    /// and cleanup evidence. Closing either client closes this shared scope.
+    pub fn with_environment(&self, host: HostEnv) -> Self {
+        Self {
+            host,
+            lifecycle: self.lifecycle.clone(),
+        }
+    }
+
+    /// Local pending work and combined local/parent closure and cleanup evidence.
+    /// Other work admitted directly by the parent is not included in `pending`.
+    pub fn status(&self) -> crate::shutdown::ShutdownStatus {
+        self.lifecycle.status()
+    }
+
+    pub fn check_admission(&self) -> Result<(), ShutdownError> {
+        self.status().check_admission()
+    }
     pub fn new(host: HostEnv) -> Self {
         Self {
             host,
@@ -87,7 +105,7 @@ impl MaintenanceClient {
         self.lifecycle.close_and_cancel();
     }
     pub fn wait_closed(&self, deadline: std::time::Instant) -> Result<(), ShutdownError> {
-        self.lifecycle.gate.wait(deadline)
+        self.lifecycle.wait(deadline)
     }
     /// Close and cancel immediately, then asynchronously wait for confirmed cleanup.
     /// Requires Tokio when polled. Dropping the future does not undo cancellation.
@@ -98,10 +116,10 @@ impl MaintenanceClient {
         self.request_shutdown();
         let lifecycle = self.lifecycle.clone();
         async move {
-            if lifecycle.gate.wait(std::time::Instant::now()).is_ok() {
+            if lifecycle.wait(std::time::Instant::now()).is_ok() {
                 return Ok(());
             }
-            let task = tokio::task::spawn_blocking(move || lifecycle.gate.wait(deadline));
+            let task = tokio::task::spawn_blocking(move || lifecycle.wait(deadline));
             tokio::time::timeout_at(deadline.into(), task)
                 .await
                 .map_err(|_| ShutdownError::Unconfirmed)?
@@ -260,12 +278,16 @@ impl MaintenanceClient {
             ..options
         };
         let task = runtime.spawn_blocking(move || {
-            let result =
-                if options.cancellation.is_cancelled() || client.lifecycle.gate.is_closing() {
-                    Err(ShutdownError::Stopping.into())
-                } else {
-                    action(&client, &options)
-                };
+            let result = client
+                .check_admission()
+                .map_err(Error::from)
+                .and_then(|()| {
+                    if options.cancellation.is_cancelled() {
+                        Err(ShutdownError::Stopping.into())
+                    } else {
+                        action(&client, &options)
+                    }
+                });
             admission.finish(&result);
             result
         });
@@ -288,6 +310,6 @@ impl<T> OperationHandle<T> {
     pub async fn wait(self) -> Result<T, Error> {
         self.task
             .await
-            .map_err(|error| Error::Message(format!("maintenance worker failed: {error}")))?
+            .map_err(|_| Error::Shutdown(ShutdownError::Unconfirmed).at_stage(Stage::Cleanup))?
     }
 }

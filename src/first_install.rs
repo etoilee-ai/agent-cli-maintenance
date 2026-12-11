@@ -74,12 +74,14 @@ impl Maintenance<'_> {
                 interruptible,
                 Some(&control),
             );
-            if let Err(Error::Shutdown(error)) = &result {
+            if let Err(error) = &result
+                && let Error::Shutdown(error) = error.root()
+            {
                 interrupted.set(Some(*error));
             }
             if !matches!(
-                result,
-                Err(Error::Shutdown(crate::shutdown::ShutdownError::Unconfirmed))
+                &result,
+                Err(error) if matches!(error.root(), Error::Shutdown(crate::shutdown::ShutdownError::Unconfirmed))
             ) {
                 work.confirm();
             }
@@ -89,9 +91,7 @@ impl Maintenance<'_> {
         if let Some(error) = interrupted.get() {
             return Err(error.into());
         }
-        if shutdown.is_closing() {
-            return Err(crate::shutdown::ShutdownError::Stopping.into());
-        }
+        shutdown.check_admission()?;
         if !matches!(
             plan.action,
             CliInstallAction::Install | CliInstallAction::Ready
@@ -128,21 +128,21 @@ impl Maintenance<'_> {
             return Err(crate::shutdown::ShutdownError::Stopping.into());
         }
         let selection = crate::selection::Selection::discover(self.host, target)
-            .map_err(|error| Error::Verification(error.to_string()))?;
-        let after = verify().map_err(|error| match error {
-            Error::Shutdown(_) => error,
-            other => Error::Verification(other.to_string()),
-        })?;
+            .map_err(|error| error.at_stage(crate::Stage::Verify))?;
+        let after = verify()?;
         if !after.satisfies_requirements() {
-            return Err(Error::Verification(
-                "the CLI does not meet the required version".into(),
-            ));
+            return Err(
+                Error::Verification("the CLI does not meet the required version".into())
+                    .at_stage(crate::Stage::Verify),
+            );
         }
-        selection.confirm_version_target(self.host, target, &after.installation.executable)?;
+        selection
+            .confirm_version_target(self.host, target, &after.installation.executable)
+            .map_err(|error| error.at_stage(crate::Stage::Verify))?;
         let authentication =
             match selection.status_blocking(self.host, target, shutdown, stopping, interruptible) {
                 Err(Error::TimedOut) => CliAuthentication::Unknown,
-                result => result?,
+                result => result.map_err(|error| error.at_stage(crate::Stage::Authentication))?,
             };
         Ok(Install {
             after,

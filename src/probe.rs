@@ -111,9 +111,9 @@ fn output<'a>(
             let mut bytes = Vec::new();
             stdout.read_to_end(&mut bytes).await?;
             if bytes.len() as u64 > MAX_VERSION_BYTES {
-                return Err(Error::Message(format!(
-                    "{name} returned oversized version output"
-                )));
+                return Err(CliProbeError::VersionOutputTooLarge {
+                    agent: name.into(), limit: MAX_VERSION_BYTES,
+                }.into());
             }
             crate::process::probe(&mut *child).await?;
             Ok(bytes)

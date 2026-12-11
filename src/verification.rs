@@ -82,10 +82,9 @@ pub(crate) fn inspect_selected_controlled(
     )?;
     selection.recheck(host, target)?;
     let version = parse_version(&output, recipe.version).ok_or_else(|| {
-        Error::Message(format!(
-            "{} returned an unrecognized version",
-            executable.display()
-        ))
+        crate::CliProbeError::VersionInvalid {
+            agent: target.name.into(),
+        }
     })?;
     let method = install
         .program
@@ -160,6 +159,7 @@ pub(crate) fn verify_controlled(
             channel_status,
         })
     })
+    .map_err(|error| error.at_stage(crate::Stage::Verify))
 }
 
 #[cfg(test)]

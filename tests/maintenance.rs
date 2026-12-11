@@ -239,13 +239,9 @@ fn oversized_version_output_reports_the_cap_and_reaps_the_probe() {
     .unwrap();
     fs::set_permissions(&probe, fs::Permissions::from_mode(0o755)).unwrap();
     let result = invoke(home, &["inspect", "claude-code"], false);
-    assert!(
-        result["detail"]
-            .as_str()
-            .unwrap()
-            .contains("oversized version output"),
-        "{result}"
-    );
+    assert_eq!(result["probe"]["kind"], "version_output_too_large");
+    assert_eq!(result["probe"]["limit"], 65536);
+    assert_eq!(result["stage"], "inspect");
     let pid = fs::read_to_string(home.join("probe-pid")).unwrap();
     assert!(
         !Command::new("/bin/kill")

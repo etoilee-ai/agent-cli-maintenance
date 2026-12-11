@@ -52,6 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .enable_all()
         .build()?;
     runtime.block_on(owned_plan_consumer())?;
+    runtime.block_on(cleanup_consumer())?;
     runtime.block_on(async {
         let options = OperationOptions {
             requirements: agent_cli_maintenance::Requirements {
@@ -105,6 +106,34 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         agent_cli_maintenance::PROTOCOL_VERSION
     );
     println!("independent Rust facade consumer passed");
+    Ok(())
+}
+
+async fn cleanup_consumer() -> Result<(), Error> {
+    let gate = std::sync::Arc::new(agent_cli_maintenance::shutdown::Shutdown::default());
+    let original = MaintenanceClient::with_shutdown(HostEnv::default(), gate.clone());
+    let derived = original.with_environment(HostEnv::default());
+    let error = derived
+        .spawn(OperationOptions::default(), |_, _| -> Result<(), Error> {
+            Err(ShutdownError::Unconfirmed.into())
+        })?
+        .wait()
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error.stage(),
+        Some(agent_cli_maintenance::Stage::Cleanup)
+    ));
+    assert!(original.status().unconfirmed);
+    let replacement = MaintenanceClient::with_shutdown(HostEnv::default(), gate);
+    assert_eq!(
+        replacement.check_admission(),
+        Err(ShutdownError::Unconfirmed)
+    );
+    assert_eq!(
+        replacement.shutdown(std::time::Instant::now()).await,
+        Err(ShutdownError::Unconfirmed)
+    );
     Ok(())
 }
 

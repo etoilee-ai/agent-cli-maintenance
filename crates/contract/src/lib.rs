@@ -149,8 +149,15 @@ pub enum CliUpdateReason {
     RequiresElevation,
 }
 
-#[derive(Debug, Clone, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum CliProbeError {
+    #[error("{agent} returned an unrecognized version")]
+    VersionInvalid { agent: String },
+    #[error("{agent} returned version output exceeding {limit} bytes")]
+    VersionOutputTooLarge { agent: String, limit: u64 },
     #[error(
         "{program} was not found. Install the CLI or set {override_variable} to its executable."
     )]

@@ -199,6 +199,9 @@ pub struct ErrorResponse {
     pub reason: Option<crate::shutdown::ShutdownError>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan: Option<RecoveryPlan>,
+    /// Machine-readable probe cause, independent of the operation's failure stage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub probe: Option<crate::CliProbeError>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]

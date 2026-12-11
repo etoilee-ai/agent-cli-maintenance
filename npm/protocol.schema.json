@@ -121,6 +121,124 @@
         "detail"
       ]
     },
+    "CliProbeError": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "version_invalid"
+            }
+          },
+          "required": [
+            "kind",
+            "agent"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "version_output_too_large"
+            },
+            "limit": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kind",
+            "agent",
+            "limit"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "missing_cli"
+            },
+            "override_variable": {
+              "type": "string"
+            },
+            "program": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "program",
+            "override_variable"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "version_check"
+            }
+          },
+          "required": [
+            "kind",
+            "agent",
+            "detail"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "version_timeout"
+            }
+          },
+          "required": [
+            "kind",
+            "agent"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "version_exited"
+            },
+            "status": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "agent",
+            "status"
+          ]
+        }
+      ]
+    },
     "CliUpdateCommand": {
       "type": "object",
       "properties": {
@@ -279,6 +397,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/RecoveryPlan"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "probe": {
+          "description": "Machine-readable probe cause, independent of the operation's failure stage.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliProbeError"
             },
             {
               "type": "null"

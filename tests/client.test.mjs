@@ -31,6 +31,27 @@ test('native errors remain structured', { skip }, async t => {
   const result = await run('inspect', 'unknown-provider', options);
   assert.equal(result.kind, 'error'); assert.equal(result.error.category, 'invalid_input');
 });
+test('probe causes retain their kind across inspect and verify', { skip }, async t => {
+  const options = fixture(t);
+  writeFileSync(options.env.AGENT_CLI_CODEX_PATH, process.platform === 'win32'
+    ? '@echo off\r\necho invalid\r\n' : '#!/bin/sh\necho invalid\n');
+  for (const operation of ['inspect', 'verify']) {
+    const result = await run(operation, 'codex', options);
+    assert.equal(result.kind, 'error');
+    assert.equal(result.error.stage, operation);
+    assert.equal(result.error.probe.kind, 'version_invalid');
+    assert.equal(result.error.probe.agent, 'Codex');
+  }
+});
+
+test('unknown probe discriminants are rejected at the transport boundary', { skip: process.platform === 'win32' }, async t => {
+  const home = mkdtempSync(join(tmpdir(), 'maintenance-probe-transport-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const executable = join(home, 'transport');
+  writeFileSync(executable, '#!/bin/sh\necho \'{"error":"failed","detail":"fixture","category":"probe","stage":"inspect","probe":{"kind":"unknown_probe_kind","agent":"fixture"}}\'\nexit 1\n');
+  chmodSync(executable, 0o755);
+  await assert.rejects(run('inspect', 'codex', { executable }), TransportError);
+});
 test('client handles pre-cancellation, argument validation and spawn errors', async () => {
   await assert.rejects(run('inspect', 'codex', { signal: AbortSignal.abort() }), TransportError);
   await assert.rejects(run('invalid', 'codex'), TypeError);
