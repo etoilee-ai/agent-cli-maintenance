@@ -1,6 +1,19 @@
 //! Stable transport diagnostics without parsing human-readable messages.
 use crate::*;
 impl Error {
+    /// The innermost operation stage. Unconfirmed cleanup always takes precedence.
+    pub fn stage(&self) -> Option<Stage> {
+        if matches!(
+            self.root(),
+            Self::Shutdown(shutdown::ShutdownError::Unconfirmed)
+        ) {
+            return Some(Stage::Cleanup);
+        }
+        match self {
+            Self::Context { stage, source } => source.stage().or(Some(*stage)),
+            _ => None,
+        }
+    }
     pub fn at_stage(self, stage: Stage) -> Self {
         if matches!(self, Self::Context { .. }) {
             self
@@ -18,10 +31,7 @@ impl Error {
         }
     }
     pub fn response(&self) -> ErrorResponse {
-        let stage = match self {
-            Self::Context { stage, .. } => Some(*stage),
-            _ => None,
-        };
+        let stage = self.stage();
         let error = self.root();
         let code = match error {
             Self::Manual(_) => ErrorCode::ManualRequired,
@@ -66,6 +76,27 @@ impl Error {
                 Self::InstallPlan(plan) => Some(RecoveryPlan::Install(*plan.clone())),
                 _ => None,
             },
+            probe: match error {
+                Self::Probe(probe) => Some(probe.clone()),
+                _ => None,
+            },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_overrides_operation_context_without_losing_the_cause() {
+        let error = Error::Shutdown(shutdown::ShutdownError::Unconfirmed)
+            .at_stage(Stage::Verify)
+            .at_stage(Stage::Update);
+        assert!(matches!(error.stage(), Some(Stage::Cleanup)));
+        let response = serde_json::to_value(error.response()).unwrap();
+        assert_eq!(response["stage"], "cleanup");
+        assert_eq!(response["reason"], "unconfirmed");
+        assert!(!response.as_object().unwrap().contains_key("probe"));
     }
 }

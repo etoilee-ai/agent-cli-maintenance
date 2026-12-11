@@ -22,7 +22,8 @@ impl Control {
     }
 
     pub fn check(&self) -> Result<(), Error> {
-        if self.shutdown.is_closing() || *self.stopping.borrow() {
+        self.shutdown.check_admission()?;
+        if *self.stopping.borrow() {
             return Err(ShutdownError::Stopping.into());
         }
         crate::options::check()?;

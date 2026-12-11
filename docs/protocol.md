@@ -104,3 +104,7 @@ The complete serialization schema and generated TypeScript declarations ship as 
 A recognized update plan can have no display commands when its native path or required environment cannot be represented in shell text. The additive `method` field records execution metadata independently; `plan.automatic` still describes native execution eligibility. Never substitute a generic command when `plan.commands` is empty.
 
 The JSON adapter requires Unicode-representable home, configuration and selected executable paths for mutating operations. It checks these before installation, update or login and reports a structured environment-stage error if they cannot be represented. Rust callers retain native path support, including target-bound updates. Unrelated non-Unicode environment values remain preserved.
+
+### Probe diagnostics
+
+Errors may include `probe`, a tagged object with `kind`: `missing_cli`, `version_check`, `version_timeout`, `version_exited`, `version_invalid`, or `version_output_too_large`. See the generated schema for each variant's fields. The optional field is additive within protocol 2. Use `stage: "verify"` for final verification failures and `stage: "cleanup"` with `reason: "unconfirmed"` for uncertain cleanup; do not parse `detail` or infer failure stages from progress events.

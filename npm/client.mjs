@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 const schema = JSON.parse(readFileSync(new URL('./protocol.schema.json', import.meta.url)));
 const shapes = { inspect: 'Inspection', verify: 'Verification', plan: 'UpdatePlan', 'install-plan': 'CliInstallPlan', install: 'Install', update: 'Update', 'auth-status': 'Authentication', login: 'Authentication' };
 function matches(value, shape) {
+  if (Object.hasOwn(shape, 'const')) return value === shape.const;
   if (shape.$ref) return matches(value, schema.$defs[shape.$ref.split('/').at(-1)]);
   if (shape.enum) return shape.enum.includes(value);
   if (shape.anyOf || shape.oneOf) return (shape.anyOf ?? shape.oneOf).some(s => matches(value, s));

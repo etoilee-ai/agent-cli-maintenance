@@ -39,6 +39,16 @@ fn main() {
         vec!["auth", "login"]
     };
     if args == ["--version"] {
+        if mode == "invalid-version"
+            || (mode == "invalid-final-version" && home.join("updated").exists())
+        {
+            println!("not a provider version");
+            return;
+        }
+        if mode == "oversized-version" {
+            println!("{}", "x".repeat(65537));
+            return;
+        }
         if mode == "hold-probe" {
             hold(&home);
         }

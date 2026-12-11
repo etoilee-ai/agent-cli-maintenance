@@ -455,7 +455,7 @@ fn sigterm_during_synchronous_progress_is_retained_between_phases() {
             .map(|_| ())
         };
         assert!(
-            matches!(result, Err(Error::Shutdown(ShutdownError::Stopping))),
+            matches!(&result, Err(error) if matches!(error.root(), Error::Shutdown(ShutdownError::Stopping))),
             "{result:?}"
         );
         assert_eq!(home.join("updated").exists(), stage == "verify");
@@ -830,7 +830,7 @@ fn embedded_update_honors_cancellation_and_closed_admission_between_phases() {
                 },
             );
             assert!(
-                matches!(result, Err(Error::Shutdown(ShutdownError::Stopping))),
+                matches!(&result, Err(error) if matches!(error.root(), Error::Shutdown(ShutdownError::Stopping))),
                 "{stage}: {result:?}"
             );
             assert_eq!(temp.path().join("updated").exists(), stage == "verify");
@@ -908,7 +908,7 @@ fn embedded_maintenance_cancels_owned_children_during_both_probes_and_execution(
         worker.join().unwrap();
         assert!(ready, "{mode}: provider did not start");
         assert!(
-            matches!(result, Err(Error::Shutdown(ShutdownError::Stopping))),
+            matches!(&result, Err(error) if matches!(error.root(), Error::Shutdown(ShutdownError::Stopping))),
             "{mode}: {result:?}"
         );
         shutdown.wait(Instant::now()).unwrap();
@@ -1253,4 +1253,150 @@ fn prepared_updates_cannot_bypass_manual_decisions_or_a_closed_client() {
         Error::Shutdown(ShutdownError::Stopping)
     ));
     assert!(!home.path().join("updated").exists());
+}
+
+#[test]
+fn probe_diagnostics_keep_typed_causes_and_operation_stages() {
+    use agent_cli_maintenance::{CliProbeError, Error, MaintenanceClient, OperationOptions, Stage};
+    for (mode, kind) in [
+        ("invalid-version", "version_invalid"),
+        ("oversized-version", "version_output_too_large"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut host = native_claude(temp.path());
+        host.vars
+            .insert("MAINTENANCE_FIXTURE_MODE".into(), mode.into());
+        let client = MaintenanceClient::new(host);
+        let error = client
+            .inspect(providers::CLAUDE_CODE, &OperationOptions::default())
+            .unwrap_err();
+        assert!(matches!(error.stage(), Some(Stage::Inspect)));
+        assert!(matches!(
+            error.root(),
+            Error::Probe(
+                CliProbeError::VersionInvalid { .. } | CliProbeError::VersionOutputTooLarge { .. }
+            )
+        ));
+        let response = serde_json::to_value(error.response()).unwrap();
+        assert_eq!(response["probe"]["kind"], kind);
+        assert_eq!(response["probe"]["agent"], "Claude Code");
+        let decoded: agent_cli_maintenance::ErrorResponse =
+            serde_json::from_value(response).unwrap();
+        assert!(decoded.probe.is_some());
+        client.check_admission().unwrap();
+    }
+    for install in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut host = native_claude(temp.path());
+        host.vars.insert(
+            "MAINTENANCE_FIXTURE_MODE".into(),
+            "invalid-final-version".into(),
+        );
+        let client = MaintenanceClient::new(host);
+        let error = if install {
+            client
+                .install(providers::CLAUDE_CODE, &Default::default(), |phase| {
+                    if phase == agent_cli_maintenance::CliInstallPhase::Verifying {
+                        fs::write(temp.path().join("updated"), "ready").unwrap();
+                    }
+                })
+                .unwrap_err()
+        } else {
+            client
+                .prepare_update(providers::CLAUDE_CODE, &Default::default())
+                .unwrap()
+                .execute(Default::default(), |_| {})
+                .unwrap_err()
+        };
+        assert!(temp.path().join("updated").exists());
+        assert!(matches!(error.stage(), Some(Stage::Verify)), "{error:?}");
+        assert!(
+            matches!(
+                error.root(),
+                Error::Probe(CliProbeError::VersionInvalid { .. })
+            ),
+            "{error:?}"
+        );
+        assert_eq!(
+            serde_json::to_value(error.response()).unwrap()["stage"],
+            "verify"
+        );
+        client.check_admission().unwrap();
+    }
+}
+
+#[test]
+fn a_derived_environment_probe_obeys_shared_shutdown_and_confirms_cleanup() {
+    use agent_cli_maintenance::{
+        Error, MaintenanceClient, OperationOptions, shutdown::ShutdownError,
+    };
+    use std::time::{Duration, Instant};
+    let temp = tempfile::tempdir().unwrap();
+    let host = native_claude(temp.path());
+    let client = MaintenanceClient::new(host.clone());
+    let mut effective = host;
+    effective
+        .vars
+        .insert("MAINTENANCE_FIXTURE_MODE".into(), "hold-probe".into());
+    let derived = client.with_environment(effective);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let probe = derived
+            .spawn(OperationOptions::default(), |client, options| {
+                client.inspect(providers::CLAUDE_CODE, options)
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !temp.path().join("tree-ready").exists() {
+            assert!(Instant::now() < deadline);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        client.shutdown(deadline).await.unwrap();
+        assert!(matches!(
+            probe.wait().await.unwrap_err().root(),
+            Error::Shutdown(ShutdownError::Stopping)
+        ));
+        assert_eq!(derived.status().pending, 0);
+        assert!(!derived.status().unconfirmed);
+        assert_eq!(derived.check_admission(), Err(ShutdownError::Stopping));
+    });
+}
+
+#[test]
+fn final_install_verification_refusal_has_the_same_stage_as_its_probe() {
+    use agent_cli_maintenance::{
+        Cancellation, CliInstallPhase, Error, MaintenanceClient, OperationOptions, Stage,
+        shutdown::{Shutdown, ShutdownError},
+    };
+    use std::sync::Arc;
+    for closing in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = Arc::new(Shutdown::default());
+        let client = MaintenanceClient::with_shutdown(native_claude(temp.path()), parent.clone());
+        let cancellation = Cancellation::default();
+        let options = OperationOptions {
+            cancellation: cancellation.clone(),
+            ..Default::default()
+        };
+        let error = client
+            .install(providers::CLAUDE_CODE, &options, |phase| {
+                if phase == CliInstallPhase::Verifying {
+                    if closing {
+                        parent.close();
+                    } else {
+                        cancellation.cancel();
+                    }
+                }
+            })
+            .unwrap_err();
+        assert!(matches!(
+            error.root(),
+            Error::Shutdown(ShutdownError::Stopping)
+        ));
+        assert!(matches!(error.stage(), Some(Stage::Verify)), "{error:?}");
+        assert!(!client.status().unconfirmed);
+    }
 }

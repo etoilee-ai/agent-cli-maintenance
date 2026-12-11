@@ -40,7 +40,9 @@ pub(crate) fn plan_with_probe(
     let mut shutdown = None;
     let plan = discover(host, target, || {
         let result = probe();
-        if let Err(crate::Error::Shutdown(error)) = &result {
+        if let Err(error) = &result
+            && let crate::Error::Shutdown(error) = error.root()
+        {
             shutdown = Some(*error);
         }
         result

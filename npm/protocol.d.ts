@@ -19,6 +19,30 @@ export type CliInstallPlan = {
   "source": string | null;
 };
 
+export type CliProbeError = ({
+  "agent": string;
+  "kind": "version_invalid";
+} | {
+  "agent": string;
+  "kind": "version_output_too_large";
+  "limit": number;
+} | {
+  "kind": "missing_cli";
+  "override_variable": string;
+  "program": string;
+} | {
+  "agent": string;
+  "detail": string;
+  "kind": "version_check";
+} | {
+  "agent": string;
+  "kind": "version_timeout";
+} | {
+  "agent": string;
+  "kind": "version_exited";
+  "status": string;
+});
+
 export type CliUpdateCommand = {
   "command": string;
   "method": CliUpdateMethod;
@@ -51,6 +75,7 @@ export type ErrorResponse = {
   "detail": string;
   "error": ErrorCode;
   "plan"?: (RecoveryPlan | null);
+  "probe"?: (CliProbeError | null);
   "reason"?: (ShutdownError | null);
   "stage"?: (Stage | null);
 };

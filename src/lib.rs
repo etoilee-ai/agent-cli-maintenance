@@ -351,7 +351,9 @@ impl Maintenance<'_> {
                 return Err(Error::Installer(outcome.detail));
             }
             progress(Phase::Verify);
-            control.check()?;
+            control
+                .check()
+                .map_err(|error| error.at_stage(Stage::Verify))?;
             Ok(Update {
                 before,
                 before_error,
@@ -364,7 +366,8 @@ impl Maintenance<'_> {
                 )?,
             })
         })();
-        if !matches!(result, Err(Error::Shutdown(ShutdownError::Unconfirmed))) {
+        if !matches!(&result, Err(error) if matches!(error.root(), Error::Shutdown(ShutdownError::Unconfirmed)))
+        {
             work.confirm();
         }
         result

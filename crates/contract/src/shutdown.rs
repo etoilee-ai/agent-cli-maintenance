@@ -36,12 +36,53 @@ pub struct Shutdown {
     changed: Condvar,
 }
 
+/// A read-only snapshot. Pending work is not evidence of a cleanup failure.
+/// `unconfirmed` is sticky after work is dropped without confirmation, including panic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShutdownStatus {
+    pub closing: bool,
+    pub pending: usize,
+    pub unconfirmed: bool,
+}
+
+impl ShutdownStatus {
+    pub fn check_admission(self) -> Result<(), ShutdownError> {
+        if self.unconfirmed {
+            Err(ShutdownError::Unconfirmed)
+        } else if self.closing {
+            Err(ShutdownError::Stopping)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl State {
+    fn status(&self) -> ShutdownStatus {
+        ShutdownStatus {
+            closing: self.closing,
+            pending: self.pending,
+            unconfirmed: self.failed,
+        }
+    }
+}
+
 impl Shutdown {
+    pub fn status(&self) -> ShutdownStatus {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .status()
+    }
+
+    /// Check without registering work. `admit` performs the same check atomically.
+    pub fn check_admission(&self) -> Result<(), ShutdownError> {
+        self.status().check_admission()
+    }
+
     pub fn admit(self: &Arc<Self>) -> Result<Work, ShutdownError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if state.closing {
-            return Err(ShutdownError::Stopping);
-        }
+        state.status().check_admission()?;
         state.pending += 1;
         Ok(Work {
             shutdown: self.clone(),
@@ -192,6 +233,24 @@ impl Drop for Work {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waiting_timeout_is_recoverable_but_abandoned_work_blocks_admission() {
+        let gate = Arc::new(Shutdown::default());
+        let work = gate.admit().unwrap();
+        assert_eq!(gate.wait(Instant::now()), Err(ShutdownError::Unconfirmed));
+        assert!(!gate.status().unconfirmed);
+        assert_eq!(gate.status().pending, 1);
+        gate.check_admission().unwrap();
+        work.confirm();
+        gate.wait(Instant::now()).unwrap();
+        drop(gate.admit().unwrap());
+        assert!(gate.status().unconfirmed);
+        assert_eq!(gate.status().pending, 0);
+        assert!(matches!(gate.admit(), Err(ShutdownError::Unconfirmed)));
+        gate.close();
+        assert_eq!(gate.check_admission(), Err(ShutdownError::Unconfirmed));
+    }
 
     #[test]
     fn close_listeners_are_removable_reentrant_and_work_after_closure() {
