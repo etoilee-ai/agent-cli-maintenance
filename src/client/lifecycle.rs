@@ -53,7 +53,13 @@ impl Lifecycle {
         self.stopping.close();
     }
     pub fn admit(&self, caller: &Cancellation) -> Result<Admission, ShutdownError> {
-        let work = self.gate.admit()?;
+        let work = self.gate.admit().map_err(|error| {
+            if self.status().unconfirmed {
+                ShutdownError::Unconfirmed
+            } else {
+                error
+            }
+        })?;
         let parent = match self.parent.as_ref().map(|p| p.admit()).transpose() {
             Ok(parent) => parent,
             Err(error) => {
@@ -111,6 +117,8 @@ mod tests {
     fn cleanup_failure_survives_environment_changes_and_client_replacement() {
         let parent = Arc::new(Shutdown::default());
         let client = MaintenanceClient::with_shutdown(HostEnv::default(), parent.clone());
+        let retired = MaintenanceClient::with_shutdown(HostEnv::default(), parent.clone());
+        retired.request_shutdown();
         let derived = client.with_environment(HostEnv::default());
         let admission = derived
             .lifecycle
@@ -123,6 +131,7 @@ mod tests {
         for client in [
             client,
             derived,
+            retired,
             MaintenanceClient::with_shutdown(HostEnv::default(), parent.clone()),
         ] {
             assert!(client.status().unconfirmed);

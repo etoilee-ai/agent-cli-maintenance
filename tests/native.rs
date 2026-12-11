@@ -1364,3 +1364,39 @@ fn a_derived_environment_probe_obeys_shared_shutdown_and_confirms_cleanup() {
         assert_eq!(derived.check_admission(), Err(ShutdownError::Stopping));
     });
 }
+
+#[test]
+fn final_install_verification_refusal_has_the_same_stage_as_its_probe() {
+    use agent_cli_maintenance::{
+        Cancellation, CliInstallPhase, Error, MaintenanceClient, OperationOptions, Stage,
+        shutdown::{Shutdown, ShutdownError},
+    };
+    use std::sync::Arc;
+    for closing in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = Arc::new(Shutdown::default());
+        let client = MaintenanceClient::with_shutdown(native_claude(temp.path()), parent.clone());
+        let cancellation = Cancellation::default();
+        let options = OperationOptions {
+            cancellation: cancellation.clone(),
+            ..Default::default()
+        };
+        let error = client
+            .install(providers::CLAUDE_CODE, &options, |phase| {
+                if phase == CliInstallPhase::Verifying {
+                    if closing {
+                        parent.close();
+                    } else {
+                        cancellation.cancel();
+                    }
+                }
+            })
+            .unwrap_err();
+        assert!(matches!(
+            error.root(),
+            Error::Shutdown(ShutdownError::Stopping)
+        ));
+        assert!(matches!(error.stage(), Some(Stage::Verify)), "{error:?}");
+        assert!(!client.status().unconfirmed);
+    }
+}

@@ -124,12 +124,12 @@ impl Maintenance<'_> {
             })?;
         }
         progress(CliInstallPhase::Verifying);
-        if *stopping.borrow() {
-            return Err(crate::shutdown::ShutdownError::Stopping.into());
-        }
+        control
+            .check()
+            .map_err(|error| error.at_stage(crate::Stage::Verify))?;
         let selection = crate::selection::Selection::discover(self.host, target)
             .map_err(|error| error.at_stage(crate::Stage::Verify))?;
-        let after = verify()?;
+        let after = verify().map_err(|error| error.at_stage(crate::Stage::Verify))?;
         if !after.satisfies_requirements() {
             return Err(
                 Error::Verification("the CLI does not meet the required version".into())
