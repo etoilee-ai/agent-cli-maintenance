@@ -42,6 +42,22 @@ test('client cancellation waits for native shutdown response', { skip }, async t
   const result = await run('inspect', 'codex', { ...options, timeoutMs: 100 });
   assert.equal(result.kind, 'error'); assert.equal(result.error.error, 'shutdown'); assert.equal(result.error.reason, 'stopping');
 });
+test('client rejects unsupported options and malformed versions before spawning', async () => {
+  // A missing executable would produce TransportError if validation started a process.
+  const executable = join(tmpdir(), 'nonexistent-maintenance-command');
+  for (const [operation, options] of [
+    ['plan', { minimum: '1.0.0' }], ['inspect', { expectedTarget: 'key' }],
+    ['auth-status', { channelVersion: '1.0.0' }], ['install', { expectedTarget: 'key' }],
+  ]) await assert.rejects(run(operation, 'codex', { ...options, executable }), TypeError);
+  for (const key of ['minimum', 'channelVersion']) {
+    for (const value of ['1.0', '1.02.3', '1.2.3-01', '18446744073709551616.0.0', '1.0.0\n']) {
+      await assert.rejects(run('verify', 'codex', { [key]: value, executable }), TypeError);
+    }
+    // Valid pre-release/build metadata passes argument validation and reaches spawn.
+    await assert.rejects(run('verify', 'codex', { [key]: '1.2.3-beta.1+build.01', executable }), TransportError);
+  }
+  await assert.rejects(run('inspect', 'codex', null), TypeError);
+});
 test('client drains diagnostics and rejects invalid transport payloads', { skip: process.platform === 'win32' }, async t => {
   const home = mkdtempSync(join(tmpdir(), 'maintenance-transport-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));

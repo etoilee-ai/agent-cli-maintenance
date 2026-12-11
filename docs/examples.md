@@ -23,7 +23,7 @@ cargo build --locked --bin agent-cli-maintenance
 node npm/examples/maintenance.mjs --executable ./target/debug/agent-cli-maintenance --agent claude-code
 ```
 
-On Windows use `--executable ./target/debug/agent-cli-maintenance.exe`. When running against an installed npm package on a supported platform, copy the Node example into your project, install `@etoilee-ai/agent-cli-maintenance`, and omit `--executable`; the client selects the bundled binary. Use a package revision containing the `/client` API (0.2.0 or later); until that release is published, use this checkout or a CI candidate tarball.
+On Windows use `--executable ./target/debug/agent-cli-maintenance.exe`. When running against an installed npm package on a supported platform, copy the Node example into your project, install `@etoilee-ai/agent-cli-maintenance`, and omit `--executable`; the client selects the bundled binary.
 
 Both examples accept these options:
 

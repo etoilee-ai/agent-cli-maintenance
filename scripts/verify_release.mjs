@@ -50,27 +50,10 @@ export async function registryArtifacts(directory, version, { fetcher = fetch } 
 export function consumerFiles(version) {
   assert.match(version, /^\d+\.\d+\.\d+$/);
   return {
-    cargo: `[package]\nname = "published-maintenance-consumer"\nversion = "0.0.0"\nedition = "2024"\n\n[dependencies]\nagent-cli-contract = "=${version}"\nagent-cli-maintenance = "=${version}"\n`,
+    cargo: `[package]\nname = "published-maintenance-consumer"\nversion = "0.0.0"\nedition = "2024"\n\n[dependencies]\nagent-cli-contract = "=${version}"\nagent-cli-maintenance = "=${version}"\ntokio = { version = "1.54", features = ["rt", "sync"] }\ntempfile = "3"\n`,
     rust: readFileSync(new URL('../examples/registry_consumer.rs', import.meta.url), 'utf8'),
-    node: `import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
-import {executablePath} from '${npmName}';
-const binary=executablePath();
-const version=spawnSync(binary,['--version'],{encoding:'utf8',timeout:10000});
-assert.ifError(version.error);
-assert.equal(version.status,0,version.stdout+version.stderr);
-const metadata=JSON.parse(version.stdout);
-assert.equal(metadata.name,'agent-cli-maintenance');
-assert.equal(metadata.version,process.argv[2]);
-assert.equal(metadata.protocol_version,2);
-const help=spawnSync(binary,['--help'],{encoding:'utf8',timeout:10000});
-assert.equal(help.status,0,help.stdout+help.stderr);
-assert.ok(JSON.parse(help.stdout).usage.startsWith('agent-cli-maintenance '));
-const invalid=spawnSync(binary,['unknown','codex'],{encoding:'utf8',timeout:10000});
-assert.equal(invalid.status,1);
-assert.equal(JSON.parse(invalid.stdout).error,'failed');
-console.log('published npm consumer passed');
-`,
+    node: readFileSync(new URL('../tests/fixtures/registry-consumer.mjs', import.meta.url), 'utf8'),
+    types: readFileSync(new URL('../tests/client-types.ts', import.meta.url), 'utf8'),
   };
 }
 
@@ -78,9 +61,12 @@ export function checkNpmConsumer(directory, version, { execute = run, env = proc
   const path = join(directory, 'check-published-consumer.mjs');
   writeFileSync(path, consumerFiles(version).node);
   execute(process.execPath, [path, version], { cwd: directory, env });
+  const types = join(directory, 'check-client-types.mts');
+  writeFileSync(types, consumerFiles(version).types);
+  execute(process.execPath, [join(directory, 'node_modules/typescript/bin/tsc'), '--noEmit', '--strict', '--module', 'NodeNext', '--target', 'ES2022', types], { cwd: directory, env });
 }
 
-export function consumeRegistries(version, { execute = run, scratch, toolchain, npmPath } = {}) {
+export function consumeRegistries(version, { execute = run, scratch, toolchain, npmPath, candidateDirectory } = {}) {
   const directory = scratch ?? mkdtempSync(join(tmpdir(), 'maintenance-published-'));
   const files = consumerFiles(version);
   const pinned = toolchain ?? readFileSync(new URL('../rust-toolchain.toml', import.meta.url), 'utf8').match(/^channel\s*=\s*"([^"]+)"/m)?.[1];
@@ -96,10 +82,20 @@ export function consumeRegistries(version, { execute = run, scratch, toolchain, 
   env.NPM_CONFIG_USERCONFIG = npmConfig;
   env.NPM_CONFIG_CACHE = join(directory, 'npm-cache');
   writeFileSync(join(directory, 'package.json'), JSON.stringify({ name: 'published-maintenance-consumer', version: '0.0.0', private: true, type: 'module' }));
-  writeFileSync(join(directory, 'Cargo.toml'), files.cargo);
+  let cargo = files.cargo;
+  let npmSource = `${npmName}@${version}`;
+  if (candidateDirectory) {
+    const archives = candidates(resolve(candidateDirectory), version);
+    const extracted = join(directory, 'candidate-crates');
+    mkdirSync(extracted, { recursive: true });
+    for (const archive of archives.slice(1)) execute('tar', ['-xf', join(resolve(candidateDirectory), archive.file), '-C', extracted], { cwd: directory, env });
+    cargo += '\n[patch.crates-io]\n' + crates.map(name => `${name} = { path = ${JSON.stringify(join(extracted, `${name}-${version}`))} }`).join('\n') + '\n';
+    npmSource = join(resolve(candidateDirectory), archives[0].file);
+  }
+  writeFileSync(join(directory, 'Cargo.toml'), cargo);
   writeFileSync(join(directory, 'src/main.rs'), files.rust);
   try {
-    execute(process.execPath, [npmPath ?? npmCli(), 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--registry=https://registry.npmjs.org/', `${npmName}@${version}`], { cwd: directory, env });
+    execute(process.execPath, [npmPath ?? npmCli(), 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--registry=https://registry.npmjs.org/', npmSource, 'typescript@5.9.3'], { cwd: directory, env });
     checkNpmConsumer(directory, version, { execute, env });
     execute('cargo', [`+${pinned}`, 'generate-lockfile', '--manifest-path', join(directory, 'Cargo.toml')], { cwd: directory, env });
     execute('cargo', [`+${pinned}`, 'run', '--quiet', '--locked', '--manifest-path', join(directory, 'Cargo.toml')], { cwd: directory, env });
@@ -107,6 +103,12 @@ export function consumeRegistries(version, { execute = run, scratch, toolchain, 
 }
 
 async function main(args) {
+  if (args[0] === '--candidate-consumer') {
+    const [, directory, version] = args;
+    assert.ok(directory && version, 'Usage: verify_release.mjs --candidate-consumer DIRECTORY VERSION');
+    consumeRegistries(version, { candidateDirectory: resolve(directory) });
+    return;
+  }
   if (args[0] === '--npm-consumer') {
     const [, directory, version] = args;
     assert.ok(directory && version, 'Usage: verify_release.mjs --npm-consumer DIRECTORY VERSION');

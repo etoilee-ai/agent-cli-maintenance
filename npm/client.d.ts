@@ -10,10 +10,7 @@ export interface Responses {
   'auth-status': Authentication;
   login: Authentication;
 }
-export interface RunOptions {
-  minimum?: string;
-  channelVersion?: string;
-  expectedTarget?: string;
+export interface CommonRunOptions {
   signal?: AbortSignal;
   /** Requests cancellation at this time; resolution waits for native cleanup. */
   timeoutMs?: number;
@@ -22,6 +19,11 @@ export interface RunOptions {
   cwd?: string;
   executable?: string;
 }
+export type RunOptions<K extends Operation = Operation> = CommonRunOptions &
+  (K extends 'verify' | 'update' | 'install' | 'install-plan'
+    ? { minimum?: string; channelVersion?: string }
+    : { minimum?: never; channelVersion?: never }) &
+  (K extends 'update' ? { expectedTarget?: string } : { expectedTarget?: never });
 export type Result<T> = { kind: 'response'; ok: boolean; value: T } | { kind: 'error'; ok: false; error: ErrorResponse };
 export declare class TransportError extends Error {}
-export declare function run<K extends Operation>(operation: K, agent: string, options?: RunOptions): Promise<Result<Responses[K]>>;
+export declare function run<K extends Operation>(operation: K, agent: string, options?: RunOptions<K>): Promise<Result<Responses[K]>>;
