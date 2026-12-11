@@ -6,20 +6,23 @@ const help = `node npm/examples/maintenance.mjs [--agent codex|claude-code] [--a
   --minimum VERSION          Caller-owned minimum; no default
   --channel-version VERSION  Caller-known channel version; no default
   --cancel-after-ms N         Request cancellation after N milliseconds
+  --cancel-stdin              Request cancellation on a stdin line containing cancel
   --executable PATH          Use a locally built maintenance binary
 Update/install/login explicitly authorize those operations. Ctrl-C/SIGTERM requests
 cancellation and waits for cleanup. See docs/examples.md.`;
 
 function argumentsForDemo(argv) {
-  const args = { agent: 'codex', action: 'inspect', options: {}, cancelAfter: undefined };
-  for (let index = 0; index < argv.length; index += 2) {
-    const flag = argv[index], value = argv[index + 1];
+  const args = { agent: 'codex', action: 'inspect', options: {}, cancelAfter: undefined, cancelStdin: false };
+  for (let index = 0; index < argv.length; index++) {
+    const flag = argv[index];
+    if (flag === '--cancel-stdin') { args.cancelStdin = true; continue; }
+    const value = argv[++index];
     if (!value || value.startsWith('--')) throw new TypeError(`Missing value for ${flag}`);
     switch (flag) {
       case '--agent': args.agent = value; break;
       case '--action': args.action = value; break;
-      case '--minimum': args.options.minimum = value; break;
-      case '--channel-version': args.options.channelVersion = value; break;
+      case '--minimum': args.options.minimum = version(value); break;
+      case '--channel-version': args.options.channelVersion = version(value); break;
       case '--executable': args.options.executable = value; break;
       case '--cancel-after-ms': {
         const milliseconds = Number(value);
@@ -36,6 +39,13 @@ function argumentsForDemo(argv) {
   return args;
 }
 
+function version(value) {
+  // SemVer syntax and the native parser's u64 bounds, without adding a runtime dependency.
+  const parts = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/.exec(value);
+  if (!parts || parts[0] !== value || parts.slice(1, 4).some(part => BigInt(part) > 18446744073709551615n) || parts[4]?.split('.').some(part => /^0\d+$/.test(part))) throw new TypeError(`Invalid version: ${value}`);
+  return value;
+}
+
 async function execute(args) {
   const controller = new AbortController();
   const stop = () => controller.abort();
@@ -44,6 +54,18 @@ async function execute(args) {
     onProgress: event => console.error('progress:', event.phase) };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
+  let control = '';
+  const input = chunk => {
+    control += chunk.toString('utf8');
+    // Accept just one bounded control line; EOF alone is not cancellation.
+    if (control.includes('\n') || control.length >= 32) {
+      if (control.split('\n', 1)[0] === 'cancel' && control.includes('\n')) stop();
+      process.stdin.removeListener('data', input);
+      process.stdin.pause();
+    }
+    control = control.slice(0, 32);
+  };
+  if (args.cancelStdin) process.stdin.on('data', input);
   const timer = args.cancelAfter === undefined ? undefined : setTimeout(stop, args.cancelAfter);
   try {
     if (args.action === 'update') {
@@ -67,6 +89,7 @@ async function execute(args) {
     clearTimeout(timer);
     process.removeListener('SIGINT', stop);
     process.removeListener('SIGTERM', stop);
+    if (args.cancelStdin) { process.stdin.removeListener('data', input); process.stdin.pause(); }
   }
 }
 

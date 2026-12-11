@@ -11,6 +11,7 @@ const HELP: &str = "maintenance demo [--agent codex|claude-code] [--action ACTIO
   --minimum VERSION          Caller-owned minimum; no default
   --channel-version VERSION  Caller-known channel version; no default
   --cancel-after-ms N         Request cancellation after N milliseconds
+  --cancel-stdin              Request cancellation on a stdin line containing cancel
 Update/install/login explicitly authorize those operations. Ctrl-C (and Unix SIGTERM)
 requests cancellation and waits for cleanup. See docs/examples.md.";
 
@@ -19,6 +20,7 @@ struct Arguments {
     action: String,
     options: OperationOptions,
     cancel_after: Option<Duration>,
+    cancel_stdin: bool,
 }
 
 fn arguments() -> Result<Arguments, String> {
@@ -27,9 +29,14 @@ fn arguments() -> Result<Arguments, String> {
         action: "inspect".into(),
         options: OperationOptions::default(),
         cancel_after: None,
+        cancel_stdin: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
+        if flag == "--cancel-stdin" {
+            result.cancel_stdin = true;
+            continue;
+        }
         let value = args
             .next()
             .ok_or_else(|| format!("missing value for {flag}"))?;
@@ -165,6 +172,7 @@ fn interrupt() -> std::io::Result<impl Future<Output = ()>> {
 
 async fn execute(args: Arguments) -> Result<Value, Error> {
     let signal = interrupt()?;
+    let stdin = stdin_cancellation(args.cancel_stdin);
     let client = MaintenanceClient::from_process()?;
     let delay = args.cancel_after;
     let cleanup = args.options.timeouts.cleanup;
@@ -183,7 +191,7 @@ async fn execute(args: Arguments) -> Result<Value, Error> {
     let result = tokio::select! {
         biased;
         result = &mut completion => result,
-        _ = async { tokio::select! { _ = signal => {}, _ = timer => {} } } => {
+        _ = async { tokio::select! { _ = signal => {}, _ = timer => {}, _ = stdin => {} } } => {
             client.close(); // Refuse admission before cancelling in-flight work.
             cancellation.cancel();
             completion.await // Keep the worker alive until it confirms cleanup.
@@ -194,6 +202,31 @@ async fn execute(args: Arguments) -> Result<Value, Error> {
         .await
         .map_err(|e| Error::Message(e.to_string()))??;
     result
+}
+
+async fn stdin_cancellation(enabled: bool) {
+    if enabled {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        // A plain thread avoids an idle stdin read blocking Tokio runtime shutdown.
+        std::thread::spawn(move || {
+            use std::io::{BufRead, Read};
+            let mut line = Vec::new();
+            if std::io::stdin()
+                .lock()
+                .take(32)
+                .read_until(b'\n', &mut line)
+                .is_ok()
+                && line == b"cancel\n"
+            {
+                let _ = send.send(());
+            }
+        });
+        if receive.await.is_ok() {
+            return;
+        }
+    }
+    // EOF, an invalid message and a disabled input are not cancellation requests.
+    std::future::pending::<()>().await;
 }
 
 #[tokio::main(flavor = "current_thread")]

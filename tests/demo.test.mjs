@@ -77,6 +77,10 @@ async function assertTreeExited(home) {
     assert.equal(alive(pid), false, `${file} must have exited before the caller reports completion`);
   }
 }
+async function waitForTree(home) {
+  for (let attempt = 0; attempt < 1000 && !existsSync(join(home, 'tree-ready')); attempt++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(existsSync(join(home, 'tree-ready')), 'Provider must start before shutdown');
+}
 
 for (const caller of callers) {
   test(`${caller.name} demo defaults to inspection without changing installation or authentication`, async t => {
@@ -138,7 +142,12 @@ for (const caller of callers) {
   test(`${caller.name} demo cancellation waits for the provider tree and releases the update lock`, async t => {
     const host = setup(t);
     host.env.MAINTENANCE_FIXTURE_MODE = 'hold';
-    const result = await answer(start(caller, host, args('update', '--cancel-after-ms', '2000')));
+    const pending = start(caller, host, args('update', '--cancel-stdin'));
+    t.after(() => { if (pending.child.exitCode === null) pending.child.kill('SIGKILL'); });
+    const resultPromise = answer(pending);
+    await waitForTree(host.home);
+    pending.child.stdin.end('cancel\n');
+    const result = await resultPromise;
     assert.equal(result.code, 1, result.stderr);
     assert.equal(result.value.error.reason, 'stopping');
     await assertTreeExited(host.home);
@@ -146,13 +155,27 @@ for (const caller of callers) {
     const recovered = await answer(start(caller, host, args('update')));
     assert.equal(recovered.code, 0, recovered.stderr);
   });
+  test(`${caller.name} demo timer cancels an operation without requiring provider startup`, async t => {
+    const host = setup(t);
+    host.env.MAINTENANCE_FIXTURE_MODE = 'hold-probe';
+    const result = await answer(start(caller, host, args('inspect', '--cancel-after-ms', '200')));
+    assert.equal(result.code, 1, result.stdout + result.stderr);
+    assert.equal(result.value.error.reason, 'stopping');
+  });
+  test(`${caller.name} demo does not interpret stdin EOF as cancellation`, async t => {
+    const host = setup(t);
+    const pending = start(caller, host, args('inspect', '--cancel-stdin'));
+    pending.child.stdin.end();
+    const result = await answer(pending);
+    assert.equal(result.code, 0, result.stdout + result.stderr);
+  });
   test(`${caller.name} demo SIGTERM waits for cleanup`, { skip: process.platform === 'win32' }, async t => {
     const host = setup(t);
     host.env.MAINTENANCE_FIXTURE_MODE = 'hold';
     const pending = start(caller, host, args('update'));
+    t.after(() => { if (pending.child.exitCode === null) pending.child.kill('SIGKILL'); });
     const resultPromise = answer(pending);
-    for (let attempt = 0; attempt < 500 && !existsSync(join(host.home, 'tree-ready')); attempt++) await new Promise(resolve => setTimeout(resolve, 10));
-    assert.ok(existsSync(join(host.home, 'tree-ready')), 'Provider must start before shutdown');
+    await waitForTree(host.home);
     pending.child.kill('SIGTERM');
     const result = await resultPromise;
     assert.equal(result.code, 1, result.stderr);
@@ -165,6 +188,15 @@ for (const caller of callers) {
       const result = await answer(start(caller, host, extra));
       assert.equal(result.code, 2, result.stderr);
       assert.equal(existsSync(join(host.home, 'updated')), false);
+    }
+    for (const flag of ['--minimum', '--channel-version']) {
+      for (const value of ['2.1', '1.02.3', '1.2.3-01', '18446744073709551616.0.0']) {
+        const result = await answer(start(caller, host, args('update', flag, value)));
+        assert.equal(result.code, 2, result.stdout + result.stderr);
+        assert.doesNotMatch(result.stderr, /target_key|progress:/);
+      }
+      const valid = await answer(start(caller, host, args('verify', flag, '2.1.89-beta.1+build.01')));
+      assert.equal(valid.code, 0, valid.stdout + valid.stderr);
     }
   });
   test(`${caller.name} demo inspects Codex by default and does not install a missing CLI`, async t => {
