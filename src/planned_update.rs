@@ -1,7 +1,7 @@
 //! A plan reference records what a host selected before handing work to another process.
 mod manager;
 
-use crate::identity::{file_identity, npm_payloads};
+use crate::identity::{NativePath, file_identity, identity_key, npm_payloads};
 use std::path::PathBuf;
 
 use crate::UpdatePlan;
@@ -58,22 +58,28 @@ fn binding(host: &HostEnv, target: Target<'_>, installation: &Installation) -> O
     } else {
         vec![]
     };
+    let config = crate::config_path(
+        host,
+        target.config_variable,
+        target.default_config_directory,
+    );
+    let payload_keys: Vec<_> = payloads
+        .iter()
+        .map(|(path, identity)| (NativePath(path), identity.as_ref().map(identity_key)))
+        .collect();
     let binding = (
         target.cli.program,
-        launcher,
-        selected,
-        package,
-        payloads,
-        manager,
+        method,
+        NativePath(launcher),
+        identity_key(&selected),
+        package.as_ref().map(identity_key),
+        payload_keys,
+        NativePath(manager),
         &identified,
         &installation.args,
         &installation.plan.commands,
-        &host.home,
-        crate::config_path(
-            host,
-            target.config_variable,
-            target.default_config_directory,
-        ),
+        NativePath(&host.home),
+        NativePath(&config),
     );
     // Length-delimited JSON values keep whitespace and argument boundaries distinct.
     let bytes = serde_json::to_vec(&binding).ok()?;

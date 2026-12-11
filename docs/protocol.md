@@ -102,3 +102,5 @@ Errors additionally include `category` and, when known, `stage`. Existing `error
 The complete serialization schema and generated TypeScript declarations ship as `npm/protocol.schema.json` and `npm/protocol.d.ts`. Rust request/result/error/progress types are defined in `agent-cli-contract::protocol` and result types remain re-exported by the maintenance crate.
 
 A recognized update plan can have no display commands when its native path or required environment cannot be represented in shell text. The additive `method` field records execution metadata independently; `plan.automatic` still describes native execution eligibility. Never substitute a generic command when `plan.commands` is empty.
+
+The JSON adapter requires Unicode-representable home, configuration and selected executable paths for mutating operations. It checks these before installation, update or login and reports a structured environment-stage error if they cannot be represented. Rust callers retain native path support, including target-bound updates. Unrelated non-Unicode environment values remain preserved.

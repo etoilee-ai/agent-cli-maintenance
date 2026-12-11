@@ -8,9 +8,10 @@ use serde::Serialize;
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(super) enum Manager {
-    File(PathBuf),
+    File(#[serde(serialize_with = "crate::identity::serialize_native_path")] PathBuf),
     #[cfg(windows)]
     AppAlias {
+        #[serde(serialize_with = "crate::identity::serialize_native_path")]
         path: PathBuf,
         volume: u64,
         file: u64,

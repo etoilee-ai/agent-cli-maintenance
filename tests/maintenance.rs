@@ -638,7 +638,8 @@ echo 'codex-cli 0.174.0'
 #[test]
 fn native_execution_does_not_depend_on_representable_recovery_commands() {
     use agent_cli_maintenance::{
-        CliUpdateMethod, CliUpdateReason, HostEnv, Requirements, plan, providers, update,
+        CliUpdateMethod, CliUpdateReason, HostEnv, Requirements, plan, plan_update, providers,
+        update_with_expected_target,
     };
     use std::{ffi::OsString, os::unix::ffi::OsStringExt};
     let temp = tempfile::tempdir().unwrap();
@@ -688,7 +689,37 @@ fn native_execution_does_not_depend_on_representable_recovery_commands() {
         assert!(selected.plan.automatic);
         assert!(selected.plan.commands.is_empty());
         assert_eq!(selected.execution_method(), Some(CliUpdateMethod::Native));
-        let verified = update(&host, target, &Requirements::default(), false, |_| {}).unwrap();
+        let key = plan_update(&host, target)
+            .target_key
+            .expect("native identity must be bindable");
+        for cooperative in [false, true] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_agent-cli-maintenance"));
+            command
+                .env_clear()
+                .envs(&host.vars)
+                .env("HOME", &host.home)
+                .args(["update", if codex { "codex" } else { "claude-code" }]);
+            if cooperative {
+                command.arg("--cancel-stdin");
+            }
+            let output = command.output().unwrap();
+            let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            assert_eq!(response["stage"], "environment");
+            assert!(
+                !home.join("updated").exists(),
+                "JSON adapter must fail before mutation"
+            );
+        }
+        let verified = update_with_expected_target(
+            &host,
+            target,
+            &Requirements::default(),
+            Some(&key),
+            false,
+            |_| {},
+        )
+        .unwrap();
         assert!(verified.after.satisfies_requirements());
         assert_eq!(
             verified.after.installation.method,

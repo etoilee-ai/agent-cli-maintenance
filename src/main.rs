@@ -93,6 +93,10 @@ fn run() -> Result<(Value, bool), Error> {
         "login" => agent_cli_maintenance::Stage::Login,
         _ => agent_cli_maintenance::Stage::Request,
     };
+    if matches!(operation.as_str(), "update" | "install" | "login") {
+        transport_paths(&host, target)
+            .map_err(|error| error.at_stage(agent_cli_maintenance::Stage::Environment))?;
+    }
     if cancel_stdin {
         let options = agent_cli_maintenance::OperationOptions {
             requirements,
@@ -173,6 +177,25 @@ fn run() -> Result<(Value, bool), Error> {
         _ => Err(usage()),
     })()
     .map_err(|error: Error| error.at_stage(stage))
+}
+
+// The JSON adapter requires representable result paths before permitting side effects.
+// Rust callers retain native paths and can perform the same operation without this constraint.
+fn transport_paths(
+    host: &agent_cli_maintenance::HostEnv,
+    target: agent_cli_maintenance::Target<'_>,
+) -> Result<(), Error> {
+    encode(&host.home)?;
+    encode(&agent_cli_maintenance::config_path(
+        host,
+        target.config_variable,
+        target.default_config_directory,
+    ))?;
+    encode(&agent_cli_maintenance::plan_update(host, target))?;
+    if let Some(recipe) = target.recipe.and_then(|recipe| recipe.standalone) {
+        encode(&recipe.launcher_path(host))?;
+    }
+    Ok(())
 }
 
 fn client_run(

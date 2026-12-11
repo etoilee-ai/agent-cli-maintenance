@@ -76,3 +76,66 @@ pub(crate) fn file_identity(path: &Path) -> std::io::Result<FileIdentity> {
     };
     Ok((resolved, volume, file, metadata.len(), modified_ns))
 }
+
+/// Fingerprints use native path units, not display text or Unicode replacement characters.
+#[derive(serde::Serialize)]
+pub(crate) struct NativePath<'a>(#[serde(serialize_with = "serialize_native_path")] pub &'a Path);
+
+pub(crate) fn serialize_native_path<S: serde::Serializer>(
+    path: &Path,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::Serialize;
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        ("unix-bytes", path.as_os_str().as_bytes()).serialize(serializer)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        (
+            "windows-utf16",
+            path.as_os_str().encode_wide().collect::<Vec<_>>(),
+        )
+            .serialize(serializer)
+    }
+}
+
+pub(crate) fn identity_key(value: &FileIdentity) -> (NativePath<'_>, u64, u64, u64, i128) {
+    (NativePath(&value.0), value.1, value.2, value.3, value.4)
+}
+
+#[cfg(all(test, unix))]
+mod native_path_tests {
+    use super::*;
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    #[test]
+    fn fingerprints_preserve_non_unicode_path_units_and_boundaries() {
+        let native = PathBuf::from(OsString::from_vec(vec![255]));
+        let display = PathBuf::from("\u{fffd}");
+        assert_ne!(
+            serde_json::to_vec(&NativePath(&native)).unwrap(),
+            serde_json::to_vec(&NativePath(&display)).unwrap()
+        );
+        assert_ne!(
+            serde_json::to_vec(&(NativePath(Path::new("a")), NativePath(Path::new("bc")))).unwrap(),
+            serde_json::to_vec(&(NativePath(Path::new("ab")), NativePath(Path::new("c")))).unwrap()
+        );
+    }
+}
+
+#[cfg(all(test, windows))]
+mod native_windows_path_tests {
+    use super::*;
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    #[test]
+    fn fingerprints_preserve_unpaired_utf16_units() {
+        let native = PathBuf::from(OsString::from_wide(&[0xd800]));
+        let display = PathBuf::from("\u{fffd}");
+        assert_ne!(
+            serde_json::to_vec(&NativePath(&native)).unwrap(),
+            serde_json::to_vec(&NativePath(&display)).unwrap()
+        );
+    }
+}
