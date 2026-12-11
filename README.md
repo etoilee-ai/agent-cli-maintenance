@@ -27,6 +27,8 @@ Only macOS arm64 and Windows x64 are bundled. Intel macOS, Windows arm64 and Lin
 
 For complete integrations, see the [Node.js host example](docs/node.md), [Rust embedding guide](docs/rust.md), [JSON protocol and recovery reference](docs/protocol.md), and [process ownership design](docs/design.md). Rust process-running APIs are synchronous; call them through `tokio::task::spawn_blocking` in an async host.
 
+For runnable Rust and Node callers, see [the demo guide](docs/examples.md). Both default to inspection and demonstrate explicit installation/update, caller-owned version requirements, progress, cancellation, shutdown and failure recovery. Their shared acceptance suite uses isolated fake providers on both supported operating systems.
+
 ## JSON protocol
 
 The executable is `agent-cli-maintenance`. Each call writes one JSON result to stdout. Progress events go to stderr. Exit zero means success for the requested operation. Read stdout on nonzero exit for structured errors and unmet verification requirements.

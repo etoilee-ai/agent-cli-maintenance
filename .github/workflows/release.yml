@@ -60,6 +60,8 @@ jobs:
           npx --no-install tsc --noEmit --strict --module NodeNext --target ES2022 tests/client-types.ts
           git diff --exit-code --ignore-space-at-eol -- npm/protocol.schema.json npm/protocol.d.ts
           node --test tests/release-tools.test.mjs tests/client.test.mjs
+          cargo build --locked --bin agent-cli-maintenance --example maintenance
+          node --test tests/demo.test.mjs
 
       - name: Verify interactive login and redirected output
         if: runner.os == 'macOS'

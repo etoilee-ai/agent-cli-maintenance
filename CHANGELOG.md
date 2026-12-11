@@ -2,6 +2,8 @@
 
 ## 0.2.0
 
+- Add runnable Rust and Node caller demos with explicit maintenance actions, caller-owned version requirements, cancellation/shutdown, and shared native-fixture acceptance tests on macOS and Windows.
+
 - Reject non-regular lock files without blocking; preserve non-Unicode environment names and values (`HostEnv.vars` now uses native strings).
 - Add `MaintenanceClient`, operation options, cancellation handles, a Tokio blocking-pool adapter, configurable phase/total budgets, and separate cleanup allowance.
 - Share owned-process containment, exit observation and bounded cleanup; separate executable identity from update planning.

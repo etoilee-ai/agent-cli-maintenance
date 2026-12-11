@@ -1,0 +1,74 @@
+# Runnable caller examples
+
+These small command-line hosts demonstrate integration through the public APIs:
+
+- [Rust caller](https://github.com/etoilee-ai/agent-cli-maintenance/blob/main/examples/maintenance.rs): `MaintenanceClient`, blocking-pool work, typed requirements, target binding, cancellation and application shutdown.
+- [Node caller](https://github.com/etoilee-ai/agent-cli-maintenance/blob/main/npm/examples/maintenance.mjs): the asynchronous `/client` API, progress, `AbortController`, structured native results and transport failures.
+
+The examples own argument parsing, version policy, signal handlers and presentation. The library does not depend on them. Neither example retries, signs in, installs or updates automatically. With no action argument, the example only inspects Codex. Inspection runs the selected CLI's version command; it does not invoke maintenance or login.
+
+## Run from a checkout
+
+Use the pinned Rust toolchain and Node.js 20 or later. No npm dependency installation is needed to run these examples from the repository. Run commands below from its root.
+
+```sh
+cargo run --locked --example maintenance -- --agent claude-code
+cargo run --locked --example maintenance -- --agent claude-code --action verify --minimum 2.1.90
+```
+
+Build the native transport once for the Node example:
+
+```sh
+cargo build --locked --bin agent-cli-maintenance
+node npm/examples/maintenance.mjs --executable ./target/debug/agent-cli-maintenance --agent claude-code
+```
+
+On Windows use `--executable ./target/debug/agent-cli-maintenance.exe`. When running against an installed npm package on a supported platform, copy the Node example into your project, install `@etoilee-ai/agent-cli-maintenance`, and omit `--executable`; the client selects the bundled binary. Use a package revision containing the `/client` API (0.2.0 or later); until that release is published, use this checkout or a CI candidate tarball.
+
+Both examples accept these options:
+
+| Option | Meaning |
+| --- | --- |
+| `--agent codex` or `--agent claude-code` | Select a provider; defaults to Codex. |
+| `--action inspect` | Report the selected executable and version; default action. |
+| `--action verify` | Check caller-supplied version requirements. |
+| `--action plan` / `--action install-plan` | Read a plan without executing it. |
+| `--action update` | Plan, bind to the returned target key, execute, then verify. A manual plan stops the demo. |
+| `--action install` | Show the installation plan and explicitly request installation. Existing installations are verified; login remains separate. |
+| `--action auth-status` / `--action login` | Read authentication state or explicitly request the provider's login flow. |
+| `--minimum VERSION` | Optional caller-owned version floor; none by default. |
+| `--channel-version VERSION` | Optional authoritative channel version supplied by the caller. |
+| `--cancel-after-ms N` | Request cancellation after this delay, including time spent planning. Useful for exercising shutdown. |
+| `--help` | Print usage without starting work. |
+
+For example, on a machine where you intend to update the selected installation:
+
+```sh
+cargo run --locked --example maintenance -- --agent claude-code --action update --minimum 2.1.90
+node npm/examples/maintenance.mjs --executable ./target/debug/agent-cli-maintenance --agent claude-code --action update --minimum 2.1.90
+```
+
+The version above is an example of caller policy, not a library requirement. Use the version your application requires. Explicit path overrides (`AGENT_CLI_CODEX_PATH`, `AGENT_CLI_CLAUDE_PATH`) and provider configuration are inherited from your environment. A pinned path may require manual maintenance; the demo never executes recovery command text. The update key binds execution to the current plan, not to a plan stored by a previous demo invocation.
+
+## Results, cancellation and recovery
+
+Stdout contains one JSON result. Stderr contains progress and plan details. A successful request exits 0, an unmet requirement/operation failure/manual update exits 1, and invalid demo arguments exit 2. `--help` is plain text. These envelopes are example presentation, not a new library protocol. The Rust example uses JSON for readability; native applications can retain native path values and match `Error::root()` directly.
+
+An unsuccessful verification still contains useful installation facts (`kind: response`, `ok: false`). A native failure has `kind: error` and a structured error. The Node example also reports a transport failure on stderr if no trustworthy native result exists. A manual update returns the plan (Node) or the library's manual-required error with its recovery plan (Rust).
+
+Ctrl-C requests cancellation; Unix SIGTERM is also handled. Rust additionally handles Windows Ctrl-Break. The Rust host closes admission, cancels the active operation, awaits its handle, then checks `wait_closed` from a blocking task. The Node host aborts its controller and awaits the client's promise, which waits for native cleanup. Neither host calls `process.exit` or abandons in-flight work. Windows process termination is not a cooperative signal: use the cancellation option or an `AbortController` in an embedded host.
+
+When a request fails, inspect its error category/stage and any recovery plan. After a target change or an uncertain transport result, inspect and plan again. A real application decides whether to offer another attempt; the demo performs no automatic retries. An unconfirmed cleanup result must not be presented as a successfully completed shutdown.
+
+Login invokes the provider's own flow and can open a browser. These examples use embedded APIs and do not supply an interactive provider terminal. If the provider requires pasted input or a browser fallback URL, cancel, run its terminal login command (`codex login` or `claude auth login`), then rerun `auth-status`. Never put credentials into demo arguments or fixtures.
+
+## Automated acceptance and real integration
+
+```sh
+cargo build --locked --bin agent-cli-maintenance --example maintenance
+node --test tests/demo.test.mjs
+```
+
+The same acceptance suite runs both executable examples on macOS and Windows. It compiles the shared Rust fake provider and uses temporary homes with isolated environments. It covers default inspection, caller requirements, a target-bound update and progress, manual decisions, installation of an already-present CLI, explicit login, failure without retries, caller-requested recovery, cancellation, process-tree exit and update-lock release. Unix also tests SIGTERM. No provider network requests or credentials are used. The npm packaging check includes the Node example and this guide.
+
+Real first-install downloads are covered by the separate upstream compatibility workflow, not simulated by these fixture tests. Before releasing a host integration, manually exercise both providers in a disposable account on each supported OS: inspect, review an install plan, explicitly install, check/login, update, cancel and close the host. Verify how your application's environment, permissions and bundled binary path affect selection. The repository examples cannot validate a particular desktop application's lifecycle or packaging.

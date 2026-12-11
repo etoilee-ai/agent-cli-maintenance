@@ -22,7 +22,7 @@ test('npm exposes exactly the library-owned command', () => {
 
 test('shipped documentation has valid local links, JSON and JavaScript examples', () => {
   for (const file of ['README.md', 'CONTRIBUTING.md', 'SECURITY.md', 'CHANGELOG.md',
-    'docs/node.md', 'docs/rust.md', 'docs/protocol.md', 'docs/design.md', 'docs/releasing.md']) {
+    'docs/node.md', 'docs/rust.md', 'docs/protocol.md', 'docs/design.md', 'docs/releasing.md', 'docs/examples.md']) {
     const path = join(root, file);
     const content = readFileSync(path, 'utf8');
     for (const [, link] of content.matchAll(/\]\(([^)]+)\)/g)) {
@@ -37,6 +37,23 @@ test('shipped documentation has valid local links, JSON and JavaScript examples'
       }
     }
   }
+});
+
+test('shipped Node demo resolves the client and inspects without maintenance', t => {
+  const home = mkdtempSync(join(tmpdir(), 'maintenance-shipped-demo-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const cli = join(home, process.platform === 'win32' ? 'codex.cmd' : 'codex');
+  writeFileSync(cli, process.platform === 'win32' ? '@echo off\r\necho codex-cli 0.1.0\r\n' : '#!/bin/sh\necho codex-cli 0.1.0\n', { mode: 0o755 });
+  const env = { HOME: home, USERPROFILE: home, AGENT_CLI_CODEX_PATH: cli, PATH: home };
+  for (const key of ['SystemRoot', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP']) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
+  // Installed-host CI must resolve the package's bundled binary without an override.
+  const override = existsSync(bundled) ? [] : ['--executable', binary];
+  const result = spawnSync(process.execPath, [join(root, 'npm/examples/maintenance.mjs'), ...override], { env, encoding: 'utf8', timeout: 10000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(JSON.parse(result.stdout).value.version, '0.1.0');
 });
 
 test('platform mapping accepts exactly the two release targets', () => {
