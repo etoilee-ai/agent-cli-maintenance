@@ -170,6 +170,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
+          rustup show
           $version = (Get-Content -Raw node_modules/@etoilee-ai/agent-cli-maintenance/package.json | ConvertFrom-Json).version
           node scripts/verify_release.mjs --candidate-consumer . $version
       - name: Upgrade a real old CLI when runtime or packaging changes

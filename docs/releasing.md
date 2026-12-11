@@ -27,7 +27,7 @@ After the version PR is merged and its checks pass, create `vX.Y.Z` at the revie
 
 The tag pipeline builds one candidate set, exercises it on both supported systems, publishes the exact npm tarball, and publishes the verified Rust archives in dependency order. Publish credentials are restricted to their publication jobs. Public registry verification runs afterwards without those credentials.
 
-Restrict the `npm` environment to tags matching `v*`. Restrict `crates-io` to the `main` branch and tags matching `v*`; its manual Rust publication mode runs on main.
+Restrict the `npm` and `crates-io` environments to tags matching `v*`. To enable the optional manual Rust publication mode, also allow the `main` branch in `crates-io`.
 
 ## Verify what users receive
 
