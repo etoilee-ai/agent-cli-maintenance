@@ -640,6 +640,12 @@ fn install_planning_distinguishes_lock_contention_from_io_failure() {
     let temp = tempfile::tempdir().unwrap();
     let host = host(temp.path(), "codex");
     let requirements = Requirements::default();
+    assert_eq!(
+        install_plan(&host, providers::CODEX, &requirements)
+            .unwrap()
+            .action,
+        CliInstallAction::Ready
+    );
     {
         let _guard = Maintenance::acquire(&host).unwrap();
         assert_eq!(
@@ -670,6 +676,22 @@ fn install_planning_distinguishes_lock_contention_from_io_failure() {
         temp.path().join(".local/state/agent-cli-maintenance")
     };
     fs::remove_file(directory.join("update.lock")).unwrap();
+    assert_eq!(
+        install_plan(&host, providers::CODEX, &requirements)
+            .unwrap()
+            .action,
+        CliInstallAction::Ready
+    );
+    fs::create_dir(directory.join("update.lock")).unwrap();
+    assert!(matches!(
+        install_plan(&host, providers::CODEX, &requirements),
+        Err(Error::Io(_))
+    ));
+    assert_eq!(
+        invoke(&host, "install-plan", "codex", false)["error"],
+        "failed"
+    );
+    fs::remove_dir(directory.join("update.lock")).unwrap();
     fs::remove_dir(&directory).unwrap();
     fs::write(directory, "not a directory").unwrap();
     assert!(matches!(

@@ -113,11 +113,40 @@ impl<'a> Maintenance<'a> {
     /// Advisory only: inspect an existing lock without creating state. Execution still takes
     /// the exclusive lock and rediscovers the installation.
     pub fn is_busy(host: &HostEnv) -> Result<bool, Error> {
-        let file = match File::open(state_directory(host).join(LOCK_FILE)) {
+        let directory = state_directory(host);
+        let file = match File::open(directory.join(LOCK_FILE)) {
             Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // Windows also reports a missing path when an ancestor is a regular file.
+                // Only an absent lock in a usable directory tree means "not busy".
+                for parent in directory.ancestors() {
+                    match parent.metadata() {
+                        Ok(metadata) if metadata.is_dir() => break,
+                        Ok(_) => {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::NotADirectory,
+                                format!(
+                                    "maintenance state parent is not a directory: {}",
+                                    parent.display()
+                                ),
+                            )
+                            .into());
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                return Ok(false);
+            }
             Err(error) => return Err(error.into()),
         };
+        if !file.metadata()?.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "maintenance lock is not a regular file",
+            )
+            .into());
+        }
         match file.try_lock_shared() {
             Ok(()) => Ok(false),
             Err(std::fs::TryLockError::WouldBlock) => Ok(true),
