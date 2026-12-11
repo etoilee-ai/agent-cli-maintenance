@@ -844,7 +844,7 @@ fn embedded_update_honors_cancellation_and_closed_admission_between_phases() {
 }
 
 #[test]
-fn embedded_update_cancels_owned_children_during_both_probes_and_execution() {
+fn embedded_maintenance_cancels_owned_children_during_both_probes_and_execution() {
     use agent_cli_maintenance::{
         Error, Maintenance, Requirements, plan_update,
         shutdown::{Shutdown, ShutdownError},
@@ -854,7 +854,13 @@ fn embedded_update_cancels_owned_children_during_both_probes_and_execution() {
         thread,
         time::{Duration, Instant},
     };
-    for mode in ["hold-probe", "hold", "hold-final-probe"] {
+    for (operation, mode) in [
+        ("update", "hold-probe"),
+        ("update", "hold"),
+        ("update", "hold-final-probe"),
+        ("install", "hold-probe"),
+        ("install", "hold-second-probe"),
+    ] {
         let temp = tempfile::tempdir().unwrap();
         let mut host = native_claude(temp.path());
         host.vars
@@ -868,14 +874,29 @@ fn embedded_update_cancels_owned_children_during_both_probes_and_execution() {
         let worker_host = host.clone();
         let (done, result) = mpsc::channel();
         let worker = thread::spawn(move || {
-            let result = Maintenance::acquire(&worker_host).unwrap().update(
-                providers::CLAUDE_CODE,
-                &Requirements::default(),
-                Some(&key),
-                &gate,
-                stopping,
-                |_| {},
-            );
+            let mut guard = Maintenance::acquire(&worker_host).unwrap();
+            let result = if operation == "update" {
+                guard
+                    .update(
+                        providers::CLAUDE_CODE,
+                        &Requirements::default(),
+                        Some(&key),
+                        &gate,
+                        stopping,
+                        |_| {},
+                    )
+                    .map(|_| ())
+            } else {
+                guard
+                    .install(
+                        providers::CLAUDE_CODE,
+                        &Requirements::default(),
+                        &gate,
+                        stopping,
+                        |_| {},
+                    )
+                    .map(|_| ())
+            };
             done.send(result).unwrap();
         });
         let deadline = Instant::now() + Duration::from_secs(10);

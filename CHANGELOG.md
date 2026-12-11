@@ -4,6 +4,7 @@
 
 - Accept caller-supplied minimum/channel versions during installation planning, matching execution; Rust planning now takes `&Requirements` and returns `Result`.
 - Add `Maintenance::update` for target-bound updates with caller cancellation and final verification under one guard; track both version probes and phase callbacks with the caller's shutdown gate.
+- Propagate caller cancellation to initial and final installation version probes as well as update probes.
 - Include machine-readable `reason: stopping | unconfirmed` on JSON shutdown errors; recovery decisions remain with the caller.
 - Report lock-inspection I/O failures as errors instead of a busy installation plan.
 

@@ -67,13 +67,18 @@ impl Maintenance<'_> {
         mut progress: impl FnMut(CliInstallPhase),
     ) -> Result<Install, Error> {
         let interrupted = std::cell::Cell::new(None);
+        let control = crate::operation::Control {
+            shutdown: shutdown.clone(),
+            stopping: stopping.clone(),
+        };
         let verify = || {
             let work = shutdown.admit()?;
-            let result = crate::verification::verify_with_interrupt(
+            let result = crate::verification::verify_controlled(
                 self.host,
                 target,
                 requirements,
                 interruptible,
+                Some(&control),
             );
             if let Err(Error::Shutdown(error)) = &result {
                 interrupted.set(Some(*error));
