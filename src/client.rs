@@ -7,20 +7,43 @@ use crate::{
 use std::sync::Arc;
 use tokio::sync::watch;
 
+mod lifecycle;
+mod planned;
+use crate::shutdown::CloseRegistration;
+use lifecycle::Lifecycle;
+pub use planned::{ExecutionOptions, PlannedUpdate};
+
 /// A one-way cancellation request. Dropping a handle does not request cancellation.
-#[derive(Clone, Debug)]
-pub struct Cancellation(watch::Sender<bool>);
+#[derive(Clone)]
+pub struct Cancellation {
+    gate: Arc<Shutdown>,
+    signal: watch::Sender<bool>,
+}
+impl std::fmt::Debug for Cancellation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cancellation")
+            .field("cancelled", &self.is_cancelled())
+            .finish()
+    }
+}
 impl Default for Cancellation {
     fn default() -> Self {
-        Self(watch::channel(false).0)
+        Self {
+            gate: Arc::default(),
+            signal: watch::channel(false).0,
+        }
     }
 }
 impl Cancellation {
     pub fn cancel(&self) {
-        self.0.send_replace(true);
+        self.signal.send_replace(true);
+        self.gate.close();
     }
     pub fn is_cancelled(&self) -> bool {
-        *self.0.borrow()
+        *self.signal.borrow()
+    }
+    fn link(&self, child: Cancellation) -> CloseRegistration {
+        self.gate.on_close(move || child.cancel())
     }
 }
 #[derive(Clone, Default)]
@@ -35,24 +58,55 @@ pub struct OperationOptions {
 #[derive(Clone)]
 pub struct MaintenanceClient {
     host: HostEnv,
-    shutdown: Arc<Shutdown>,
+    lifecycle: Arc<Lifecycle>,
 }
 impl MaintenanceClient {
     pub fn new(host: HostEnv) -> Self {
         Self {
             host,
-            shutdown: Arc::default(),
+            lifecycle: Lifecycle::new(None),
+        }
+    }
+    /// Register work with the host gate. Host closure also cancels this client's
+    /// operations; closing this client never closes the host gate.
+    pub fn with_shutdown(host: HostEnv, shutdown: Arc<Shutdown>) -> Self {
+        Self {
+            host,
+            lifecycle: Lifecycle::new(Some(shutdown)),
         }
     }
     pub fn from_process() -> Result<Self, Error> {
         Ok(Self::new(host_env_from_process()?))
     }
-    /// Refuse new operations. Existing operations retain their own cancellation handles.
+    /// Refuse new operations without cancelling work already in flight.
     pub fn close(&self) {
-        self.shutdown.close();
+        self.lifecycle.gate.close();
+    }
+    /// Refuse new operations and request cancellation, including queued workers.
+    pub fn request_shutdown(&self) {
+        self.lifecycle.close_and_cancel();
     }
     pub fn wait_closed(&self, deadline: std::time::Instant) -> Result<(), ShutdownError> {
-        self.shutdown.wait(deadline)
+        self.lifecycle.gate.wait(deadline)
+    }
+    /// Close and cancel immediately, then asynchronously wait for confirmed cleanup.
+    /// Requires Tokio when polled. Dropping the future does not undo cancellation.
+    pub fn shutdown(
+        &self,
+        deadline: std::time::Instant,
+    ) -> impl std::future::Future<Output = Result<(), ShutdownError>> + Send + 'static {
+        self.request_shutdown();
+        let lifecycle = self.lifecycle.clone();
+        async move {
+            if lifecycle.gate.wait(std::time::Instant::now()).is_ok() {
+                return Ok(());
+            }
+            let task = tokio::task::spawn_blocking(move || lifecycle.gate.wait(deadline));
+            tokio::time::timeout_at(deadline.into(), task)
+                .await
+                .map_err(|_| ShutdownError::Unconfirmed)?
+                .map_err(|_| ShutdownError::Unconfirmed)?
+        }
     }
     fn run<T>(
         &self,
@@ -60,20 +114,20 @@ impl MaintenanceClient {
         stage: Stage,
         action: impl FnOnce(&Control) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        let control = Control {
-            shutdown: self.shutdown.clone(),
-            stopping: options.cancellation.0.subscribe(),
-        };
-        options::scope(&options.timeouts, || {
-            control.check()?;
-            let work = self.shutdown.admit()?;
-            let result = action(&control);
-            if !matches!(&result, Err(Error::Shutdown(ShutdownError::Unconfirmed))) {
-                work.confirm();
-            }
+        let result = (|| {
+            let admission = self.lifecycle.admit(&options.cancellation)?;
+            let control = Control {
+                shutdown: self.lifecycle.gate.clone(),
+                stopping: admission.cancellation.signal.subscribe(),
+            };
+            let result = options::scope(&options.timeouts, || {
+                control.check()?;
+                action(&control)
+            });
+            admission.finish(&result);
             result
-        })
-        .map_err(|error| error.at_stage(stage))
+        })();
+        result.map_err(|error: Error| error.at_stage(stage))
     }
     pub fn inspect(
         &self,
@@ -197,9 +251,24 @@ impl MaintenanceClient {
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| {
             Error::Message("MaintenanceClient::spawn requires a Tokio runtime".into())
         })?;
+        // Admission precedes scheduling, so shutdown accounts for queued workers too.
+        let admission = self.lifecycle.admit(&options.cancellation)?;
         let client = self.clone();
-        let cancellation = options.cancellation.clone();
-        let task = runtime.spawn_blocking(move || action(&client, &options));
+        let cancellation = admission.cancellation.clone();
+        let options = OperationOptions {
+            cancellation: cancellation.clone(),
+            ..options
+        };
+        let task = runtime.spawn_blocking(move || {
+            let result =
+                if options.cancellation.is_cancelled() || client.lifecycle.gate.is_closing() {
+                    Err(ShutdownError::Stopping.into())
+                } else {
+                    action(&client, &options)
+                };
+            admission.finish(&result);
+            result
+        });
         Ok(OperationHandle { task, cancellation })
     }
 }

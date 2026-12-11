@@ -1,6 +1,8 @@
 # Runnable caller examples
 
-These small command-line hosts demonstrate integration through the public APIs:
+The [independent desktop host](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/desktop) demonstrates window-close handling, nonblocking progress, cancellation, explicit plan confirmation and cleanup failure presentation. Its controller has fixture-based regression tests, and CI opens/closes a real window on macOS and Windows. GUI dependencies belong only to that application.
+
+These command-line hosts demonstrate integration through the public APIs:
 
 - [Rust caller](https://github.com/etoilee-ai/agent-cli-maintenance/blob/main/examples/maintenance.rs): `MaintenanceClient`, blocking-pool work, typed requirements, target binding, cancellation and application shutdown.
 - [Node caller](https://github.com/etoilee-ai/agent-cli-maintenance/blob/main/npm/examples/maintenance.mjs): the asynchronous `/client` API, progress, `AbortController`, structured native results and transport failures.
@@ -57,7 +59,7 @@ Stdout contains one JSON result. Stderr contains progress and plan details. A su
 
 An unsuccessful verification still contains useful installation facts (`kind: response`, `ok: false`). A native failure has `kind: error` and a structured error. The Node example also reports a transport failure on stderr if no trustworthy native result exists. A manual update returns the plan (Node) or the library's manual-required error with its recovery plan (Rust).
 
-Ctrl-C requests cancellation; Unix SIGTERM is also handled. Rust additionally handles Windows Ctrl-Break. The Rust host closes admission, cancels the active operation, awaits its handle, then checks `wait_closed` from a blocking task. The Node host aborts its controller and awaits the client's promise, which waits for native cleanup. Neither host calls `process.exit` or abandons in-flight work. Windows process termination is not a cooperative signal: use the cancellation options or an `AbortController` in an embedded host. With `--cancel-stdin`, another process can write `cancel\n` to the example's stdin when it wants the host to shut down; the acceptance test uses this after the fake provider reports readiness.
+Ctrl-C requests cancellation; Unix SIGTERM is also handled. Rust additionally handles Windows Ctrl-Break. The Rust host requests client shutdown, awaits the active operation, then awaits `shutdown(deadline)` to confirm cleanup. The Node host aborts its controller and awaits the client's promise, which waits for native cleanup. Neither host calls `process.exit` or abandons in-flight work. Windows process termination is not a cooperative signal: use the cancellation options or an `AbortController` in an embedded host. With `--cancel-stdin`, another process can write `cancel\n` to the example's stdin when it wants the host to shut down; the acceptance test uses this after the fake provider reports readiness.
 
 When a request fails, inspect its error category/stage and any recovery plan. After a target change or an uncertain transport result, inspect and plan again. A real application decides whether to offer another attempt; the demo performs no automatic retries. An unconfirmed cleanup result must not be presented as a successfully completed shutdown.
 

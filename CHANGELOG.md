@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Compose high-level clients with host shutdown gates; account for queued workers and provide unified cancellation/confirmed cleanup.
+- Prepare single-use updates with immutable environment, requirements and target identity.
+- Add an independent desktop host with controller regressions and real window smoke tests on macOS and Windows.
+
 ## 0.2.0
 
 - Independent maintenance library for Codex CLI and Claude Code, with caller-owned authorization, version requirements and recovery policy.

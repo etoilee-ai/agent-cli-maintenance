@@ -27,6 +27,8 @@ Tests must use temporary homes and fake providers, with no access to a developer
 
 Avoid copying protected OS executables as fixtures: a copied system shell can be terminated by macOS before the scenario under test runs. Use the native fixture interpreter for permission-repair tests. Give process tests finite deadlines and keep child ownership through cleanup. Do not hide timing or process errors with automatic test retries.
 
+The independent desktop application has its own Cargo workspace and lockfile. Run its formatting, strict clippy, controller tests and native-window smoke test as described in [examples/desktop](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/desktop). GUI dependencies must stay in that application and out of both published crates. Desktop checks are part of the required candidate gate on macOS and Windows.
+
 ## Reviewing changes
 
 Add a regression for a behavior change and explain its trigger, expected outcome and native-OS evidence. Preserve target binding, environment isolation, manual decisions and explicit exit confirmation. Update the protocol reference and examples when changing public JSON or Rust behavior. Use a protocol version change for incompatible JSON changes. Keep authorization, user confirmation and minimum-version policy in the caller; the library checks target identity and executes explicitly requested operations.

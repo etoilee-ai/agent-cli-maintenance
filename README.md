@@ -23,7 +23,7 @@ Desktop hosts can copy the matching executable from `native/darwin-arm64/` or `n
 
 ## Rust
 
-Run `cargo add agent-cli-maintenance`. `MaintenanceClient` owns the environment snapshot and operation lifecycle; `OperationOptions` supplies caller requirements, cancellation and timeouts. In Tokio hosts, `client.spawn` runs blocking work on the blocking pool. Synchronous hosts can call its methods directly. See the [Rust embedding guide](docs/rust.md) for examples and shutdown handling.
+Run `cargo add agent-cli-maintenance`. `MaintenanceClient` owns the environment snapshot and operation lifecycle; `OperationOptions` supplies caller requirements, cancellation and timeouts. `with_shutdown` composes with a host gate; `shutdown(deadline)` cancels and drains owned work. `PlannedUpdate` binds a reviewed update to its environment, requirements and target. In Tokio hosts, `client.spawn` runs blocking work on the blocking pool. Synchronous hosts can call its methods directly. See the [Rust embedding guide](docs/rust.md) for examples and shutdown handling.
 
 Cargo resolves `agent-cli-contract` transitively. Applications that only need shared types can depend on that crate directly.
 

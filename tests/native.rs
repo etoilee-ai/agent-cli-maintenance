@@ -1116,3 +1116,132 @@ fn non_unicode_executable_paths_return_json_errors_instead_of_panicking() {
         }
     }
 }
+
+#[test]
+fn planned_updates_freeze_requirements_and_reject_replaced_targets_without_locking_confirmation() {
+    use agent_cli_maintenance::{
+        Error, ExecutionOptions, Maintenance, MaintenanceClient, OperationOptions, Version,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let host = native_claude(temp.path());
+    let client = MaintenanceClient::new(host.clone());
+    let mut options = OperationOptions::default();
+    options.requirements.minimum = Some(Version::new(99, 0, 0));
+    let prepared = client
+        .prepare_update(providers::CLAUDE_CODE, &options)
+        .unwrap();
+    options.requirements.minimum = None;
+    assert_eq!(
+        prepared.requirements().minimum,
+        Some(Version::new(99, 0, 0))
+    );
+    drop(Maintenance::acquire(&host).unwrap()); // User confirmation never retains the lock.
+    let changed = client
+        .prepare_update(providers::CLAUDE_CODE, &options)
+        .unwrap();
+    let updated = prepared
+        .execute(ExecutionOptions::default(), |_| {})
+        .unwrap();
+    assert!(!updated.after.satisfies_requirements());
+    // A replacement at the same pathname invalidates the other plan.
+    let executable = changed.plan().installation.executable.as_ref().unwrap();
+    let replacement = executable.with_extension("replacement");
+    fs::copy(common::fixture_binary(), &replacement).unwrap();
+    fs::remove_file(executable).unwrap();
+    fs::rename(replacement, executable).unwrap();
+    fs::remove_file(temp.path().join("updated")).unwrap();
+    assert!(matches!(
+        changed
+            .execute(ExecutionOptions::default(), |_| {})
+            .unwrap_err()
+            .root(),
+        Error::TargetChanged
+    ));
+    assert!(!temp.path().join("updated").exists());
+    client.close();
+    assert!(
+        client
+            .prepare_update(providers::CLAUDE_CODE, &options)
+            .is_err()
+    );
+}
+
+#[test]
+fn host_gate_closure_cancels_native_work_and_waits_for_cleanup() {
+    use agent_cli_maintenance::{
+        Error, Maintenance, MaintenanceClient, OperationOptions,
+        shutdown::{Shutdown, ShutdownError},
+    };
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let mut host = native_claude(temp.path());
+    host.vars
+        .insert("MAINTENANCE_FIXTURE_MODE".into(), "hold".into());
+    let parent = Arc::new(Shutdown::default());
+    let client = MaintenanceClient::with_shutdown(host.clone(), parent.clone());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let operation = client
+            .spawn(OperationOptions::default(), |client, options| {
+                client.update(providers::CLAUDE_CODE, options, |_| {})
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !temp.path().join("tree-ready").exists() {
+            assert!(Instant::now() < deadline);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        parent.close();
+        client
+            .shutdown(Instant::now() + Duration::from_secs(10))
+            .await
+            .unwrap();
+        assert!(matches!(
+            operation.wait().await.unwrap_err().root(),
+            Error::Shutdown(ShutdownError::Stopping)
+        ));
+    });
+    parent
+        .wait(Instant::now() + Duration::from_secs(1))
+        .unwrap();
+    drop(Maintenance::acquire(&host).unwrap());
+}
+
+#[test]
+fn prepared_updates_cannot_bypass_manual_decisions_or_a_closed_client() {
+    use agent_cli_maintenance::{
+        Error, ExecutionOptions, MaintenanceClient, OperationOptions, shutdown::ShutdownError,
+    };
+    let manual_home = tempfile::tempdir().unwrap();
+    let manual = MaintenanceClient::new(host(manual_home.path(), "codex"));
+    let prepared = manual
+        .prepare_update(providers::CODEX, &OperationOptions::default())
+        .unwrap();
+    assert!(matches!(
+        prepared
+            .execute(ExecutionOptions::default(), |_| {})
+            .unwrap_err()
+            .root(),
+        Error::Manual(_)
+    ));
+    let home = tempfile::tempdir().unwrap();
+    let client = MaintenanceClient::new(native_claude(home.path()));
+    let prepared = client
+        .prepare_update(providers::CLAUDE_CODE, &OperationOptions::default())
+        .unwrap();
+    client.request_shutdown();
+    assert!(matches!(
+        prepared
+            .execute(ExecutionOptions::default(), |_| {})
+            .unwrap_err()
+            .root(),
+        Error::Shutdown(ShutdownError::Stopping)
+    ));
+    assert!(!home.path().join("updated").exists());
+}

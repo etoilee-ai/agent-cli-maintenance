@@ -114,18 +114,19 @@ fn perform(
         "plan" => response(client.plan_update(target, options)?, true),
         "install-plan" => response(client.plan_install(target, options)?, true),
         "update" => {
-            let plan = client.plan_update(target, options)?;
+            let prepared = client.prepare_update(target, options)?;
             eprintln!(
                 "plan: {}",
-                serde_json::to_string(&plan).map_err(|e| Error::Message(e.to_string()))?
+                serde_json::to_string(prepared.plan())
+                    .map_err(|e| Error::Message(e.to_string()))?
             );
-            if !plan.installation.plan.automatic {
-                return Err(Error::Manual(Box::new(plan.installation.plan)));
-            }
-            let mut bound = options.clone();
-            bound.expected_target = Some(plan.target_key.ok_or(Error::TargetChanged)?);
-            // Execute the exact planned target. Never run the plan's display commands.
-            let value = client.update(target, &bound, |phase| eprintln!("progress: {phase:?}"))?;
+            let value = prepared.execute(
+                agent_cli_maintenance::ExecutionOptions {
+                    cancellation: options.cancellation.clone(),
+                    timeouts: options.timeouts.clone(),
+                },
+                |phase| eprintln!("progress: {phase:?}"),
+            )?;
             let ok = value.after.satisfies_requirements();
             response(value, ok)
         }
@@ -179,7 +180,6 @@ async fn execute(args: Arguments) -> Result<Value, Error> {
     let handle = client.spawn(args.options.clone(), move |client, options| {
         perform(client, &args, options)
     })?;
-    let cancellation = handle.cancellation();
     let completion = handle.wait();
     tokio::pin!(completion);
     let timer = async {
@@ -192,15 +192,11 @@ async fn execute(args: Arguments) -> Result<Value, Error> {
         biased;
         result = &mut completion => result,
         _ = async { tokio::select! { _ = signal => {}, _ = timer => {}, _ = stdin => {} } } => {
-            client.close(); // Refuse admission before cancelling in-flight work.
-            cancellation.cancel();
+            client.request_shutdown();
             completion.await // Keep the worker alive until it confirms cleanup.
         }
     };
-    client.close();
-    tokio::task::spawn_blocking(move || client.wait_closed(std::time::Instant::now() + cleanup))
-        .await
-        .map_err(|e| Error::Message(e.to_string()))??;
+    client.shutdown(std::time::Instant::now() + cleanup).await?;
     result
 }
 

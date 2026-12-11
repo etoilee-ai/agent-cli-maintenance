@@ -16,7 +16,10 @@ mod interrupt;
 mod operation;
 mod options;
 mod process;
-pub use client::{Cancellation, MaintenanceClient, OperationHandle, OperationOptions};
+pub use client::{
+    Cancellation, ExecutionOptions, MaintenanceClient, OperationHandle, OperationOptions,
+    PlannedUpdate,
+};
 pub use options::Timeouts;
 mod runtime;
 mod selection;
