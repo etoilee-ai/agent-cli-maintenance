@@ -66,12 +66,25 @@ pub fn plan(host: &HostEnv, target: Target<'_>) -> Installation {
                     CliUpdateMethod::Native => target.cli.program,
                 })
             };
+            if shown_program.to_str().is_none() {
+                found.plan.automatic = false;
+                found.plan.reason = Some(CliUpdateReason::Unsupported);
+                return found;
+            }
             let mut upgrade = display(shown_program, &args);
             if let Some(standalone) = recipe
                 .standalone
                 .filter(|_| method == CliUpdateMethod::Native)
             {
-                upgrade = standalone::manual_command(host, target, standalone, upgrade);
+                let Some(command) = standalone::manual_command(host, target, standalone, upgrade)
+                else {
+                    // Do not publish a recovery command that silently drops the selected
+                    // configuration or points at a replacement-character path.
+                    found.plan.automatic = false;
+                    found.plan.reason = Some(CliUpdateReason::Unsupported);
+                    return found;
+                };
+                upgrade = command;
                 found.remove_env = standalone
                     .remove_env
                     .iter()

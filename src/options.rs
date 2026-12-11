@@ -78,8 +78,9 @@ pub(crate) fn scope<T>(
     }));
     check()?;
     let result = run();
-    // Keep a cleanup failure more informative than a deadline expiration.
-    if !matches!(&result, Err(error) if matches!(error.root(), crate::Error::Shutdown(_))) {
+    // Completion wins a late deadline, just as it wins late cancellation. Preserve
+    // verified facts and cleanup failures; deadlines are enforced before/during work.
+    if matches!(&result, Err(error) if !matches!(error.root(), crate::Error::Shutdown(_))) {
         check()?;
     }
     result
@@ -146,5 +147,30 @@ mod tests {
             budget(Duration::from_secs(1), |t| t.probe),
             Duration::from_secs(1)
         );
+    }
+}
+
+#[cfg(test)]
+mod completion_tests {
+    use super::*;
+    #[test]
+    fn a_completed_result_survives_a_late_total_deadline() {
+        let timeouts = Timeouts {
+            total: Some(Duration::from_millis(1)),
+            ..Default::default()
+        };
+        let result = scope(&timeouts, || {
+            // Simulate descheduling after obtaining verified facts but before returning them.
+            std::thread::sleep(Duration::from_millis(5));
+            Ok("verified facts")
+        })
+        .unwrap();
+        assert_eq!(result, "verified facts");
+        let unfinished = scope(&timeouts, || {
+            std::thread::sleep(Duration::from_millis(5));
+            check()?;
+            Ok(())
+        });
+        assert!(matches!(unfinished, Err(crate::Error::TimedOut)));
     }
 }
