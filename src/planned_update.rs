@@ -31,7 +31,7 @@ fn binding(host: &HostEnv, target: Target<'_>, installation: &Installation) -> O
     }
     let launcher = installation.executable.as_deref()?;
     let manager = installation.program.as_deref()?;
-    let method = installation.plan.commands.first()?.method;
+    let method = installation.execution_method()?;
     // On Windows an npm .cmd launcher can stay put while its package entry is redirected.
     let package_entry = if method == CliUpdateMethod::Npm {
         cli_update_plan::npm_entry(launcher, target.cli.program, target.recipe?)
@@ -92,7 +92,7 @@ pub(crate) fn matching(
     let binding = binding(host, target, &current)
         .filter(|binding| binding.key == expected)
         .ok_or(Error::TargetChanged)?;
-    if current.plan.commands[0].method == CliUpdateMethod::Native {
+    if current.execution_method() == Some(CliUpdateMethod::Native) {
         current.program = Some(binding.resolved_program);
     }
     Ok(current)

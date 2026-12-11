@@ -486,6 +486,17 @@
             "null"
           ]
         },
+        "method": {
+          "description": "Execution metadata is independent of optional human-readable recovery commands.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliUpdateMethod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "plan": {
           "$ref": "#/$defs/CliUpdatePlan"
         },

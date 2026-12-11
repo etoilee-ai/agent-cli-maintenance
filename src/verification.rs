@@ -90,7 +90,7 @@ pub(crate) fn inspect_selected_controlled(
     let method = install
         .program
         .as_ref()
-        .and_then(|_| install.plan.commands.first().map(|c| c.method));
+        .and_then(|_| install.execution_method());
     Ok(Inspection {
         executable,
         resolved,

@@ -7,7 +7,7 @@ license = "MIT"
 repository = "https://github.com/etoilee-ai/agent-cli-maintenance"
 description = "Inspect, install, update and verify the Codex CLI and Claude Code selected by a host application."
 autobins = false
-include = ["Cargo.toml", "Cargo.lock", "src/**", "tests/**", "examples/**", "docs/**", "README.md", "LICENSE", "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md"]
+include = ["/Cargo.toml", "/Cargo.lock", "/src/**", "/tests/**", "/examples/**", "/docs/**", "/README.md", "/LICENSE", "/CONTRIBUTING.md", "/SECURITY.md", "/CHANGELOG.md"]
 
 [[bin]]
 name = "agent-cli-maintenance"

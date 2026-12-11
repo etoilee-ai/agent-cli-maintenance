@@ -94,6 +94,7 @@ export type Update = {
 export type UpdatePlan = {
   "args": Array<string>;
   "executable": string | null;
+  "method"?: (CliUpdateMethod | null);
   "plan": CliUpdatePlan;
   "program": string | null;
   "remove_env": Array<string>;

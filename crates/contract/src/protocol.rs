@@ -76,11 +76,22 @@ pub struct Install {
 #[derive(Clone, Serialize, Debug, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Installation {
+    /// Execution metadata is independent of optional human-readable recovery commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<CliUpdateMethod>,
     pub plan: CliUpdatePlan,
     pub program: Option<PathBuf>,
     pub args: Vec<String>,
     pub executable: Option<PathBuf>,
     pub remove_env: Vec<String>,
+}
+
+impl Installation {
+    /// Legacy hand-built plans can still derive their method from a display command.
+    pub fn execution_method(&self) -> Option<CliUpdateMethod> {
+        self.method
+            .or_else(|| self.plan.commands.first().map(|command| command.method))
+    }
 }
 
 #[derive(Serialize, Debug, Clone, Deserialize)]

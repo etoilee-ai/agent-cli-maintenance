@@ -11,7 +11,7 @@ Every normal return writes one JSON object and newline to stdout. Exit 0 means t
 | Operation | Options | Result |
 | --- | --- | --- |
 | `inspect` | None | An inspection: `executable`, `resolved`, `version`, `method`. |
-| `plan` | None | `plan`, `program`, `args`, `executable`, `remove_env`, `target_key`. |
+| `plan` | None | `plan`, `program`, `args`, `executable`, `remove_env`, `target_key`, optional execution `method`. |
 | `update` | `--expect-target KEY`, `--minimum VERSION`, `--channel-version VERSION` | `before` inspection or null, optional `before_error`, and `after` verification. |
 | `verify` | `--minimum VERSION`, `--channel-version VERSION` | A verification object. |
 | `install-plan` | `--minimum VERSION`, `--channel-version VERSION` | `action`, `publisher`, `source`, `location`, `detail`. |
@@ -100,3 +100,5 @@ Errors additionally include `category` and, when known, `stage`. Existing `error
 `--cancel-stdin` selects the cooperative subprocess adapter. A single `cancel\n` on stdin requests cancellation; EOF alone does not. This mode does not register process-wide signal handlers. It waits for the same owned-process cleanup as the Rust facade before responding and is intended for the bundled Node client. Direct terminal use should keep the default signal-aware mode.
 
 The complete serialization schema and generated TypeScript declarations ship as `npm/protocol.schema.json` and `npm/protocol.d.ts`. Rust request/result/error/progress types are defined in `agent-cli-contract::protocol` and result types remain re-exported by the maintenance crate.
+
+A recognized update plan can have no display commands when its native path or required environment cannot be represented in shell text. The additive `method` field records execution metadata independently; `plan.automatic` still describes native execution eligibility. Never substitute a generic command when `plan.commands` is empty.

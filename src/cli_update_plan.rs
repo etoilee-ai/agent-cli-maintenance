@@ -21,6 +21,7 @@ pub fn plan(host: &HostEnv, target: Target<'_>) -> Installation {
     let executable = cli::find_installed(host, &cli::search_dirs(host), &target.cli, target.recipe);
     let recipe = target.recipe;
     let mut found = Installation {
+        method: None,
         plan: CliUpdatePlan {
             automatic: false,
             reason: Some(CliUpdateReason::Unsupported),
@@ -66,40 +67,39 @@ pub fn plan(host: &HostEnv, target: Target<'_>) -> Installation {
                     CliUpdateMethod::Native => target.cli.program,
                 })
             };
-            if shown_program.to_str().is_none() {
-                found.plan.automatic = false;
-                found.plan.reason = Some(CliUpdateReason::Unsupported);
-                return found;
-            }
-            let mut upgrade = display(shown_program, &args);
+            let mut upgrade = shown_program
+                .to_str()
+                .map(|_| display(shown_program, &args));
             if let Some(standalone) = recipe
                 .standalone
                 .filter(|_| method == CliUpdateMethod::Native)
             {
-                let Some(command) = standalone::manual_command(host, target, standalone, upgrade)
-                else {
-                    // Do not publish a recovery command that silently drops the selected
-                    // configuration or points at a replacement-character path.
-                    found.plan.automatic = false;
-                    found.plan.reason = Some(CliUpdateReason::Unsupported);
-                    return found;
-                };
-                upgrade = command;
+                upgrade = upgrade.and_then(|command| {
+                    standalone::manual_command(host, target, standalone, command)
+                });
                 found.remove_env = standalone
                     .remove_env
                     .iter()
                     .map(|key| (*key).into())
                     .collect();
             }
-            let command = if method == CliUpdateMethod::Homebrew {
-                format!(
-                    "{} && {upgrade}",
-                    display(shown_program, &["update".into(), "--force".into()])
-                )
-            } else {
-                upgrade
-            };
-            found.plan.commands = vec![CliUpdateCommand { method, command }];
+            let command = upgrade.map(|upgrade| {
+                if method == CliUpdateMethod::Homebrew {
+                    format!(
+                        "{} && {upgrade}",
+                        display(shown_program, &["update".into(), "--force".into()])
+                    )
+                } else {
+                    upgrade
+                }
+            });
+            // A recognized selection replaces generic alternatives even when it has no
+            // representable recovery command. Native execution keeps the exact OS values.
+            found.plan.commands = command
+                .into_iter()
+                .map(|command| CliUpdateCommand { method, command })
+                .collect();
+            found.method = Some(method);
             found.plan.reason = if elevated {
                 Some(CliUpdateReason::RequiresElevation)
             } else {

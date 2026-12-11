@@ -633,3 +633,78 @@ echo 'codex-cli 0.174.0'
     assert_eq!(result["error"], "target_changed");
     assert!(home.join("updated").exists());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_execution_does_not_depend_on_representable_recovery_commands() {
+    use agent_cli_maintenance::{
+        CliUpdateMethod, CliUpdateReason, HostEnv, Requirements, plan, providers, update,
+    };
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let temp = tempfile::tempdir().unwrap();
+    for codex in [false, true] {
+        let home = temp.path().join(OsString::from_vec(if codex {
+            b"codex-\xff".to_vec()
+        } else {
+            b"claude-\xff".to_vec()
+        }));
+        let target = if codex {
+            providers::CODEX
+        } else {
+            providers::CLAUDE_CODE
+        };
+        let release = if codex {
+            home.join(".codex/packages/standalone/releases/old/bin/codex")
+        } else {
+            home.join(".local/share/claude/versions/old")
+        };
+        let launcher = home.join(".local/bin").join(target.cli.program);
+        executable(
+            &release,
+            if codex {
+                "codex-cli 0.1.0"
+            } else {
+                "2.1.89 (Claude Code)"
+            },
+            "echo updated > \"$HOME/updated\"",
+        );
+        fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        if codex {
+            let root = home.join(".codex/packages/standalone");
+            symlink("releases/old", root.join("current")).unwrap();
+            symlink(root.join("current/bin/codex"), &launcher).unwrap();
+        } else {
+            symlink(&release, &launcher).unwrap();
+        }
+        let mut host = HostEnv {
+            home: home.clone(),
+            vars: [("PATH".into(), home.join(".local/bin").into_os_string())].into(),
+        };
+        if codex {
+            host.vars
+                .insert("CODEX_HOME".into(), home.join(".codex").into_os_string());
+        }
+        let selected = plan(&host, target);
+        assert!(selected.plan.automatic);
+        assert!(selected.plan.commands.is_empty());
+        assert_eq!(selected.execution_method(), Some(CliUpdateMethod::Native));
+        let verified = update(&host, target, &Requirements::default(), false, |_| {}).unwrap();
+        assert!(verified.after.satisfies_requirements());
+        assert_eq!(
+            verified.after.installation.method,
+            Some(CliUpdateMethod::Native)
+        );
+        assert!(home.join("updated").exists());
+        host.vars.insert(
+            target.cli.override_variable.into(),
+            launcher.into_os_string(),
+        );
+        let explicit = plan(&host, target);
+        assert!(!explicit.plan.automatic);
+        assert!(matches!(
+            explicit.plan.reason,
+            Some(CliUpdateReason::CustomPath)
+        ));
+        assert!(explicit.plan.commands.is_empty());
+    }
+}

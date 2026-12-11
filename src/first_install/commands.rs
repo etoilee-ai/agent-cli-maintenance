@@ -7,6 +7,7 @@ use crate::{Error, Installation, Target};
 
 pub(crate) fn local(program: &Path, args: &[&str]) -> Installation {
     Installation {
+        method: None,
         plan: CliUpdatePlan {
             automatic: true,
             reason: None,

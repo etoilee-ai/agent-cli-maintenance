@@ -65,12 +65,7 @@ async fn run_steps(
     let timeout = crate::options::budget(TIMEOUT, |t| t.update);
     let deadline = tokio::time::Instant::now() + crate::options::remaining(timeout);
     let mut refresh_diagnostic = None;
-    if installation
-        .plan
-        .commands
-        .first()
-        .is_some_and(|command| command.method == crate::CliUpdateMethod::Homebrew)
-    {
+    if installation.execution_method() == Some(crate::CliUpdateMethod::Homebrew) {
         // Explicit refresh avoids an old cached catalog repeatedly reporting an incompatible
         // installed version as current. All steps share one deadline and shutdown ownership.
         if let Some(key) = expected {
@@ -250,11 +245,7 @@ async fn execute_command(
     let path = std::env::join_paths(paths)?;
     let mut command = CommandWrap::with_new(program, |command| {
         #[cfg(unix)]
-        if installation
-            .plan
-            .commands
-            .first()
-            .is_some_and(|c| c.method == crate::CliUpdateMethod::Native)
+        if installation.execution_method() == Some(crate::CliUpdateMethod::Native)
             && let Some(launcher) = &installation.executable
         {
             command.arg0(launcher);
@@ -340,16 +331,8 @@ async fn execute_command(
         .collect();
     let diagnostic = String::from_utf8_lossy(&bytes);
     Ok(Outcome {
-        success: status.is_some_and(|status| {
-            update_succeeded(
-                installation
-                    .plan
-                    .commands
-                    .first()
-                    .map(|command| command.method),
-                status.code(),
-            )
-        }),
+        success: status
+            .is_some_and(|status| update_succeeded(installation.execution_method(), status.code())),
         timed_out: status.is_none(),
         detail: format!(
             "{}\n{diagnostic}",
@@ -444,6 +427,7 @@ mod tests {
 
     fn installation() -> Installation {
         Installation {
+            method: None,
             plan: CliUpdatePlan {
                 automatic: true,
                 reason: None,
@@ -545,6 +529,7 @@ mod windows_tests {
         std::fs::write(&manager, "@echo off\r\necho %~1\r\nexit /b 0\r\n").unwrap();
         let prefix = temp.path().join("prefix with spaces");
         let installation = Installation {
+            method: None,
             plan: CliUpdatePlan {
                 automatic: true,
                 reason: None,

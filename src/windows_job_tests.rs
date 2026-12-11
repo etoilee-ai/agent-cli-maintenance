@@ -71,6 +71,7 @@ async fn a_windows_installer_timeout_reaps_its_job_before_confirming_shutdown() 
         vars: [("SYSTEMROOT".into(), root.clone().into())].into(),
     };
     let command = crate::Installation {
+        method: None,
         plan: crate::CliUpdatePlan {
             automatic: true,
             reason: None,
