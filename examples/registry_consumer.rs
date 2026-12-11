@@ -114,10 +114,10 @@ async fn owned_plan_consumer() -> Result<(), Box<dyn std::error::Error + Send + 
     let home = tempfile::tempdir()?;
     let bin = home.path().join(".local/bin");
     std::fs::create_dir_all(&bin)?;
+    let versions = home.path().join(".local/share/claude/versions");
+    std::fs::create_dir_all(&versions)?;
     #[cfg(unix)]
     {
-        let versions = home.path().join(".local/share/claude/versions");
-        std::fs::create_dir_all(&versions)?;
         let executable = versions.join("consumer-fixture");
         std::fs::copy(std::env::current_exe()?, &executable)?;
         std::os::unix::fs::symlink(executable, bin.join("claude"))?;
