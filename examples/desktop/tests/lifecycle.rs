@@ -137,7 +137,9 @@ fn cancellation_and_repeated_window_close_keep_the_ui_responsive_and_wait_for_ex
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(!ui.progress.is_empty());
+    // Provider readiness proves progress was sent, not that the UI has drained it.
+    ui.poll();
+    let saw_progress = !ui.progress.is_empty();
     ui.cancel();
     ui.request_close(Duration::from_secs(5));
     ui.request_close(Duration::from_secs(5));
@@ -146,6 +148,7 @@ fn cancellation_and_repeated_window_close_keep_the_ui_responsive_and_wait_for_ex
     ui.poll();
     assert_eq!(ui.state(), State::Closed);
     parent.wait(Instant::now()).unwrap();
+    assert!(saw_progress);
     assert!(!parent.is_closing());
     // Verify the native updater and helper have exited, not just their UI observer.
     for name in ["updater-pid", "helper-pid"] {
