@@ -1,10 +1,23 @@
 //! Compiled here, against extracted candidate crates, and in a fresh registry consumer.
 use agent_cli_maintenance::{
-    Error, HostEnv, MaintenanceClient, OperationOptions, Version, providers,
-    shutdown::ShutdownError,
+    Error, ExecutionOptions, HostEnv, MaintenanceClient, OperationOptions, PlannedUpdate, Target,
+    Version, providers, shutdown::ShutdownError,
 };
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // The consumer executable doubles as a controlled native CLI in its isolated host.
+    if std::env::var_os("MAINTENANCE_CONSUMER_FIXTURE").is_some() {
+        let marker = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join("updated");
+        match std::env::args().nth(1).as_deref() {
+            Some("--version") => println!(
+                "{} (Claude Code)",
+                if marker.exists() { "2.1.90" } else { "2.1.89" }
+            ),
+            Some("update") => std::fs::write(marker, "updated")?,
+            _ => return Err("unexpected fixture invocation".into()),
+        }
+        return Ok(());
+    }
     let home = tempfile::tempdir()?;
     let cli = home
         .path()
@@ -38,6 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
+    runtime.block_on(owned_plan_consumer())?;
     runtime.block_on(async {
         let options = OperationOptions {
             requirements: agent_cli_maintenance::Requirements {
@@ -91,5 +105,77 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         agent_cli_maintenance::PROTOCOL_VERSION
     );
     println!("independent Rust facade consumer passed");
+    Ok(())
+}
+
+async fn owned_plan_consumer() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    fn assert_send_static<T: Send + 'static>() {}
+    assert_send_static::<PlannedUpdate>();
+    let home = tempfile::tempdir()?;
+    let bin = home.path().join(".local/bin");
+    std::fs::create_dir_all(&bin)?;
+    let versions = home.path().join(".local/share/claude/versions");
+    std::fs::create_dir_all(&versions)?;
+    #[cfg(unix)]
+    {
+        let executable = versions.join("consumer-fixture");
+        std::fs::copy(std::env::current_exe()?, &executable)?;
+        std::os::unix::fs::symlink(executable, bin.join("claude"))?;
+    }
+    #[cfg(windows)]
+    std::fs::copy(std::env::current_exe()?, bin.join("claude.exe"))?;
+    let mut host = HostEnv {
+        home: home.path().into(),
+        ..Default::default()
+    };
+    for key in ["SYSTEMROOT", "WINDIR", "COMSPEC"] {
+        if let Some(value) = std::env::var_os(key) {
+            host.vars.insert(key.into(), value);
+        }
+    }
+    host.vars.insert("PATH".into(), bin.into_os_string());
+    host.vars
+        .insert("MAINTENANCE_CONSUMER_FIXTURE".into(), "1".into());
+    let client = MaintenanceClient::new(host);
+    let mut options = OperationOptions::default();
+    options.requirements.minimum = Some(Version::new(99, 0, 0));
+    let first_request = client.spawn(options.clone(), |client, options| {
+        let name = format!("Runtime adapter {}", std::process::id());
+        client.prepare_update(
+            Target {
+                name: &name,
+                ..providers::CLAUDE_CODE
+            },
+            options,
+        )
+    })?;
+    // The original name and preparation task are gone before the host stores the plan.
+    let prepared = first_request.wait().await?;
+    options.requirements.minimum = None;
+    let mut pending = std::collections::HashMap::new();
+    pending.insert(42, prepared);
+    assert!(!home.path().join("updated").exists());
+    let (send, receive) = tokio::sync::oneshot::channel::<PlannedUpdate>();
+    assert!(send.send(pending.remove(&42).unwrap()).is_ok());
+    // A later request consumes the stored plan only after host authorization.
+    let result = tokio::spawn(async move {
+        let prepared = receive.await.unwrap();
+        assert_eq!(
+            prepared.requirements().minimum,
+            Some(Version::new(99, 0, 0))
+        );
+        prepared
+            .spawn(ExecutionOptions::default(), |_| {})?
+            .wait()
+            .await
+    })
+    .await??;
+    assert_eq!(result.before.unwrap().version, Version::new(2, 1, 89));
+    assert_eq!(result.after.installation.version, Version::new(2, 1, 90));
+    assert!(!result.after.satisfies_requirements());
+    assert_eq!(result.after.minimum, Some(Version::new(99, 0, 0)));
+    client
+        .shutdown(std::time::Instant::now() + std::time::Duration::from_secs(1))
+        .await?;
     Ok(())
 }

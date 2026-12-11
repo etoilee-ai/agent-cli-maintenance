@@ -1127,9 +1127,18 @@ fn planned_updates_freeze_requirements_and_reject_replaced_targets_without_locki
     let client = MaintenanceClient::new(host.clone());
     let mut options = OperationOptions::default();
     options.requirements.minimum = Some(Version::new(99, 0, 0));
-    let prepared = client
-        .prepare_update(providers::CLAUDE_CODE, &options)
-        .unwrap();
+    let prepared = {
+        let name = format!("Runtime adapter {}", std::process::id());
+        client
+            .prepare_update(
+                agent_cli_maintenance::Target {
+                    name: &name,
+                    ..providers::CLAUDE_CODE
+                },
+                &options,
+            )
+            .unwrap()
+    };
     options.requirements.minimum = None;
     assert_eq!(
         prepared.requirements().minimum,

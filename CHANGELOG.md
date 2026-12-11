@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prepared updates own runtime target names and can be stored or spawned across tasks without lifetime parameters.
+
 - Compose high-level clients with host shutdown gates; account for queued workers and provide unified cancellation/confirmed cleanup.
 - Prepare single-use updates with immutable environment, requirements and target identity.
 - Add an independent desktop host with controller regressions and real window smoke tests on macOS and Windows.
