@@ -27,6 +27,8 @@ Only macOS arm64 and Windows x64 are bundled. Intel macOS, Windows arm64 and Lin
 
 For complete integrations, see the [Node.js host example](docs/node.md), [Rust embedding guide](docs/rust.md), [JSON protocol and recovery reference](docs/protocol.md), and [process ownership design](docs/design.md). Rust process-running APIs are synchronous; call them through `tokio::task::spawn_blocking` in an async host.
 
+For runnable Rust and Node callers, see [the demo guide](docs/examples.md). Both default to inspection and demonstrate explicit installation/update, caller-owned version requirements, progress, cancellation, shutdown and failure recovery. Their shared acceptance suite uses isolated fake providers on both supported operating systems.
+
 ## JSON protocol
 
 The executable is `agent-cli-maintenance`. Each call writes one JSON result to stdout. Progress events go to stderr. Exit zero means success for the requested operation. Read stdout on nonzero exit for structured errors and unmet verification requirements.
@@ -59,7 +61,7 @@ Verification checks selection identity before and after the version probe, inclu
 
 ## Release
 
-Pull requests run formatting, strict clippy, all-feature tests and documentation checks on both supported platforms. CI produces one npm tarball, installs it on fresh macOS and Windows runners with Node.js 20 and 24, and exercises the npm wrapper, inspection, a guarded real npm upgrade, verification and a shadowing old CLI. Download the **npm-candidate** artifact for a release rehearsal.
+Pull requests run formatting, strict clippy, all-feature tests, demo acceptance and documentation checks on both supported platforms. CI produces one npm tarball, installs it on fresh macOS and Windows runners with Node.js 20 and 24, and verifies the packaged wrapper, client and Node demo. Relevant runtime or packaging changes additionally exercise a guarded real npm upgrade, verification and a shadowing old CLI; main and release runs always include that rehearsal. Documentation, ordinary demo and fixture-only changes avoid real provider downloads while retaining candidate validation. See the [CI trigger matrix](docs/releasing.md). Download the **npm-candidate** artifact for a release rehearsal.
 
 Set up the npm scope and publishing permission before the first release. Configure npm trusted publishing for GitHub repository `etoilee-ai/agent-cli-maintenance`, workflow `release.yml`, environment `npm`. If the new package needs token-based bootstrap, supply a publish-capable granular token as the `NPM_TOKEN` secret of the `npm` environment. Follow your npm account's publishing and 2FA requirements.
 

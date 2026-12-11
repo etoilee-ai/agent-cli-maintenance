@@ -10,7 +10,7 @@ import { isolatedEnv, ownedPath, run } from '../scripts/process.mjs';
 import { bootstrapCommand, checkedBootstrap, compatibility, nativePlan } from '../scripts/upstream_compat.mjs';
 import { candidates, consumeRegistries, consumerFiles, registryArtifacts } from '../scripts/verify_release.mjs';
 import { mergedRelease } from '../scripts/check_release_source.mjs';
-import { needsUpstream } from '../scripts/upstream_changes.mjs';
+import { needsInstalledUpgrade, needsUpstream } from '../scripts/upstream_changes.mjs';
 
 function scratch(t) {
   const root = mkdtempSync(join(tmpdir(), 'maintenance-release-tests-'));
@@ -19,14 +19,58 @@ function scratch(t) {
 }
 const sha = (algorithm, content, encoding = 'hex') => createHash(algorithm).update(content).digest(encoding);
 
-test('upstream gate runs for source/installer changes and skips documentation-only PRs', () => {
+test('real-provider gates keep core coverage and exclude ordinary demo, docs and fixture changes', () => {
   for (const path of ['src/providers/codex.rs', 'src/first_install.rs', 'crates/contract/src/lib.rs', 'examples/upstream_manifest.rs', 'Cargo.lock',
     'Cargo.toml', 'rust-toolchain.toml', 'scripts/upstream_changes.mjs', 'scripts/upstream_compat.mjs',
-    'scripts/http.mjs', 'tests/release-tools.test.mjs', '.github/workflows/upstream-compatibility.yml']) {
+    'scripts/http.mjs', 'scripts/process.mjs', '.github/workflows/upstream-compatibility.yml']) {
     assert.equal(needsUpstream(['README.md', path]), true, path);
+    assert.equal(needsInstalledUpgrade([path]), true, path);
   }
-  assert.equal(needsUpstream(['README.md', 'docs/protocol.md', 'SECURITY.md']), false);
+  const demoOnly = ['README.md', 'docs/protocol.md', 'docs/examples.md', 'SECURITY.md', 'examples/maintenance.rs',
+    'examples/registry_consumer.rs', 'npm/examples/maintenance.mjs', 'tests/demo.test.mjs', 'tests/release-tools.test.mjs', 'tests/fixtures/cli.rs'];
+  assert.equal(needsUpstream(demoOnly), false);
+  assert.equal(needsInstalledUpgrade(demoOnly), false);
+  for (const path of ['npm/client.mjs', 'npm/protocol.schema.json', 'package.json', 'package-lock.json',
+    'scripts/smoke.mjs', 'scripts/pack.mjs', 'scripts/verify_release.mjs', '.github/workflows/release.yml']) {
+    assert.equal(needsUpstream([path]), false, path);
+    assert.equal(needsInstalledUpgrade([path]), true, path);
+  }
+  assert.equal(needsUpstream([...demoOnly, 'src/process.rs']), true);
   assert.equal(needsUpstream([]), false);
+  assert.equal(needsInstalledUpgrade([]), false);
+});
+
+test('PR detection uses the merge base, catches removed source paths and fails on invalid refs', t => {
+  const root = scratch(t);
+  const git = (...args) => run('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: root }).stdout.trim();
+  git('init', '-b', 'main');
+  mkdirSync(join(root, 'src'));
+  writeFileSync(join(root, 'src/lib.rs'), 'original');
+  git('add', '.'); git('commit', '-m', 'base');
+  git('checkout', '-b', 'demo');
+  writeFileSync(join(root, 'README.md'), 'demo documentation');
+  git('add', '.'); git('commit', '-m', 'docs');
+  let head = git('rev-parse', 'HEAD');
+  git('checkout', 'main');
+  writeFileSync(join(root, 'src/lib.rs'), 'unrelated main change');
+  git('add', '.'); git('commit', '-m', 'main only');
+  const base = git('rev-parse', 'HEAD');
+  const output = join(root, 'actions-output');
+  const script = fileURLToPath(new URL('../scripts/upstream_changes.mjs', import.meta.url));
+  const detect = (event, baseSha = base) => {
+    writeFileSync(output, '');
+    const result = run(process.execPath, [script], { cwd: root, expectedStatus: baseSha === 'invalid' ? 1 : 0,
+      env: { ...process.env, GITHUB_EVENT_NAME: event, BASE_SHA: baseSha, HEAD_SHA: head, GITHUB_OUTPUT: output } });
+    return { result, output: readFileSync(output, 'utf8') };
+  };
+  assert.equal(detect('pull_request').output, 'run=false\ninstalled=false\n');
+  for (const event of ['schedule', 'workflow_dispatch', 'push']) assert.equal(detect(event).output, 'run=true\ninstalled=true\n');
+  assert.equal(detect('pull_request', 'invalid').output, '');
+  git('checkout', 'demo');
+  git('mv', 'src/lib.rs', 'README-source.txt');
+  git('commit', '-m', 'move source out of execution directory');
+  head = git('rev-parse', 'HEAD');
+  assert.equal(detect('pull_request').output, 'run=true\ninstalled=true\n');
 });
 
 test('subprocess arguments stay literal without a command shell', () => {

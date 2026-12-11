@@ -33,6 +33,7 @@ chmodSync(mac, 0o755); // Artifact downloads do not preserve Unix modes.
 const [packed] = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json']));
 assert.deepEqual(packed.files.map((item) => item.path).sort(),
   ['package.json', 'LICENSE', 'README.md', 'CONTRIBUTING.md', 'SECURITY.md', 'CHANGELOG.md',
-    'docs/rust.md', 'docs/node.md', 'docs/protocol.md', 'docs/design.md', 'docs/releasing.md',
+    'docs/rust.md', 'docs/node.md', 'docs/protocol.md', 'docs/design.md', 'docs/releasing.md', 'docs/examples.md',
+    'npm/examples/maintenance.mjs',
     'npm/cli.mjs', 'npm/index.mjs', 'npm/index.d.ts', 'npm/client.mjs', 'npm/client.d.ts', 'npm/protocol.d.ts', 'npm/protocol.schema.json', mac, win].sort());
 console.log(packed.filename, packed.integrity);

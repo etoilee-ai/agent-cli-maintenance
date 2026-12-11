@@ -10,9 +10,10 @@ rustfmt --edition 2024 --check tests/fixtures/cli.rs
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --all-features --locked
 cargo doc --workspace --all-features --no-deps --locked
-cargo build --locked --bin agent-cli-maintenance
+cargo build --locked --bin agent-cli-maintenance --example maintenance
 node --test tests/npm.test.mjs
 node --test tests/release-tools.test.mjs
+node --test tests/client.test.mjs tests/demo.test.mjs
 python3 -B scripts/test_publish_crates.py
 ```
 
@@ -21,6 +22,8 @@ CI additionally treats rustdoc warnings as errors. On Unix, exercise terminal lo
 ## Regression fixtures
 
 Tests must use temporary homes and fake providers, with no access to a developer's real installation or credentials. `tests/native.rs` compiles `tests/fixtures/cli.rs` into a small native executable using rustc, so login, selection, environment and update behavior can run on both supported OSes. Unix-specific launcher/group tests remain in `tests/maintenance.rs` and `tests/login.rs`; Windows job and npm shim tests cover native process ownership separately.
+
+`tests/demo.test.mjs` runs the actual Rust and Node example entry points against that native fixture, including cancellation, cleanup and recovery. It requires the debug binary and example built above, plus `rustc` on PATH. See [the runnable caller guide](docs/examples.md).
 
 Avoid copying protected OS executables as fixtures: a copied system shell can be terminated by macOS before the scenario under test runs. Use the native fixture interpreter for permission-repair tests. Give process tests finite deadlines and keep child ownership through cleanup. Do not hide timing or process errors with automatic test retries.
 
