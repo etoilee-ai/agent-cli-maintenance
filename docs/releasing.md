@@ -4,7 +4,20 @@
 
 Update the npm package, both Rust crate versions, the maintenance crate's contract dependency, Cargo.lock and CHANGELOG.md together. Versions must agree. Prepare these changes in a PR and wait for candidate validation before merging.
 
-`required-checks` is the stable candidate-validation gate. It succeeds only when native builds/tests, Rust/npm packaging and all four macOS/Windows × Node.js 20/24 installed-candidate jobs succeed. A failed, skipped or cancelled prerequisite fails the gate. `upstream-checks` is the second main-branch gate: relevant source/installer changes must pass all real native compatibility jobs; documentation-only PRs skip installations and still report a successful gate. Failed change detection never permits a skip. The installed-host jobs run the same npm consumer source used after publication; `examples/registry_consumer.rs` is the Rust consumer source, compiled with the ordinary all-targets checks and reused after publication.
+`required-checks` is the stable candidate-validation gate. It succeeds only when change detection, native builds/tests, Rust/npm packaging and all four macOS/Windows × Node.js 20/24 installed-candidate jobs succeed. A failed, skipped or cancelled prerequisite fails the gate. Every PR retains these checks, including the runnable demos and their isolated provider fixtures. The optional networked upgrade step is selected by the change detector; a missing or invalid detector output fails the gate.
+
+`upstream-checks` is the second main-branch gate: relevant source/installer changes must pass all real native compatibility jobs. Documentation, ordinary demo and fixture-only PRs skip those installations and still report a successful gate. Failed change detection never permits a skip. Both workflows still start on every PR, so required checks are never left pending by workflow-level path filters.
+
+| Changed paths in a PR | Real native first install/upgrade | Real npm CLI upgrade in installed-host |
+| --- | --- | --- |
+| `src/`, `crates/`, Cargo manifests/lockfile, pinned Rust toolchain | Required | Required |
+| Upstream manifest, compatibility driver/workflow, shared HTTP/process helpers, change detector | Required | Required |
+| npm client/wrapper/protocol, package manifests/lockfile, packaging/consumer/smoke scripts, release workflow | Skipped | Required |
+| Documentation, ordinary examples, demo/fixture/test-only changes | Skipped | Skipped |
+
+The detector uses the PR's merge base, so unrelated updates to main do not trigger networked work. Renames and deletions out of a relevant directory are included. Main pushes, release tags and manual release-workflow runs always perform the real npm upgrade; scheduled/manual upstream runs always perform both providers' real native checks. Changing the detector itself runs both suites before merge.
+
+The installed-host jobs run the same npm consumer source used after publication; `examples/registry_consumer.rs` is the Rust consumer source, compiled with the ordinary all-targets checks and reused after publication. These workflows use standard GitHub-hosted runners, read-only default permissions and credential-free checkout. PR work runs under `pull_request`, never `pull_request_target`; publication secrets are confined to publication jobs. GitHub's fork-contributor approval policy controls whether an external contribution needs maintainer approval before its jobs start.
 
 The main protection policy is recorded in `.github/main-protection.json`: PRs, an up-to-date branch, both GitHub Actions gates, resolved conversations, no force pushes or deletion, and enforcement for administrators. It does not require a fixed approval count. An administrator can apply and then read back the policy using GitHub's branch-protection API; changing this JSON alone does not change GitHub settings.
 

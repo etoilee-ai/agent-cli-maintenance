@@ -2,6 +2,8 @@
 
 ## 0.2.0
 
+- Keep standard GitHub runners and mandatory PR candidate checks; limit real-provider downloads/upgrades to relevant changes, with full main/release and scheduled/manual coverage. Detect PR changes from the merge base and fail closed on detection errors.
+
 - Add runnable Rust and Node caller demos with explicit maintenance actions, caller-owned version requirements, cancellation/shutdown, and shared native-fixture acceptance tests on macOS and Windows.
 
 - Reject non-regular lock files without blocking; preserve non-Unicode environment names and values (`HostEnv.vars` now uses native strings).

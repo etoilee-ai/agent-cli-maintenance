@@ -19,6 +19,21 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      real_upgrade: ${{ steps.changed.outputs.installed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: '24' }
+      - id: changed
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/upstream_changes.mjs
+
   build:
     strategy:
       fail-fast: false
@@ -117,7 +132,7 @@ jobs:
           include-hidden-files: false
 
   installed-host:
-    needs: pack
+    needs: [pack, changes]
     strategy:
       fail-fast: false
       matrix:
@@ -132,7 +147,7 @@ jobs:
         with: { name: npm-candidate }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with: { name: host-test }
-      - name: Install tarball and run the host with a real old CLI
+      - name: Install tarball and verify the packaged host and demo
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -143,6 +158,12 @@ jobs:
           node --test tests/npm.test.mjs tests/release-tools.test.mjs tests/client.test.mjs
           $version = (Get-Content -Raw node_modules/@etoilee-ai/agent-cli-maintenance/package.json | ConvertFrom-Json).version
           node scripts/verify_release.mjs --npm-consumer . $version
+      - name: Upgrade a real old CLI when runtime or packaging changes
+        if: needs.changes.outputs.real_upgrade == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $prefix = Join-Path $env:RUNNER_TEMP 'claude npm'
           $baseline = Join-Path $env:RUNNER_TEMP 'claude-2.1.330.tgz'
           Invoke-WebRequest 'https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.330.tgz' -OutFile $baseline
@@ -153,16 +174,19 @@ jobs:
 
   required-checks:
     if: always()
-    needs: [build, pack, installed-host]
+    needs: [changes, build, pack, installed-host]
     runs-on: ubuntu-latest
     steps:
       - name: Require every candidate validation job to pass
         env:
           NEEDS_RESULTS: ${{ toJSON(needs) }}
+          REAL_UPGRADE: ${{ needs.changes.outputs.real_upgrade }}
         run: |
           python3 - <<'PY'
           import json, os
           results = json.loads(os.environ['NEEDS_RESULTS'])
+          if os.environ['REAL_UPGRADE'] not in ('true', 'false'):
+              raise SystemExit('Invalid installed-upgrade change detection')
           failed = {name: job['result'] for name, job in results.items() if job['result'] != 'success'}
           if failed:
               raise SystemExit(f'Candidate validation failed: {failed}')

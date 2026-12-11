@@ -61,7 +61,7 @@ Verification checks selection identity before and after the version probe, inclu
 
 ## Release
 
-Pull requests run formatting, strict clippy, all-feature tests and documentation checks on both supported platforms. CI produces one npm tarball, installs it on fresh macOS and Windows runners with Node.js 20 and 24, and exercises the npm wrapper, inspection, a guarded real npm upgrade, verification and a shadowing old CLI. Download the **npm-candidate** artifact for a release rehearsal.
+Pull requests run formatting, strict clippy, all-feature tests, demo acceptance and documentation checks on both supported platforms. CI produces one npm tarball, installs it on fresh macOS and Windows runners with Node.js 20 and 24, and verifies the packaged wrapper, client and Node demo. Relevant runtime or packaging changes additionally exercise a guarded real npm upgrade, verification and a shadowing old CLI; main and release runs always include that rehearsal. Documentation, ordinary demo and fixture-only changes avoid real provider downloads while retaining candidate validation. See the [CI trigger matrix](docs/releasing.md). Download the **npm-candidate** artifact for a release rehearsal.
 
 Set up the npm scope and publishing permission before the first release. Configure npm trusted publishing for GitHub repository `etoilee-ai/agent-cli-maintenance`, workflow `release.yml`, environment `npm`. If the new package needs token-based bootstrap, supply a publish-capable granular token as the `NPM_TOKEN` secret of the `npm` environment. Follow your npm account's publishing and 2FA requirements.
 
