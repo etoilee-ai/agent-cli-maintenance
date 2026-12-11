@@ -24,6 +24,11 @@ fn main() -> ExitCode {
     }
 }
 
+fn encode(value: &impl serde::Serialize) -> Result<Value, Error> {
+    serde_json::to_value(value)
+        .map_err(|error| Error::Message(format!("cannot encode maintenance response: {error}")))
+}
+
 fn error_response(error: Error) -> Value {
     serde_json::to_value(error.response()).expect("serializable error response")
 }
@@ -127,19 +132,17 @@ fn run() -> Result<(Value, bool), Error> {
             ))
         }
         "inspect" => Ok((
-            json!(agent_cli_maintenance::inspect_interruptible(&host, target)?),
+            encode(&(agent_cli_maintenance::inspect_interruptible(&host, target)?))?,
             true,
         )),
         "plan" => Ok((
-            json!(agent_cli_maintenance::plan_update(&host, target)),
+            encode(&(agent_cli_maintenance::plan_update(&host, target)))?,
             true,
         )),
         "install-plan" => Ok((
-            json!(agent_cli_maintenance::install_plan_interruptible(
-                &host,
-                target,
-                &requirements
-            )?),
+            encode(
+                &(agent_cli_maintenance::install_plan_interruptible(&host, target, &requirements)?),
+            )?,
             true,
         )),
         "install" => {
@@ -147,12 +150,12 @@ fn run() -> Result<(Value, bool), Error> {
                 agent_cli_maintenance::install(&host, target, &requirements, true, |phase| {
                     eprintln!("{}", json!({"phase": phase}));
                 })?;
-            Ok((json!(installed), true))
+            Ok((encode(&(installed))?, true))
         }
         "verify" => {
             let verified =
                 agent_cli_maintenance::verify_interruptible(&host, target, &requirements)?;
-            Ok((json!(verified), verified.satisfies_requirements()))
+            Ok((encode(&(verified))?, verified.satisfies_requirements()))
         }
         "update" => {
             let updated = agent_cli_maintenance::update_with_expected_target(
@@ -165,7 +168,7 @@ fn run() -> Result<(Value, bool), Error> {
                     eprintln!("{}", json!({"phase": phase}));
                 },
             )?;
-            Ok((json!(updated), updated.after.satisfies_requirements()))
+            Ok((encode(&(updated))?, updated.after.satisfies_requirements()))
         }
         _ => Err(usage()),
     })()
@@ -179,24 +182,25 @@ fn client_run(
     options: &agent_cli_maintenance::OperationOptions,
 ) -> Result<(Value, bool), Error> {
     match operation {
-        "inspect" => Ok((json!(client.inspect(target, options)?), true)),
-        "plan" => Ok((json!(client.plan_update(target, options)?), true)),
-        "install-plan" => Ok((json!(client.plan_install(target, options)?), true)),
+        "inspect" => Ok((encode(&(client.inspect(target, options)?))?, true)),
+        "plan" => Ok((encode(&(client.plan_update(target, options)?))?, true)),
+        "install-plan" => Ok((encode(&(client.plan_install(target, options)?))?, true)),
         "verify" => {
             let result = client.verify(target, options)?;
-            Ok((json!(result), result.satisfies_requirements()))
+            Ok((encode(&(result))?, result.satisfies_requirements()))
         }
         "update" => {
             let result = client.update(target, options, |phase| {
                 eprintln!("{}", json!({"phase": phase}))
             })?;
-            Ok((json!(result), result.after.satisfies_requirements()))
+            Ok((encode(&(result))?, result.after.satisfies_requirements()))
         }
         "install" => Ok((
-            json!(client.install(target, options, |phase| eprintln!(
-                "{}",
-                json!({"phase": phase})
-            ))?),
+            encode(
+                &(client.install(target, options, |phase| {
+                    eprintln!("{}", json!({"phase": phase}))
+                })?),
+            )?,
             true,
         )),
         "auth-status" | "login" => {

@@ -1079,3 +1079,38 @@ fn total_deadline_prevents_mutation_after_a_slow_progress_callback() {
     assert!(!temp.path().join("updated").exists());
     assert!(!Maintenance::is_busy(&host).unwrap());
 }
+
+#[cfg(unix)]
+#[test]
+fn non_unicode_executable_paths_return_json_errors_instead_of_panicking() {
+    use std::os::unix::{ffi::OsStringExt, fs::PermissionsExt};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp
+        .path()
+        .join(std::ffi::OsString::from_vec(b"cli-\xff".to_vec()));
+    fs::write(&path, "#!/bin/sh\necho codex-cli 0.1.0\n").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    let host = HostEnv {
+        home: temp.path().into(),
+        vars: [("AGENT_CLI_CODEX_PATH".into(), path.into_os_string())].into(),
+    };
+    for extra in [None, Some("--cancel-stdin")] {
+        for operation in ["inspect", "verify", "plan"] {
+            let mut command = command(&host);
+            command.args([operation, "codex"]);
+            if let Some(flag) = extra {
+                command.arg(flag);
+            }
+            let output = command.output().unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(response["error"], "failed");
+            assert!(
+                response["detail"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("cannot encode maintenance response:")
+            );
+        }
+    }
+}
