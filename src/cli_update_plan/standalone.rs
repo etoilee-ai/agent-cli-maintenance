@@ -90,7 +90,7 @@ pub(super) fn manual_command(
     target: Target<'_>,
     recipe: StandaloneCliUpdate,
     command: String,
-) -> String {
+) -> Option<String> {
     let variables = [
         Some(target.config_variable),
         Some(recipe.install_dir_variable),
@@ -99,11 +99,13 @@ pub(super) fn manual_command(
     let assignments = variables
         .into_iter()
         .flatten()
-        .filter_map(|key| host.var(key).map(|value| (key, value)));
+        .filter_map(|key| host.var_os(key).map(|value| (key, value)))
+        .map(|(key, value)| Some((key, value.to_str()?)))
+        .collect::<Option<Vec<_>>>()?;
     let removed = recipe
         .remove_env
         .iter()
-        .filter(|key| host.var(key).is_some());
+        .filter(|key| host.vars.contains_key(std::ffi::OsStr::new(key)));
     if cfg!(windows) {
         let mut prefix = removed
             .map(|key| format!("Remove-Item Env:{key} -ErrorAction SilentlyContinue; "))
@@ -111,14 +113,49 @@ pub(super) fn manual_command(
         for (key, value) in assignments {
             prefix.push_str(&format!("$env:{key}={}; ", super::quote(value)));
         }
-        format!("{prefix}{command}")
+        Some(format!("{prefix}{command}"))
     } else {
         let mut words = removed.map(|key| format!("-u {key}")).collect::<Vec<_>>();
-        words.extend(assignments.map(|(key, value)| format!("{key}={}", super::quote(value))));
+        words.extend(
+            assignments
+                .into_iter()
+                .map(|(key, value)| format!("{key}={}", super::quote(value))),
+        );
         if words.is_empty() {
-            command
+            Some(command)
         } else {
-            format!("env {} {command}", words.join(" "))
+            Some(format!("env {} {command}", words.join(" ")))
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    #[test]
+    fn manual_commands_never_omit_native_overrides_or_removals() {
+        let target = crate::providers::CODEX;
+        let recipe = target.recipe.unwrap().standalone.unwrap();
+        let mut host = HostEnv::default();
+        let native = OsString::from_vec(vec![255]);
+        for key in [
+            Some(target.config_variable),
+            Some(recipe.install_dir_variable),
+            recipe.launcher_root_variable,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            host.vars.insert(key.into(), native.clone());
+            assert!(manual_command(&host, target, recipe, "codex update".into()).is_none());
+            host.vars.clear();
+        }
+        for key in recipe.remove_env {
+            host.vars.insert((*key).into(), native.clone());
+            let command = manual_command(&host, target, recipe, "codex update".into()).unwrap();
+            assert!(command.contains(&format!("-u {key}")), "{command}");
+            host.vars.clear();
         }
     }
 }

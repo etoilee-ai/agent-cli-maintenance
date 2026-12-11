@@ -80,11 +80,11 @@ fn known_location(path: &Path, host: &HostEnv, target: Target<'_>) -> bool {
         && let Some(id) = recipe.winget_id
     {
         let user = host
-            .var("LOCALAPPDATA")
+            .var_os("LOCALAPPDATA")
             .map_or_else(|| host.home.join("AppData/Local"), PathBuf::from);
         let roots = [
             Some(user.join("Microsoft/WinGet/Packages")),
-            host.var("PROGRAMFILES")
+            host.var_os("PROGRAMFILES")
                 .map(|dir| Path::new(dir).join("WinGet/Packages")),
         ];
         let package = format!("{id}_Microsoft.Winget.Source_8wekyb3d8bbwe");

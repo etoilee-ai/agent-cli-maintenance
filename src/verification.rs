@@ -1,19 +1,9 @@
-use std::path::PathBuf;
-
-use crate::{CliUpdateMethod, HostEnv};
+use crate::HostEnv;
+use crate::{ChannelStatus, Inspection, Requirements, Verification};
 use crate::{cli, recipe::CliVersionFormat};
 use semver::Version;
-use serde::Serialize;
 
 use crate::{Error, Installation, Target, plan, selection::Selection};
-
-#[derive(Debug, Serialize)]
-pub struct Inspection {
-    pub executable: PathBuf,
-    pub resolved: PathBuf,
-    pub version: Version,
-    pub method: Option<CliUpdateMethod>,
-}
 
 pub fn parse_version(output: &[u8], format: CliVersionFormat) -> Option<Version> {
     let token = std::str::from_utf8(output)
@@ -100,39 +90,13 @@ pub(crate) fn inspect_selected_controlled(
     let method = install
         .program
         .as_ref()
-        .and_then(|_| install.plan.commands.first().map(|c| c.method));
+        .and_then(|_| install.execution_method());
     Ok(Inspection {
         executable,
         resolved,
         method,
         version,
     })
-}
-
-#[derive(Default)]
-pub struct Requirements {
-    /// Optional caller-supplied floor. `None` imposes no minimum version.
-    pub minimum: Option<Version>,
-    /// Authoritative version for the selected release channel, when known to the host.
-    pub channel_version: Option<Version>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct Verification {
-    pub installation: Inspection,
-    pub minimum: Option<Version>,
-    pub meets_minimum: Option<bool>,
-    pub channel_version: Option<Version>,
-    pub channel_status: ChannelStatus,
-}
-
-#[derive(Debug, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ChannelStatus {
-    Unknown,
-    Current,
-    Behind,
-    Ahead,
 }
 
 pub fn verify(
@@ -196,12 +160,6 @@ pub(crate) fn verify_controlled(
             channel_status,
         })
     })
-}
-
-impl Verification {
-    pub fn satisfies_requirements(&self) -> bool {
-        self.meets_minimum != Some(false) && self.channel_status != ChannelStatus::Behind
-    }
 }
 
 #[cfg(test)]

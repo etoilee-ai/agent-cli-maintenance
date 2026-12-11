@@ -11,7 +11,10 @@ const USAGE: &str = concat!(
 fn main() -> ExitCode {
     let (response, ok) = match run() {
         Ok(pair) => pair,
-        Err(error) => (error_response(error), false),
+        Err(error) => (
+            error_response(error.at_stage(agent_cli_maintenance::Stage::Request)),
+            false,
+        ),
     };
     println!("{response}");
     if ok {
@@ -21,34 +24,19 @@ fn main() -> ExitCode {
     }
 }
 
+fn encode(value: &impl serde::Serialize) -> Result<Value, Error> {
+    serde_json::to_value(value)
+        .map_err(|error| Error::Message(format!("cannot encode maintenance response: {error}")))
+}
+
 fn error_response(error: Error) -> Value {
-    let code = match &error {
-        Error::Manual(_) => "manual_required",
-        Error::TargetChanged => "target_changed",
-        Error::ManualLogin(_) => "manual_login",
-        Error::Busy => "busy",
-        Error::Shutdown(_) => "shutdown",
-        Error::TimedOut | Error::HomebrewConfirmationTimedOut(_) => "timed_out",
-        Error::Installer(_) => "installer_failed",
-        Error::InstallPlan(_) => "plan_changed",
-        Error::Integrity => "integrity_failed",
-        Error::Verification(_) => "verification_failed",
-        _ => "failed",
-    };
-    let mut response = json!({"error": code, "detail": error.to_string()});
-    if let Error::Shutdown(reason) = &error {
-        response["reason"] = json!(reason);
-    }
-    if let Error::Manual(policy) = error {
-        response["plan"] = json!(policy);
-    } else if let Error::InstallPlan(policy) = error {
-        response["plan"] = json!(policy);
-    }
-    response
+    serde_json::to_value(error.response()).expect("serializable error response")
 }
 
 fn run() -> Result<(Value, bool), Error> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    let cancel_stdin = args.iter().any(|arg| arg == "--cancel-stdin");
+    args.retain(|arg| arg != "--cancel-stdin");
     if args == ["--help"] || args == ["-h"] {
         return Ok((
             json!({"usage": USAGE, "agents": ["codex", "claude-code"]}),
@@ -91,10 +79,50 @@ fn run() -> Result<(Value, bool), Error> {
         }
         *slot = Some(Version::parse(value).map_err(|e| Error::Message(e.to_string()))?);
     }
-    let host = agent_cli_maintenance::host_env_from_process()?;
+    let host = agent_cli_maintenance::host_env_from_process()
+        .map_err(|e| Error::from(e).at_stage(agent_cli_maintenance::Stage::Environment))?;
     let target = agent_cli_maintenance::providers::get(agent)
         .ok_or_else(|| Error::Message(format!("unknown adapter: {agent}")))?;
-    match operation.as_str() {
+    let stage = match operation.as_str() {
+        "inspect" => agent_cli_maintenance::Stage::Inspect,
+        "verify" => agent_cli_maintenance::Stage::Verify,
+        "update" => agent_cli_maintenance::Stage::Update,
+        "install" => agent_cli_maintenance::Stage::Install,
+        "plan" | "install-plan" => agent_cli_maintenance::Stage::Discovery,
+        "auth-status" => agent_cli_maintenance::Stage::Authentication,
+        "login" => agent_cli_maintenance::Stage::Login,
+        _ => agent_cli_maintenance::Stage::Request,
+    };
+    if matches!(operation.as_str(), "update" | "install" | "login") {
+        transport_paths(&host, target)
+            .map_err(|error| error.at_stage(agent_cli_maintenance::Stage::Environment))?;
+    }
+    if cancel_stdin {
+        let options = agent_cli_maintenance::OperationOptions {
+            requirements,
+            expected_target: expected.map(str::to_owned),
+            ..Default::default()
+        };
+        let cancel = options.cancellation.clone();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            // One bounded control message; EOF alone is not cancellation.
+            let mut line = Vec::new();
+            use std::io::Read;
+            let input = std::io::stdin();
+            if input.lock().take(32).read_until(b'\n', &mut line).is_ok() && line == b"cancel\n" {
+                cancel.cancel();
+            }
+        });
+        return client_run(
+            agent_cli_maintenance::MaintenanceClient::new(host),
+            target,
+            operation,
+            &options,
+        )
+        .map_err(|error| error.at_stage(stage));
+    }
+    (|| match operation.as_str() {
         "auth-status" | "login" => {
             let status = if operation == "login" {
                 agent_cli_maintenance::login_interruptible(&host, target)?
@@ -108,19 +136,17 @@ fn run() -> Result<(Value, bool), Error> {
             ))
         }
         "inspect" => Ok((
-            json!(agent_cli_maintenance::inspect_interruptible(&host, target)?),
+            encode(&(agent_cli_maintenance::inspect_interruptible(&host, target)?))?,
             true,
         )),
         "plan" => Ok((
-            json!(agent_cli_maintenance::plan_update(&host, target)),
+            encode(&(agent_cli_maintenance::plan_update(&host, target)))?,
             true,
         )),
         "install-plan" => Ok((
-            json!(agent_cli_maintenance::install_plan_interruptible(
-                &host,
-                target,
-                &requirements
-            )?),
+            encode(
+                &(agent_cli_maintenance::install_plan_interruptible(&host, target, &requirements)?),
+            )?,
             true,
         )),
         "install" => {
@@ -128,12 +154,12 @@ fn run() -> Result<(Value, bool), Error> {
                 agent_cli_maintenance::install(&host, target, &requirements, true, |phase| {
                     eprintln!("{}", json!({"phase": phase}));
                 })?;
-            Ok((json!(installed), true))
+            Ok((encode(&(installed))?, true))
         }
         "verify" => {
             let verified =
                 agent_cli_maintenance::verify_interruptible(&host, target, &requirements)?;
-            Ok((json!(verified), verified.satisfies_requirements()))
+            Ok((encode(&(verified))?, verified.satisfies_requirements()))
         }
         "update" => {
             let updated = agent_cli_maintenance::update_with_expected_target(
@@ -146,9 +172,73 @@ fn run() -> Result<(Value, bool), Error> {
                     eprintln!("{}", json!({"phase": phase}));
                 },
             )?;
-            Ok((json!(updated), updated.after.satisfies_requirements()))
+            Ok((encode(&(updated))?, updated.after.satisfies_requirements()))
         }
         _ => Err(usage()),
+    })()
+    .map_err(|error: Error| error.at_stage(stage))
+}
+
+// The JSON adapter requires representable result paths before permitting side effects.
+// Rust callers retain native paths and can perform the same operation without this constraint.
+fn transport_paths(
+    host: &agent_cli_maintenance::HostEnv,
+    target: agent_cli_maintenance::Target<'_>,
+) -> Result<(), Error> {
+    encode(&host.home)?;
+    encode(&agent_cli_maintenance::config_path(
+        host,
+        target.config_variable,
+        target.default_config_directory,
+    ))?;
+    encode(&agent_cli_maintenance::plan_update(host, target))?;
+    if let Some(recipe) = target.recipe.and_then(|recipe| recipe.standalone) {
+        encode(&recipe.launcher_path(host))?;
+    }
+    Ok(())
+}
+
+fn client_run(
+    client: agent_cli_maintenance::MaintenanceClient,
+    target: agent_cli_maintenance::Target<'_>,
+    operation: &str,
+    options: &agent_cli_maintenance::OperationOptions,
+) -> Result<(Value, bool), Error> {
+    match operation {
+        "inspect" => Ok((encode(&(client.inspect(target, options)?))?, true)),
+        "plan" => Ok((encode(&(client.plan_update(target, options)?))?, true)),
+        "install-plan" => Ok((encode(&(client.plan_install(target, options)?))?, true)),
+        "verify" => {
+            let result = client.verify(target, options)?;
+            Ok((encode(&(result))?, result.satisfies_requirements()))
+        }
+        "update" => {
+            let result = client.update(target, options, |phase| {
+                eprintln!("{}", json!({"phase": phase}))
+            })?;
+            Ok((encode(&(result))?, result.after.satisfies_requirements()))
+        }
+        "install" => Ok((
+            encode(
+                &(client.install(target, options, |phase| {
+                    eprintln!("{}", json!({"phase": phase}))
+                })?),
+            )?,
+            true,
+        )),
+        "auth-status" | "login" => {
+            let result = if operation == "login" {
+                client.login(target, options)?
+            } else {
+                client.auth_status(target, options)?
+            };
+            Ok((
+                json!({"authentication": result}),
+                operation == "auth-status"
+                    || result == agent_cli_maintenance::CliAuthentication::Authenticated,
+            ))
+        }
+        _ => Err(Error::Message(USAGE.into())),
     }
 }
 
@@ -156,6 +246,14 @@ fn run() -> Result<(Value, bool), Error> {
 mod tests {
     use super::*;
     use agent_cli_maintenance::shutdown::ShutdownError;
+
+    #[cfg(unix)]
+    #[test]
+    fn native_paths_that_json_cannot_represent_return_errors() {
+        use std::os::unix::ffi::OsStringExt;
+        let path = std::path::PathBuf::from(std::ffi::OsString::from_vec(vec![255]));
+        assert!(encode(&path).is_err());
+    }
 
     #[test]
     fn shutdown_recovery_does_not_require_parsing_diagnostics() {

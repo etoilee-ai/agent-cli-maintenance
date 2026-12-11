@@ -29,6 +29,7 @@ fn failed_refresh_only_allows_a_verified_newer_candidate_for_the_selected_cask()
         vars: [("PATH".into(), "/usr/bin:/bin".into())].into(),
     };
     let installation = Installation {
+        method: None,
         program: Some(brew),
         executable: Some(executable),
         remove_env: vec![],

@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     strategy:
@@ -27,6 +31,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.job }}-${{ github.sha }}
+          restore-keys: |
+            rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.job }}-
       - run: cargo fmt --all -- --check
       - run: rustfmt --edition 2024 --check tests/fixtures/cli.rs
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
@@ -36,7 +49,18 @@ jobs:
       - run: cargo build --release --locked --bin agent-cli-maintenance
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with: { node-version: '24' }
-      - run: node --test tests/release-tools.test.mjs
+      - name: Check generated protocol and test Node client
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo run --quiet --locked --features schema --example protocol_schema | Set-Content -Encoding utf8NoBOM npm/protocol.schema.json
+          node scripts/generate-protocol.mjs --check
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install tsc --noEmit --strict --module NodeNext --target ES2022 tests/client-types.ts
+          git diff --exit-code --ignore-space-at-eol -- npm/protocol.schema.json npm/protocol.d.ts
+          node --test tests/release-tools.test.mjs tests/client.test.mjs
+
       - name: Verify interactive login and redirected output
         if: runner.os == 'macOS'
         run: python3 scripts/terminal_login.py target/release/agent-cli-maintenance
@@ -83,6 +107,7 @@ jobs:
             scripts/upstream_changes.mjs
             scripts/verify_release.mjs
             scripts/check_release_source.mjs
+            tests/client.test.mjs
             tests/npm.test.mjs
             tests/release-tools.test.mjs
             examples/registry_consumer.rs
@@ -113,7 +138,7 @@ jobs:
           $candidate = (Get-ChildItem -Filter '*.tgz').FullName
           npm install --offline --ignore-scripts --no-audit --no-fund $candidate
           npm exec --offline -- agent-cli-maintenance plan codex
-          node --test tests/npm.test.mjs tests/release-tools.test.mjs
+          node --test tests/npm.test.mjs tests/release-tools.test.mjs tests/client.test.mjs
           $version = (Get-Content -Raw node_modules/@etoilee-ai/agent-cli-maintenance/package.json | ConvertFrom-Json).version
           node scripts/verify_release.mjs --npm-consumer . $version
           $prefix = Join-Path $env:RUNNER_TEMP 'claude npm'

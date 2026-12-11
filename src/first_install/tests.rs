@@ -17,7 +17,7 @@ fn installed_fixture() -> (tempfile::TempDir, HostEnv, std::path::PathBuf) {
     let program = bin.join("codex");
     host.vars.insert(
         "AGENT_CLI_CODEX_PATH".into(),
-        program.to_string_lossy().into_owned(),
+        program.to_string_lossy().into_owned().into(),
     );
     (temp, host, program)
 }
@@ -94,7 +94,11 @@ fn planning_reuses_the_host_selected_cli_and_never_repairs_an_explicit_path_by_i
     );
     host.vars.insert(
         "AGENT_CLI_CODEX_PATH".into(),
-        host.home.join("missing").to_string_lossy().into_owned(),
+        host.home
+            .join("missing")
+            .to_string_lossy()
+            .into_owned()
+            .into(),
     );
     assert_eq!(
         crate::install_plan(&host, target, &Requirements::default())
@@ -102,7 +106,8 @@ fn planning_reuses_the_host_selected_cli_and_never_repairs_an_explicit_path_by_i
             .action,
         CliInstallAction::Repair
     );
-    host.vars.remove("AGENT_CLI_CODEX_PATH");
+    host.vars
+        .remove(std::ffi::OsStr::new("AGENT_CLI_CODEX_PATH"));
     let program = host.home.join(".local/bin/codex");
     std::fs::create_dir_all(program.parent().unwrap()).unwrap();
     for version in ["0.174.0", "0.172.0"] {
@@ -213,7 +218,7 @@ fn first_install_can_target_an_official_native_launcher_without_a_standalone_rel
     let (_temp, mut host) = host();
     host.vars.insert(
         "PATH".into(),
-        host.home.join("bin").to_string_lossy().into_owned(),
+        host.home.join("bin").to_string_lossy().into_owned().into(),
     );
     let adapter = crate::providers::CLAUDE_CODE;
     let mut target: Target<'_> = adapter;
@@ -229,7 +234,11 @@ fn first_install_can_target_an_official_native_launcher_without_a_standalone_rel
     );
     host.vars.insert(
         "AGENT_CLI_CLAUDE_PATH".into(),
-        host.home.join("missing").to_string_lossy().into_owned(),
+        host.home
+            .join("missing")
+            .to_string_lossy()
+            .into_owned()
+            .into(),
     );
     assert_eq!(
         crate::install_plan(&host, target, &Requirements::default())

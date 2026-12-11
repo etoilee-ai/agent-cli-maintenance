@@ -3,13 +3,54 @@
   "version": "0.2.0",
   "description": "Install, inspect, update and verify the local Codex CLI and Claude Code selected by your application.",
   "license": "MIT",
-  "repository": { "type": "git", "url": "git+https://github.com/etoilee-ai/agent-cli-maintenance.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/etoilee-ai/agent-cli-maintenance.git"
+  },
   "type": "module",
-  "exports": { ".": { "types": "./npm/index.d.ts", "default": "./npm/index.mjs" } },
-  "bin": { "agent-cli-maintenance": "./npm/cli.mjs" },
-  "files": ["npm", "native", "docs", "LICENSE", "README.md", "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md"],
-  "engines": { "node": ">=20" },
-  "os": ["darwin", "win32"],
-  "cpu": ["arm64", "x64"],
-  "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" }
+  "exports": {
+    ".": {
+      "types": "./npm/index.d.ts",
+      "default": "./npm/index.mjs"
+    },
+    "./client": {
+      "types": "./npm/client.d.ts",
+      "default": "./npm/client.mjs"
+    },
+    "./protocol": {
+      "types": "./npm/protocol.d.ts"
+    },
+    "./protocol.schema.json": "./npm/protocol.schema.json"
+  },
+  "bin": {
+    "agent-cli-maintenance": "./npm/cli.mjs"
+  },
+  "files": [
+    "npm",
+    "native",
+    "docs",
+    "LICENSE",
+    "README.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "os": [
+    "darwin",
+    "win32"
+  ],
+  "cpu": [
+    "arm64",
+    "x64"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
 }

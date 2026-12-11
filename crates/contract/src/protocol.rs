@@ -1,0 +1,231 @@
+//! Transport types, independent of process execution and host admission.
+use crate::{CliAuthentication, CliUpdateMethod, CliUpdatePlan};
+use semver::Version;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Serialize, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Inspection {
+    pub executable: PathBuf,
+    pub resolved: PathBuf,
+    pub version: Version,
+    pub method: Option<CliUpdateMethod>,
+}
+
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Requirements {
+    /// Optional caller-supplied floor. `None` imposes no minimum version.
+    pub minimum: Option<Version>,
+    /// Authoritative version for the selected release channel, when known to the host.
+    pub channel_version: Option<Version>,
+}
+
+#[derive(Debug, Serialize, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Verification {
+    pub installation: Inspection,
+    pub minimum: Option<Version>,
+    pub meets_minimum: Option<bool>,
+    pub channel_version: Option<Version>,
+    pub channel_status: ChannelStatus,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelStatus {
+    Unknown,
+    Current,
+    Behind,
+    Ahead,
+}
+
+impl Verification {
+    pub fn satisfies_requirements(&self) -> bool {
+        self.meets_minimum != Some(false) && self.channel_status != ChannelStatus::Behind
+    }
+}
+
+#[derive(Debug, Serialize, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Update {
+    pub before: Option<Inspection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_error: Option<String>,
+    pub after: Verification,
+}
+
+#[derive(Clone, Copy, Serialize, Debug, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Inspect,
+    Update,
+    Verify,
+}
+
+#[derive(Debug, Serialize, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Install {
+    pub after: Verification,
+    pub authentication: CliAuthentication,
+}
+
+#[derive(Clone, Serialize, Debug, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Installation {
+    /// Execution metadata is independent of optional human-readable recovery commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<CliUpdateMethod>,
+    pub plan: CliUpdatePlan,
+    pub program: Option<PathBuf>,
+    pub args: Vec<String>,
+    pub executable: Option<PathBuf>,
+    pub remove_env: Vec<String>,
+}
+
+impl Installation {
+    /// Legacy hand-built plans can still derive their method from a display command.
+    pub fn execution_method(&self) -> Option<CliUpdateMethod> {
+        self.method
+            .or_else(|| self.plan.commands.first().map(|command| command.method))
+    }
+}
+
+#[derive(Serialize, Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct UpdatePlan {
+    #[serde(flatten)]
+    pub installation: Installation,
+    /// Opaque equality precondition. Only an identifiable automatic target has a key.
+    pub target_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum Operation {
+    Inspect,
+    Plan,
+    Update,
+    Verify,
+    InstallPlan,
+    Install,
+    AuthStatus,
+    Login,
+}
+
+/// Caller policy is explicit; missing requirements impose no version floor.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CommandRequest {
+    pub operation: Operation,
+    pub agent: String,
+    #[serde(default)]
+    pub minimum: Option<Version>,
+    #[serde(default)]
+    pub channel_version: Option<Version>,
+    #[serde(default)]
+    pub expected_target: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Authentication {
+    pub authentication: CliAuthentication,
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum ErrorCode {
+    ManualRequired,
+    TargetChanged,
+    ManualLogin,
+    Busy,
+    Shutdown,
+    TimedOut,
+    InstallerFailed,
+    PlanChanged,
+    IntegrityFailed,
+    VerificationFailed,
+    Failed,
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum ErrorCategory {
+    InvalidInput,
+    Environment,
+    Io,
+    Probe,
+    Execution,
+    State,
+    Cancellation,
+    Timeout,
+    Verification,
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum Stage {
+    Request,
+    Environment,
+    Discovery,
+    Inspect,
+    Update,
+    Install,
+    Verify,
+    Authentication,
+    Login,
+    Cleanup,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum RecoveryPlan {
+    Update(CliUpdatePlan),
+    Install(crate::CliInstallPlan),
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ErrorResponse {
+    pub error: ErrorCode,
+    pub detail: String,
+    pub category: ErrorCategory,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<Stage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<crate::shutdown::ShutdownError>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan: Option<RecoveryPlan>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum ProgressPhase {
+    Update(Phase),
+    Install(crate::CliInstallPhase),
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ProgressEvent {
+    pub phase: ProgressPhase,
+}
+
+/// Schema inventory; CLI responses retain their existing untagged wire shapes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum ProtocolMessage {
+    Request(CommandRequest),
+    Inspection(Inspection),
+    Verification(Verification),
+    Update(Update),
+    Install(Install),
+    UpdatePlan(UpdatePlan),
+    InstallPlan(crate::CliInstallPlan),
+    Authentication(Authentication),
+    Error(ErrorResponse),
+    Progress(ProgressEvent),
+}

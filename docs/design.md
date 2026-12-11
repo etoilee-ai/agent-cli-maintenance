@@ -4,7 +4,7 @@
 
 Discovery follows the host's explicit override, search path, and known installer locations without sourcing a shell profile. An override owns selection even if it is broken. Unknown, pinned, elevated or unsupported installations remain manual rather than guessing an updater from PATH alone.
 
-An update target key binds the selected launcher, canonical file identity, known npm entries/payloads, manager location, arguments, home and provider config location. The key is an identity precondition, not an authorization decision; authorization and any user confirmation belong to the caller. Execution acquires the per-user advisory lock and rechecks that binding before launching an updater. Native updates execute the bound release while preserving the launcher's identity where required by the provider.
+An update target key binds the selected launcher, canonical file identity, known npm entries/payloads, manager location, arguments, home and provider config location. Native path bytes (Unix) or UTF-16 units (Windows) are length-delimited in the fingerprint without lossy text conversion. Keys are opaque and should be regenerated after upgrading the maintenance library. The key is an identity precondition, not an authorization decision; authorization and any user confirmation belong to the caller. Execution acquires the per-user advisory lock and rechecks that binding before launching an updater. Native updates execute the bound release while preserving the launcher's identity where required by the provider.
 
 Inspection snapshots selection before the version probe and rediscovery after it. A changed launcher, same-path file replacement or known npm payload change fails with `target_changed`. Verification is a point-in-time result; external programs can change an installation after it returns. File identity is not a cryptographic attestation against a malicious local account capable of rewriting the installation and restoring metadata.
 
@@ -33,3 +33,11 @@ To update a trust anchor, review the actual script changes, record the URL/revis
 ## Failure recovery
 
 Installation and update are not transactions. A failed or cancelled upstream installer may have modified files. Rediscover and verify the selected installation before another attempt. Preserve the distinction between an unknown authentication state and a confirmed signed-out state. Recovery and error mappings are in the [protocol reference](protocol.md).
+
+## Internal boundaries
+
+`identity` provides file and package fingerprints to selection and planning. Discovery does not depend on the update orchestration module. The shared `process` module owns containment, non-reaping exit observation and bounded, confirmed tree cleanup for both version probes and installer/authentication commands. Individual command paths retain their different output and interpretation policies.
+
+`MaintenanceClient` composes admission, cancellation, budgets and locking. The transport DTOs are in `agent-cli-contract::protocol`; the standalone CLI and optional Node client are adapters over those types. Shutdown coordination stays in its own module and is not part of serialized requests. Neither layer sets a provider minimum version, authorizes maintenance, or retries automatically.
+
+Lock opening is nonblocking on Unix and validates the opened descriptor as a regular file. FIFO and directory state entries fail rather than hang or masquerade as contention. Environment snapshots preserve native strings; text interpretation is limited to fields that need it. Recovery-command generation checks native environment presence. When a selected path or required standalone override cannot be represented in shell text, planning omits recovery commands. Execution method, native paths, arguments and environment remain intact; display limitations do not disable an otherwise recognized automatic update. Explicit executable overrides still remain manual with `custom_path`.

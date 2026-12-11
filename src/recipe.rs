@@ -80,14 +80,14 @@ impl StandaloneCliUpdate {
     pub fn launcher_path(self, host: &crate::HostEnv) -> Option<std::path::PathBuf> {
         use std::path::{Path, PathBuf};
         let launcher = Path::new(self.launcher);
-        if let Some(directory) = host.var(self.install_dir_variable) {
+        if let Some(directory) = host.var_os(self.install_dir_variable) {
             let directory = Path::new(directory);
             return directory
                 .is_absolute()
                 .then(|| directory.join(launcher.file_name().expect("launcher name")));
         }
         let base = match self.launcher_root_variable {
-            Some(variable) => PathBuf::from(host.var(variable)?),
+            Some(variable) => PathBuf::from(host.var_os(variable)?),
             None => host.home.clone(),
         };
         base.is_absolute().then(|| base.join(launcher))

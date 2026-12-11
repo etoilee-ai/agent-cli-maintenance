@@ -8,9 +8,10 @@ use serde::Serialize;
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(super) enum Manager {
-    File(PathBuf),
+    File(#[serde(serialize_with = "crate::identity::serialize_native_path")] PathBuf),
     #[cfg(windows)]
     AppAlias {
+        #[serde(serialize_with = "crate::identity::serialize_native_path")]
         path: PathBuf,
         volume: u64,
         file: u64,
@@ -34,7 +35,7 @@ pub(super) fn identify(path: &Path, method: CliUpdateMethod, host: &HostEnv) -> 
     }
     #[cfg(windows)]
     if method == CliUpdateMethod::Winget {
-        let local = host.var("LOCALAPPDATA")?;
+        let local = host.var_os("LOCALAPPDATA")?;
         let expected = Path::new(local).join("Microsoft/WindowsApps/winget.exe");
         if path.file_name()? == expected.file_name()?
             && path.parent()?.canonicalize().ok()? == expected.parent()?.canonicalize().ok()?

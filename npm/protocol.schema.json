@@ -1,0 +1,577 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProtocolMessage",
+  "description": "Schema inventory; CLI responses retain their existing untagged wire shapes.",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/CommandRequest"
+    },
+    {
+      "$ref": "#/$defs/Inspection"
+    },
+    {
+      "$ref": "#/$defs/Verification"
+    },
+    {
+      "$ref": "#/$defs/Update"
+    },
+    {
+      "$ref": "#/$defs/Install"
+    },
+    {
+      "$ref": "#/$defs/UpdatePlan"
+    },
+    {
+      "$ref": "#/$defs/CliInstallPlan"
+    },
+    {
+      "$ref": "#/$defs/Authentication"
+    },
+    {
+      "$ref": "#/$defs/ErrorResponse"
+    },
+    {
+      "$ref": "#/$defs/ProgressEvent"
+    }
+  ],
+  "$defs": {
+    "Authentication": {
+      "type": "object",
+      "properties": {
+        "authentication": {
+          "$ref": "#/$defs/CliAuthentication"
+        }
+      },
+      "required": [
+        "authentication"
+      ]
+    },
+    "ChannelStatus": {
+      "type": "string",
+      "enum": [
+        "unknown",
+        "current",
+        "behind",
+        "ahead"
+      ]
+    },
+    "CliAuthentication": {
+      "type": "string",
+      "enum": [
+        "authenticated",
+        "required",
+        "unknown"
+      ]
+    },
+    "CliInstallAction": {
+      "type": "string",
+      "enum": [
+        "install",
+        "ready",
+        "update",
+        "repair",
+        "unsupported",
+        "busy"
+      ]
+    },
+    "CliInstallPhase": {
+      "type": "string",
+      "enum": [
+        "downloading",
+        "installing",
+        "verifying"
+      ]
+    },
+    "CliInstallPlan": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/CliInstallAction"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "location": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "publisher": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "publisher",
+        "source",
+        "location",
+        "detail"
+      ]
+    },
+    "CliUpdateCommand": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "description": "A shell-quoted command for Terminal on Unix or PowerShell on Windows.",
+          "type": "string"
+        },
+        "method": {
+          "$ref": "#/$defs/CliUpdateMethod"
+        }
+      },
+      "required": [
+        "method",
+        "command"
+      ]
+    },
+    "CliUpdateMethod": {
+      "type": "string",
+      "enum": [
+        "npm",
+        "homebrew",
+        "native",
+        "winget"
+      ]
+    },
+    "CliUpdatePlan": {
+      "type": "object",
+      "properties": {
+        "automatic": {
+          "type": "boolean"
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CliUpdateCommand"
+          }
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliUpdateReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "automatic",
+        "reason",
+        "commands"
+      ]
+    },
+    "CliUpdateReason": {
+      "type": "string",
+      "enum": [
+        "unknown_installation",
+        "custom_path",
+        "missing_manager",
+        "unsupported",
+        "requires_elevation"
+      ]
+    },
+    "CommandRequest": {
+      "description": "Caller policy is explicit; missing requirements impose no version floor.",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "channel_version": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SemVer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "expected_target": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "minimum": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SemVer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "operation": {
+          "$ref": "#/$defs/Operation"
+        }
+      },
+      "required": [
+        "operation",
+        "agent",
+        "minimum",
+        "channel_version",
+        "expected_target"
+      ]
+    },
+    "ErrorCategory": {
+      "type": "string",
+      "enum": [
+        "invalid_input",
+        "environment",
+        "io",
+        "probe",
+        "execution",
+        "state",
+        "cancellation",
+        "timeout",
+        "verification"
+      ]
+    },
+    "ErrorCode": {
+      "type": "string",
+      "enum": [
+        "manual_required",
+        "target_changed",
+        "manual_login",
+        "busy",
+        "shutdown",
+        "timed_out",
+        "installer_failed",
+        "plan_changed",
+        "integrity_failed",
+        "verification_failed",
+        "failed"
+      ]
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "$ref": "#/$defs/ErrorCategory"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "error": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecoveryPlan"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ShutdownError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Stage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "error",
+        "detail",
+        "category"
+      ]
+    },
+    "Inspection": {
+      "type": "object",
+      "properties": {
+        "executable": {
+          "type": "string"
+        },
+        "method": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliUpdateMethod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resolved": {
+          "type": "string"
+        },
+        "version": {
+          "$ref": "#/$defs/SemVer"
+        }
+      },
+      "required": [
+        "executable",
+        "resolved",
+        "version",
+        "method"
+      ]
+    },
+    "Install": {
+      "type": "object",
+      "properties": {
+        "after": {
+          "$ref": "#/$defs/Verification"
+        },
+        "authentication": {
+          "$ref": "#/$defs/CliAuthentication"
+        }
+      },
+      "required": [
+        "after",
+        "authentication"
+      ]
+    },
+    "Operation": {
+      "type": "string",
+      "enum": [
+        "inspect",
+        "plan",
+        "update",
+        "verify",
+        "install-plan",
+        "install",
+        "auth-status",
+        "login"
+      ]
+    },
+    "Phase": {
+      "type": "string",
+      "enum": [
+        "inspect",
+        "update",
+        "verify"
+      ]
+    },
+    "ProgressEvent": {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "$ref": "#/$defs/ProgressPhase"
+        }
+      },
+      "required": [
+        "phase"
+      ]
+    },
+    "ProgressPhase": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Phase"
+        },
+        {
+          "$ref": "#/$defs/CliInstallPhase"
+        }
+      ]
+    },
+    "RecoveryPlan": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CliUpdatePlan"
+        },
+        {
+          "$ref": "#/$defs/CliInstallPlan"
+        }
+      ]
+    },
+    "SemVer": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$"
+    },
+    "ShutdownError": {
+      "description": "Why work was refused or its exit could not be confirmed.",
+      "oneOf": [
+        {
+          "description": "The gate is closed and admits no new work.",
+          "type": "string",
+          "const": "stopping"
+        },
+        {
+          "description": "The owner could not confirm that all admitted work exited.",
+          "type": "string",
+          "const": "unconfirmed"
+        }
+      ]
+    },
+    "Stage": {
+      "type": "string",
+      "enum": [
+        "request",
+        "environment",
+        "discovery",
+        "inspect",
+        "update",
+        "install",
+        "verify",
+        "authentication",
+        "login",
+        "cleanup"
+      ]
+    },
+    "Update": {
+      "type": "object",
+      "properties": {
+        "after": {
+          "$ref": "#/$defs/Verification"
+        },
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Inspection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before_error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "before",
+        "after"
+      ]
+    },
+    "UpdatePlan": {
+      "type": "object",
+      "properties": {
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "executable": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "method": {
+          "description": "Execution metadata is independent of optional human-readable recovery commands.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliUpdateMethod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "plan": {
+          "$ref": "#/$defs/CliUpdatePlan"
+        },
+        "program": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "remove_env": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "target_key": {
+          "description": "Opaque equality precondition. Only an identifiable automatic target has a key.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "plan",
+        "program",
+        "args",
+        "executable",
+        "remove_env",
+        "target_key"
+      ]
+    },
+    "Verification": {
+      "type": "object",
+      "properties": {
+        "channel_status": {
+          "$ref": "#/$defs/ChannelStatus"
+        },
+        "channel_version": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SemVer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "installation": {
+          "$ref": "#/$defs/Inspection"
+        },
+        "meets_minimum": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "minimum": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SemVer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "installation",
+        "minimum",
+        "meets_minimum",
+        "channel_version",
+        "channel_status"
+      ]
+    }
+  }
+}

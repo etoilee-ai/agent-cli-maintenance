@@ -7,7 +7,7 @@ license = "MIT"
 repository = "https://github.com/etoilee-ai/agent-cli-maintenance"
 description = "Inspect, install, update and verify the Codex CLI and Claude Code selected by a host application."
 autobins = false
-include = ["Cargo.toml", "Cargo.lock", "src/**", "tests/**", "examples/**", "docs/**", "README.md", "LICENSE", "CONTRIBUTING.md", "SECURITY.md", "CHANGELOG.md"]
+include = ["/Cargo.toml", "/Cargo.lock", "/src/**", "/tests/**", "/examples/**", "/docs/**", "/README.md", "/LICENSE", "/CONTRIBUTING.md", "/SECURITY.md", "/CHANGELOG.md"]
 
 [[bin]]
 name = "agent-cli-maintenance"
@@ -37,6 +37,16 @@ nix = { version = "0.31.1", default-features = false, features = ["signal", "fs"
 winapi-util = "0.1.11"
 windows = { version = "0.62.2", features = ["Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_SystemServices"] }
 
+
+[features]
+schema = ["agent-cli-contract/schema"]
+
+[dev-dependencies]
+schemars = { version = "1", features = ["semver1"] }
+
+[[example]]
+name = "protocol_schema"
+required-features = ["schema"]
 
 [profile.release]
 strip = true

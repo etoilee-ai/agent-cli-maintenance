@@ -105,7 +105,7 @@ fn npm_native_optional_dependency_is_identified_through_the_packages_bin_entry()
     write_fixture_executable(prefix.join("bin/npm"), "test npm");
     host.vars.insert(
         "PATH".into(),
-        prefix.join("bin").to_string_lossy().into_owned(),
+        prefix.join("bin").to_string_lossy().into_owned().into(),
     );
     let found = discover(&host, &adapter);
     assert!(found.plan.automatic);
@@ -122,7 +122,7 @@ fn winget_recognizes_only_the_actual_package_store_and_preserves_scope() {
     let machine = host.home.join("Program Files");
     host.vars.insert(
         "PROGRAMFILES".into(),
-        machine.to_string_lossy().into_owned(),
+        machine.to_string_lossy().into_owned().into(),
     );
     for (base, scope) in [(local.join("Microsoft"), "user"), (machine, "machine")] {
         let package =

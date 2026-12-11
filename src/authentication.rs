@@ -99,7 +99,7 @@ async fn status(
         host,
         shutdown,
         stopping,
-        Duration::from_secs(10),
+        crate::options::budget(Duration::from_secs(10), |t| t.authentication),
         Some(&mut stdout),
     )
     .await?;

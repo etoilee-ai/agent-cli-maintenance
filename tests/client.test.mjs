@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { run, TransportError } from '@etoilee-ai/agent-cli-maintenance/client';
+import { executablePath } from '@etoilee-ai/agent-cli-maintenance';
+const supported = (process.platform === 'darwin' && process.arch === 'arm64') || (process.platform === 'win32' && process.arch === 'x64');
+const bundled = supported ? executablePath() : '';
+const binary = process.env.MAINTENANCE_TEST_BINARY ?? (existsSync(bundled) ? bundled : resolve('target/debug/agent-cli-maintenance' + (process.platform === 'win32' ? '.exe' : '')));
+const skip = !existsSync(binary);
+function fixture(t, script) {
+  const home = mkdtempSync(join(tmpdir(), 'maintenance-client-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const env = { ...process.env, HOME: home, USERPROFILE: home, LOCALAPPDATA: join(home, 'state'), XDG_STATE_HOME: join(home, 'state') };
+  const cli = join(home, process.platform === 'win32' ? 'codex.cmd' : 'codex');
+  writeFileSync(cli, process.platform === 'win32' ? (script ? `@echo off\r\n"${process.execPath}" -e "setTimeout(() => {}, 30000)"\r\n` : '@echo off\r\necho codex-cli 0.1.0\r\n') : (script ?? '#!/bin/sh\necho codex-cli 0.1.0\n'));
+  if (process.platform !== 'win32') chmodSync(cli, 0o755);
+  env.AGENT_CLI_CODEX_PATH = cli;
+  return { env, executable: binary };
+}
+test('client preserves successful facts and failed verification facts', { skip }, async t => {
+  const options = fixture(t);
+  const inspected = await run('inspect', 'codex', options);
+  assert.equal(inspected.kind, 'response'); assert.equal(inspected.ok, true); assert.equal(inspected.value.version, '0.1.0');
+  const result = await run('verify', 'codex', { ...options, minimum: '99.0.0' });
+  assert.equal(result.kind, 'response'); assert.equal(result.ok, false); assert.equal(result.value.meets_minimum, false);
+});
+test('native errors remain structured', { skip }, async t => {
+  const options = fixture(t);
+  const result = await run('inspect', 'unknown-provider', options);
+  assert.equal(result.kind, 'error'); assert.equal(result.error.category, 'invalid_input');
+});
+test('client handles pre-cancellation, argument validation and spawn errors', async () => {
+  await assert.rejects(run('inspect', 'codex', { signal: AbortSignal.abort() }), TransportError);
+  await assert.rejects(run('invalid', 'codex'), TypeError);
+  await assert.rejects(run('inspect', 'codex', { timeoutMs: NaN }), TypeError);
+  await assert.rejects(run('inspect', 'codex', { executable: join(tmpdir(), 'nonexistent-maintenance-command') }), TransportError);
+});
+test('client cancellation waits for native shutdown response', { skip }, async t => {
+  const options = fixture(t, '#!/bin/sh\nsleep 30 &\nwait\n');
+  const result = await run('inspect', 'codex', { ...options, timeoutMs: 100 });
+  assert.equal(result.kind, 'error'); assert.equal(result.error.error, 'shutdown'); assert.equal(result.error.reason, 'stopping');
+});
+test('client drains diagnostics and rejects invalid transport payloads', { skip: process.platform === 'win32' }, async t => {
+  const home = mkdtempSync(join(tmpdir(), 'maintenance-transport-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const executable = join(home, 'transport');
+  writeFileSync(executable, '#!/bin/sh\nprintf \'{"phase":"inspect"}\\n\' >&2\nprintf \'invalid json\\n\'\n'); chmodSync(executable, 0o755);
+  const events = [];
+  await assert.rejects(run('inspect', 'codex', { executable, onProgress: event => events.push(event.phase) }), TransportError);
+  assert.deepEqual(events, ['inspect']);
+});

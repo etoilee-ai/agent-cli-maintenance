@@ -36,7 +36,7 @@ fn provider_overrides_use_the_library_namespace_and_ignore_unrelated_variables()
         }
         let mut host = HostEnv {
             home: temp.path().into(),
-            vars: [(unrelated_variable.into(), unrelated.display().to_string())].into(),
+            vars: [(unrelated_variable.into(), unrelated.as_os_str().to_owned())].into(),
         };
         let paths = [tools];
         assert_eq!(target.cli.override_variable, variable);
@@ -45,14 +45,14 @@ fn provider_overrides_use_the_library_namespace_and_ignore_unrelated_variables()
             Some(searched.clone())
         );
         host.vars
-            .insert(variable.into(), pinned.display().to_string());
+            .insert(variable.into(), pinned.display().to_string().into());
         assert_eq!(cli::find(&host, &paths, &target.cli), Some(pinned));
         for invalid in [temp.path().join("missing"), "relative-provider".into()] {
             host.vars
-                .insert(variable.into(), invalid.display().to_string());
+                .insert(variable.into(), invalid.display().to_string().into());
             assert_eq!(cli::find(&host, &paths, &target.cli), None);
         }
-        host.vars.insert(variable.into(), String::new());
+        host.vars.insert(variable.into(), String::new().into());
         assert_eq!(cli::find(&host, &paths, &target.cli), Some(searched));
     }
 }
@@ -68,7 +68,7 @@ fn missing_provider_uses_the_shared_neutral_probe_error() {
             home: temp.path().into(),
             vars: [(
                 variable.into(),
-                temp.path().join("missing").display().to_string(),
+                temp.path().join("missing").into_os_string(),
             )]
             .into(),
         };
@@ -100,8 +100,8 @@ fn the_neutral_state_lock_excludes_competitors_without_reading_unrelated_state()
     let host = HostEnv {
         home,
         vars: [
-            ("LOCALAPPDATA".into(), state.display().to_string()),
-            ("XDG_STATE_HOME".into(), state.display().to_string()),
+            ("LOCALAPPDATA".into(), state.as_os_str().to_owned()),
+            ("XDG_STATE_HOME".into(), state.as_os_str().to_owned()),
         ]
         .into(),
     };
@@ -125,4 +125,51 @@ fn the_neutral_state_lock_excludes_competitors_without_reading_unrelated_state()
     assert!(!Maintenance::is_busy(&host).unwrap());
     drop(unrelated_lock);
     assert_eq!(fs::read(unrelated_path).unwrap(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn fifo_locks_fail_without_blocking_or_becoming_busy() {
+    use std::{
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let host = HostEnv {
+        home: temp.path().into(),
+        vars: Default::default(),
+    };
+    let directory = if cfg!(target_os = "macos") {
+        host.home.join("Library/Application Support")
+    } else {
+        host.home.join(".local/state")
+    }
+    .join("agent-cli-maintenance");
+    fs::create_dir_all(&directory).unwrap();
+    nix::unistd::mkfifo(
+        &directory.join("update.lock"),
+        nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_agent-cli-maintenance"))
+        .env_clear()
+        .env("HOME", &host.home)
+        .args(["install-plan", "codex"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            let _ = child.wait();
+            panic!("FIFO lock blocked installation planning");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let result = child.wait_with_output().unwrap();
+    assert!(!result.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(value["category"], "io");
+    assert!(matches!(Maintenance::acquire(&host), Err(Error::Io(_))));
 }

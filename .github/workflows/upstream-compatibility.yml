@@ -28,8 +28,45 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/upstream_changes.mjs
 
-  native:
+  build:
     needs: changes
+    if: needs.changes.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.job }}-${{ github.sha }}
+          restore-keys: |
+            rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.job }}-
+      - run: cargo build --release --locked --bin agent-cli-maintenance --example upstream_manifest
+      - name: Prepare shared native artifact
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Force compatibility-build | Out-Null
+          $exe = if ($IsWindows) { '.exe' } else { '' }
+          Copy-Item "target/release/agent-cli-maintenance$exe" compatibility-build
+          & "target/release/examples/upstream_manifest$exe" | Set-Content -Encoding utf8NoBOM compatibility-build/upstream-manifest.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: compatibility-build-${{ matrix.os }}
+          path: compatibility-build/*
+          if-no-files-found: error
+
+  native:
+    needs: [changes, build]
     if: needs.changes.outputs.run == 'true'
     strategy:
       fail-fast: false
@@ -43,7 +80,10 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with: { node-version: '24' }
-      - run: cargo build --release --locked --bin agent-cli-maintenance --example upstream_manifest
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: compatibility-build-${{ matrix.os }}
+          path: compatibility-build
       - name: Inspect trusted recipes and exercise real first install and native upgrade
         shell: pwsh
         env:
@@ -52,10 +92,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $exe = if ($IsWindows) { '.exe' } else { '' }
-          $manifest = Join-Path $env:RUNNER_TEMP 'upstream-manifest.json'
-          & "target/release/examples/upstream_manifest$exe" | Set-Content -Encoding utf8 $manifest
+          $manifest = 'compatibility-build/upstream-manifest.json'
+          if (-not $IsWindows) { chmod +x compatibility-build/agent-cli-maintenance }
           $scratch = Join-Path $env:RUNNER_TEMP "upstream $env:PROVIDER"
-          node scripts/upstream_compat.mjs $manifest "target/release/agent-cli-maintenance$exe" $env:PROVIDER $scratch
+          node scripts/upstream_compat.mjs $manifest "compatibility-build/agent-cli-maintenance$exe" $env:PROVIDER $scratch
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -65,20 +105,21 @@ jobs:
 
   upstream-checks:
     if: always()
-    needs: [changes, native]
+    needs: [changes, build, native]
     runs-on: ubuntu-latest
     steps:
       - name: Require relevant native compatibility jobs to pass
         env:
           DETECTION: ${{ needs.changes.result }}
           REQUIRED: ${{ needs.changes.outputs.run }}
+          BUILD_RESULT: ${{ needs.build.result }}
           NATIVE_RESULT: ${{ needs.native.result }}
         run: |
           python3 - <<'PY'
           import os
           required = os.environ['REQUIRED']
           expected = 'success' if required == 'true' else 'skipped'
-          if os.environ['DETECTION'] != 'success' or required not in ('true', 'false') or os.environ['NATIVE_RESULT'] != expected:
+          if os.environ['DETECTION'] != 'success' or required not in ('true', 'false') or os.environ['BUILD_RESULT'] != expected or os.environ['NATIVE_RESULT'] != expected:
               raise SystemExit('Required upstream compatibility checks did not pass')
           print('Upstream compatibility gate passed')
           PY

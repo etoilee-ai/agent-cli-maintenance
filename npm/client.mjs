@@ -1,0 +1,88 @@
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+const schema = JSON.parse(readFileSync(new URL('./protocol.schema.json', import.meta.url)));
+const shapes = { inspect: 'Inspection', verify: 'Verification', plan: 'UpdatePlan', 'install-plan': 'CliInstallPlan', install: 'Install', update: 'Update', 'auth-status': 'Authentication', login: 'Authentication' };
+function matches(value, shape) {
+  if (shape.$ref) return matches(value, schema.$defs[shape.$ref.split('/').at(-1)]);
+  if (shape.enum) return shape.enum.includes(value);
+  if (shape.anyOf || shape.oneOf) return (shape.anyOf ?? shape.oneOf).some(s => matches(value, s));
+  if (shape.allOf) return shape.allOf.every(s => matches(value, s));
+  if (Array.isArray(shape.type)) return shape.type.some(type => matches(value, { ...shape, type }));
+  if (shape.type === 'null') return value === null;
+  if (shape.type === 'array') return Array.isArray(value) && value.every(v => matches(v, shape.items));
+  if (shape.type === 'object') return value !== null && typeof value === 'object' && !Array.isArray(value) && (shape.required ?? []).every(k => Object.hasOwn(value, k)) && Object.entries(shape.properties ?? {}).every(([k, s]) => !Object.hasOwn(value, k) || matches(value[k], s));
+  if (shape.type === 'integer') return Number.isInteger(value);
+  return typeof value === shape.type;
+}
+
+import { executablePath } from './index.mjs';
+
+/** Transport failure: no trustworthy complete native response was received. */
+export class TransportError extends Error {
+  constructor(message, options) { super(message, options); this.name = 'TransportError'; }
+}
+
+/** Run one operation and wait for native cleanup, including after cancellation. */
+export function run(operation, agent, options = {}) {
+  const operations = new Set(['inspect', 'verify', 'plan', 'install-plan', 'install', 'update', 'auth-status', 'login']);
+  if (!operations.has(operation) || typeof agent !== 'string' || !agent || agent.startsWith('-')) return Promise.reject(new TypeError('Invalid operation or agent'));
+  const args = [operation, agent, '--cancel-stdin'];
+  for (const [key, flag] of [['minimum', '--minimum'], ['channelVersion', '--channel-version'], ['expectedTarget', '--expect-target']]) {
+    if (options[key] !== undefined) {
+      if (typeof options[key] !== 'string' || !options[key]) return Promise.reject(new TypeError(`Invalid ${key}`));
+      args.push(flag, options[key]);
+    }
+  }
+  if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs < 0 || options.timeoutMs > 2 ** 31 - 1)) return Promise.reject(new TypeError('Invalid timeoutMs'));
+  if (options.signal?.aborted) return Promise.reject(new TransportError('Operation cancelled before launch'));
+  return new Promise((resolve, reject) => {
+    let child;
+    try { child = spawn(options.executable ?? executablePath(), args, { env: options.env ?? process.env, cwd: options.cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); }
+    catch (error) { reject(new TransportError('Could not start maintenance', { cause: error })); return; }
+    let output = '', pending = '', bytes = 0, failure, timer;
+    let cancelled = false;
+    const cancel = () => {
+      if (!cancelled) { cancelled = true; child.stdin.end('cancel\n'); }
+    };
+    const fail = error => { failure ??= error; cancel(); };
+    child.stdin.on('error', () => {}); // Early exit may close the cancellation pipe.
+    const abort = () => cancel();
+    options.signal?.addEventListener('abort', abort, { once: true });
+    if (options.signal?.aborted) cancel();
+    if (options.timeoutMs !== undefined) timer = setTimeout(cancel, options.timeoutMs);
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', chunk => {
+      bytes += Buffer.byteLength(chunk);
+      if (bytes > 1024 * 1024) fail(new TransportError('Maintenance response exceeded 1 MiB'));
+      else output += chunk;
+    });
+    child.stderr.on('data', chunk => {
+      pending += chunk;
+      if (Buffer.byteLength(pending) > 64 * 1024) { pending = ''; fail(new TransportError('Maintenance progress line exceeded 64 KiB')); return; }
+      let newline;
+      while ((newline = pending.indexOf('\n')) >= 0) {
+        const line = pending.slice(0, newline); pending = pending.slice(newline + 1);
+        let event;
+        try { event = JSON.parse(line); } catch { continue; }
+        if (event && typeof event.phase === 'string') {
+          try { options.onProgress?.(event); } catch (error) { fail(new TransportError('Progress callback failed', { cause: error })); }
+        }
+      }
+    });
+    child.on('error', error => { failure ??= new TransportError('Maintenance process failed', { cause: error }); });
+    child.on('close', (code, signal) => {
+      clearTimeout(timer); options.signal?.removeEventListener('abort', abort);
+      if (failure) { reject(failure); return; }
+      if (signal || code === null) { reject(new TransportError('Maintenance exited without confirmed completion')); return; }
+      let response;
+      try { response = JSON.parse(output); } catch (error) { reject(new TransportError('Invalid maintenance JSON response', { cause: error })); return; }
+      if (!response || typeof response !== 'object' || Array.isArray(response)) { reject(new TransportError('Invalid maintenance response object')); return; }
+      if (typeof response.error === 'string') {
+        if (code === 0 || !matches(response, schema.$defs.ErrorResponse)) { reject(new TransportError('Inconsistent maintenance error response')); return; }
+        resolve({ kind: 'error', ok: false, error: response });
+      } else if (!matches(response, schema.$defs[shapes[operation]])) reject(new TransportError('Maintenance response does not match the protocol'));
+      else resolve({ kind: 'response', ok: code === 0, value: response });
+    });
+  });
+}

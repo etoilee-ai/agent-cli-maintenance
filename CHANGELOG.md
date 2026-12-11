@@ -2,6 +2,13 @@
 
 ## 0.2.0
 
+- Reject non-regular lock files without blocking; preserve non-Unicode environment names and values (`HostEnv.vars` now uses native strings).
+- Add `MaintenanceClient`, operation options, cancellation handles, a Tokio blocking-pool adapter, configurable phase/total budgets, and separate cleanup allowance.
+- Share owned-process containment, exit observation and bounded cleanup; separate executable identity from update planning.
+- Centralize transport DTOs, generate JSON schema/TypeScript declarations, and add structured error categories/stages while retaining existing error codes.
+- Add the optional asynchronous npm `/client` API with typed results, bounded output, progress and cooperative cross-platform stdin cancellation.
+- Cache Rust builds, reuse native compatibility artifacts across providers, and cancel obsolete PR builds without cancelling publication.
+
 - Accept caller-supplied minimum/channel versions during installation planning, matching execution; Rust planning now takes `&Requirements` and returns `Result`.
 - Add `Maintenance::update` for target-bound updates with caller cancellation and final verification under one guard; track both version probes and phase callbacks with the caller's shutdown gate.
 - Propagate caller cancellation to initial and final installation version probes as well as update probes.

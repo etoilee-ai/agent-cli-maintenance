@@ -1,7 +1,7 @@
 //! Snapshot the launcher and all provider payloads across a probe.
 use crate::{
     Error, HostEnv, Target,
-    planned_update::{FileIdentity, file_identity},
+    identity::{FileIdentity, file_identity},
 };
 use std::path::{Path, PathBuf};
 
@@ -27,7 +27,7 @@ impl Selection {
             .transpose()?;
         let path = entry.as_ref().map_or(&identity.0, |file| &file.0);
         let payloads = if path.ancestors().any(|p| p.ends_with(recipe.npm_package)) {
-            crate::planned_update::npm_payloads(host, path, recipe)
+            crate::identity::npm_payloads(host, path, recipe)
                 .ok_or_else(|| Error::Message("cannot verify CLI package".into()))?
         } else {
             vec![]
