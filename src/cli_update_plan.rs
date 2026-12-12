@@ -34,11 +34,27 @@ pub fn plan(host: &HostEnv, target: Target<'_>) -> Installation {
     };
     let Some(recipe) = recipe else { return found };
     found.plan.reason = Some(CliUpdateReason::UnknownInstallation);
-    found.plan.commands = alternatives(recipe, target.cli.program);
-    if let Some((selected, path)) = found
+    let selected_path = found
         .executable
         .as_ref()
-        .and_then(|selected| Some((selected, selected.canonicalize().ok()?)))
+        .and_then(|selected| Some((selected, selected.canonicalize().ok()?)));
+    // Neither package-manager hints nor aliases confer permission to modify a bundle.
+    #[cfg(target_os = "macos")]
+    if found
+        .executable
+        .as_deref()
+        .is_some_and(crate::app_bundle::inside)
+        || selected_path
+            .as_ref()
+            .is_some_and(|(_, real)| crate::app_bundle::inside(real))
+    {
+        if host.var_os(target.cli.override_variable).is_some() {
+            found.plan.reason = Some(CliUpdateReason::CustomPath);
+        }
+        return found;
+    }
+    found.plan.commands = alternatives(recipe, target.cli.program);
+    if let Some((selected, path)) = selected_path
         && !managed::vite_plus(host, selected, &path)
     {
         let package_path = npm_entry(selected, target.cli.program, recipe).unwrap_or(path.clone());

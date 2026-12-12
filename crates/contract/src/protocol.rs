@@ -7,6 +7,22 @@ use std::path::PathBuf;
 #[derive(Debug, Serialize, Clone, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+pub enum ApplicationMaintenance {
+    ParentApplication,
+}
+
+#[derive(Debug, Serialize, Clone, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ApplicationOwner {
+    pub name: String,
+    pub bundle_id: String,
+    pub bundle_path: PathBuf,
+    pub maintenance: ApplicationMaintenance,
+}
+
+#[derive(Debug, Serialize, Clone, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum CandidateSource {
     Override,
     Path,
@@ -139,6 +155,9 @@ impl Installation {
 #[derive(Serialize, Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct UpdatePlan {
+    /// Verified application responsible for updating this copy, independent of search source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application_owner: Option<ApplicationOwner>,
     #[serde(flatten)]
     pub installation: Installation,
     /// Opaque equality precondition. Only an identifiable automatic target has a key.
@@ -212,6 +231,9 @@ pub enum CandidateProbe {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Candidate {
+    /// Verified application responsible for updating this copy, independent of search source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application_owner: Option<ApplicationOwner>,
     pub launch: LaunchInfo,
     pub search_dir: Option<PathBuf>,
     pub sources: Vec<CandidateSource>,
@@ -251,6 +273,9 @@ pub struct Capabilities {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Check {
+    /// Verified application responsible for updating this copy, independent of search source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application_owner: Option<ApplicationOwner>,
     pub launch: LaunchInfo,
     pub verification: Option<Verification>,
     pub authentication: Option<CliAuthentication>,

@@ -150,7 +150,14 @@ pub fn candidate_paths(host: &HostEnv, target: Target<'_>) -> Vec<CandidatePath>
         }
     };
     let names = launcher_names(cli);
-    for (dir, source) in extended_locations(host) {
+    let locations = extended_locations(host).into_iter();
+    #[cfg(target_os = "macos")]
+    let locations = locations.chain(
+        crate::app_bundle::directories(host, target)
+            .into_iter()
+            .map(|dir| (dir, CandidateSource::Path)),
+    );
+    for (dir, source) in locations {
         if !dir.is_absolute() || std::env::join_paths([&dir]).is_err() {
             continue;
         }

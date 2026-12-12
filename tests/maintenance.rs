@@ -1000,3 +1000,63 @@ fn stale_login_binding_rejects_runtime_or_launcher_changes_before_probing() {
         assert_eq!(fs::read_to_string(home.join("probes")).unwrap(), "probe\n");
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn app_candidates_are_inventory_only_and_bundle_aliases_never_offer_updates() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let resources = home.join("Applications/ChatGPT.app/Contents/Resources");
+    let wrapper = resources.join("codex-cli/bin/codex");
+    let payload = resources.join("codex-cli/CodexCLI.app/Contents/MacOS/codex");
+    let direct = home.join("Applications/Codex.app/Contents/Resources/codex");
+    let pnpm = home.join("Library/pnpm/codex");
+    for path in [&wrapper, &direct, &pnpm] {
+        executable(path, "codex-cli 1.2.3", "exit 1");
+    }
+    fs::write(&wrapper, "#!/bin/sh\necho ran > \"$HOME/ran\"\n").unwrap();
+    let discover = || invoke(&home, &["discover", "codex"], true);
+    let inventory = discover();
+    let candidates = inventory["candidates"].as_array().unwrap();
+    let candidate = |path: &Path| {
+        candidates
+            .iter()
+            .find(|c| c["launch"]["executable"] == path.to_str().unwrap())
+            .unwrap()
+    };
+    assert_eq!(candidate(&wrapper)["launch"]["problem"], "broken_launcher");
+    assert!(candidate(&direct).get("application_owner").is_none());
+    assert_eq!(candidate(&pnpm)["sources"][0], "pnpm");
+    executable(&payload, "codex-cli 1.2.3", "exit 1");
+    let second = discover();
+    assert!(
+        second["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["launch"]["executable"] == wrapper.to_str().unwrap()
+                && c["launch"]["problem"].is_null())
+    );
+    assert!(!home.join("ran").exists());
+    let default = invoke(&home, &["resolve", "codex"], true);
+    assert_ne!(default["executable"], wrapper.to_str().unwrap());
+    assert_ne!(default["executable"], direct.to_str().unwrap());
+    let alias = home.join(".local/bin/codex");
+    fs::create_dir_all(alias.parent().unwrap()).unwrap();
+    symlink(&direct, &alias).unwrap();
+    let plan = invoke(&home, &["plan", "codex"], true);
+    assert_eq!(plan["plan"]["automatic"], false);
+    assert_eq!(plan["plan"]["commands"], serde_json::json!([]));
+    assert!(plan["target_key"].is_null() && plan.get("application_owner").is_none());
+    let saved = direct.to_str().unwrap();
+    let changed = || {
+        invoke(
+            &home,
+            &["resolve", "codex", "--remembered-launcher", saved],
+            false,
+        )
+    };
+    assert_eq!(changed()["launcher_change"]["reason"], "mismatch");
+    fs::remove_file(&direct).unwrap();
+    assert_eq!(changed()["launcher_change"]["reason"], "missing");
+}

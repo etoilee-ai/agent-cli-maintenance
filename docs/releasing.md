@@ -59,6 +59,12 @@ The job obtains the current OS's trust anchors from the compiled `upstream_manif
 
 After a fresh install and on both sides of the upgrade, the job checks `login-plan` against the inspected launcher and native release. It verifies the program, official arguments, working directory and PATH adjustments, then calls `auth-status` with the remembered launcher and login key. Each current plan must report `required`. After upgrade the same launcher must reject the previous key with `target_changed`. The driver never runs the login command. This covers planning and signed-out probes without testing interactive authorization or requiring an account.
 
+On upstream-relevant PRs and manual runs, the Apple silicon build also runs
+`scripts/upstream_apps.py`. It downloads the two pinned official archives, verifies their
+reviewed SHA-256 digests before extraction and checks discovered ownership, version,
+signed-out probes and manual plans in a temporary home. Refresh the pins from the
+Homebrew chatgpt and codex-app cask records after reviewing new layouts. No GUI is launched.
+
 The baseline versions live in `scripts/upstream_compat.mjs`. Refresh a baseline when it is no longer older than the selected channel or an upstream archive is retired, and record native-OS evidence in the PR. Bootstrap drift requires reviewing the source before changing a SHA-256 pin.
 
 Run real compatibility checks through disposable GitHub Actions runners. The CLI driver refuses personal-machine execution and requires a scratch directory beneath RUNNER_TEMP. Ordinary release-tool unit tests use fake registries/providers, never real credentials or provider installations. Their tests cover corrupted bootstraps, replaced public archives, path escapes, manual/pinned update plans, registry propagation and release-tag ancestry.

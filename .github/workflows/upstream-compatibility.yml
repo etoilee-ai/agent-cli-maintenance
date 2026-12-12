@@ -50,6 +50,11 @@ jobs:
           restore-keys: |
             rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.job }}-
       - run: cargo build --release --locked --bin agent-cli-maintenance --example upstream_manifest
+      - name: Verify pinned ChatGPT and Codex application launchers
+        if: matrix.os == 'macos-15' && github.event_name != 'schedule'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: python3 scripts/upstream_apps.py
       - name: Exercise slow and interrupted payloads on loopback
         if: runner.os == 'macOS'
         run: python3 tests/transfer_probe.py
