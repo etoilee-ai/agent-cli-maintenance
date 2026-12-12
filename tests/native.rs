@@ -1400,3 +1400,107 @@ fn final_install_verification_refusal_has_the_same_stage_as_its_probe() {
         assert!(!client.status().unconfirmed);
     }
 }
+
+#[test]
+fn remembered_launcher_detects_shadowing_and_missing_copies_without_mutation() {
+    for (agent, id) in [("codex", "codex"), ("claude", "claude-code")] {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let a = home.join("a");
+        let b = home.join("b");
+        let file = agent_cli_maintenance::cli::executable_name(agent);
+        for dir in [&a, &b] {
+            fs::create_dir(dir).unwrap();
+            fs::copy(common::fixture_binary(), dir.join(&file)).unwrap();
+        }
+        let host = HostEnv {
+            home: home.to_owned(),
+            vars: [
+                ("PATH".into(), std::env::join_paths([&b, &a]).unwrap()),
+                ("MAINTENANCE_FIXTURE_AGENT".into(), agent.into()),
+            ]
+            .into(),
+        };
+        for reason in ["mismatch", "missing"] {
+            if reason == "missing" {
+                fs::remove_file(a.join(&file)).unwrap();
+            }
+            for op in ["plan", "login"] {
+                for stdin in [true, false] {
+                    let mut cmd = command(&host);
+                    cmd.args([op, id, "--remembered-launcher"])
+                        .arg(a.join(&file));
+                    if stdin {
+                        cmd.arg("--cancel-stdin");
+                    }
+                    let output = cmd.output().unwrap();
+                    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+                    assert!(!output.status.success(), "{response}");
+                    assert_eq!(response["error"], "target_changed");
+                    assert_eq!(response["launcher_change"]["reason"], reason);
+                    assert_eq!(
+                        response["launcher_change"]["selected"],
+                        b.join(&file).to_str().unwrap()
+                    );
+                    assert!(response.get("target_key").is_none());
+                }
+            }
+        }
+        assert!(!home.join("logins").exists());
+        assert!(!home.join("updated").exists());
+    }
+}
+
+#[test]
+fn remembered_discovery_keeps_normal_ownership_and_requires_a_fresh_binding() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let host = native_claude(home);
+    let launcher = home
+        .join(".local/bin")
+        .join(agent_cli_maintenance::cli::executable_name("claude"));
+    let plan = || {
+        let result = command(&host)
+            .args(["plan", "claude-code", "--remembered-launcher"])
+            .arg(&launcher)
+            .output()
+            .unwrap();
+        let value: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert!(result.status.success(), "{value}");
+        assert_eq!(value["plan"]["automatic"], true);
+        value["target_key"].as_str().unwrap().to_owned()
+    };
+    let update = |key: &str| {
+        let result = command(&host)
+            .args(["update", "claude-code", "--expect-target", key])
+            .output()
+            .unwrap();
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()
+    };
+    let stale = plan();
+    let target = launcher.canonicalize().unwrap();
+    let replacement = target.with_extension("new");
+    fs::copy(common::fixture_binary(), &replacement).unwrap();
+    fs::rename(replacement, &target).unwrap();
+    assert_eq!(update(&stale)["error"], "target_changed");
+    assert!(!home.join("updated").exists());
+    let after = update(&plan());
+    assert_eq!(after["after"]["installation"]["version"], "2.1.90");
+    assert_eq!(
+        invoke(&host, "inspect", "claude-code", true)["executable"],
+        launcher.to_str().unwrap()
+    );
+
+    let mut pinned = host.clone();
+    pinned
+        .vars
+        .insert("AGENT_CLI_CLAUDE_PATH".into(), launcher.as_os_str().into());
+    let result = command(&pinned)
+        .args(["plan", "claude-code", "--remembered-launcher"])
+        .arg(&launcher)
+        .output()
+        .unwrap();
+    let value: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(value["plan"]["reason"], "custom_path");
+    assert!(value["target_key"].is_null());
+}

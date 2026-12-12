@@ -35,7 +35,7 @@ impl Error {
         let error = self.root();
         let code = match error {
             Self::Manual(_) => ErrorCode::ManualRequired,
-            Self::TargetChanged => ErrorCode::TargetChanged,
+            Self::TargetChanged | Self::LauncherChanged(_) => ErrorCode::TargetChanged,
             Self::ManualLogin(_) => ErrorCode::ManualLogin,
             Self::Busy => ErrorCode::Busy,
             Self::Shutdown(_) => ErrorCode::Shutdown,
@@ -55,7 +55,9 @@ impl Error {
             Self::Io(_) => ErrorCategory::Io,
             Self::JoinPaths(_) => ErrorCategory::Environment,
             Self::Verification(_) => ErrorCategory::Verification,
-            Self::Busy | Self::TargetChanged | Self::InstallPlan(_) => ErrorCategory::State,
+            Self::Busy | Self::TargetChanged | Self::LauncherChanged(_) | Self::InstallPlan(_) => {
+                ErrorCategory::State
+            }
             _ => match stage {
                 Some(Stage::Request) => ErrorCategory::InvalidInput,
                 Some(Stage::Environment) => ErrorCategory::Environment,
@@ -64,6 +66,10 @@ impl Error {
         };
         ErrorResponse {
             error: code,
+            launcher_change: match error {
+                Self::LauncherChanged(change) => Some(change.clone()),
+                _ => None,
+            },
             category,
             stage,
             detail: self.to_string(),

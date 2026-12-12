@@ -88,3 +88,19 @@ test('client drains diagnostics and rejects invalid transport payloads', { skip:
   await assert.rejects(run('inspect', 'codex', { executable, onProgress: event => events.push(event.phase) }), TransportError);
   assert.deepEqual(events, ['inspect']);
 });
+
+test('remembered paths constrain discovery and cannot authorize mutations', { skip }, async t => {
+  const options = fixture(t);
+  const rememberedLauncher = join(options.env.HOME, 'missing');
+  for (const op of ['plan', 'login']) {
+    const result = await run(op, 'codex', { ...options, rememberedLauncher });
+    assert.equal(result.kind, 'error');
+    assert.equal(result.error.error, 'target_changed');
+    assert.equal(result.error.launcher_change.reason, 'missing');
+    assert.equal(result.error.launcher_change.selected, options.env.AGENT_CLI_CODEX_PATH);
+  }
+  for (const op of ['install', 'update']) {
+    await assert.rejects(run(op, 'codex', { ...options, rememberedLauncher }), TypeError);
+  }
+  await assert.rejects(run('plan', 'codex', { ...options, rememberedLauncher: 'relative' }), TypeError);
+});

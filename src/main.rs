@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = concat!(
     env!("CARGO_BIN_NAME"),
-    " <inspect|plan|update|verify|install-plan|install|auth-status|login> <agent-id> [--minimum VERSION] [--channel-version VERSION] [--expect-target KEY]"
+    " <inspect|plan|update|verify|install-plan|install|auth-status|login> <agent-id> [--minimum VERSION] [--channel-version VERSION] [--expect-target KEY] [--remembered-launcher PATH]"
 );
 
 fn main() -> ExitCode {
@@ -30,7 +30,9 @@ fn encode(value: &impl serde::Serialize) -> Result<Value, Error> {
 }
 
 fn error_response(error: Error) -> Value {
-    serde_json::to_value(error.response()).expect("serializable error response")
+    encode(&error.response()).unwrap_or_else(|e| {
+        json!({"error":"failed", "category":"environment", "stage":"environment", "detail": e.to_string()})
+    })
 }
 
 fn run() -> Result<(Value, bool), Error> {
@@ -55,10 +57,18 @@ fn run() -> Result<(Value, bool), Error> {
     };
     let mut requirements = Requirements::default();
     let mut expected = None;
+    let mut remembered = None;
     for pair in options.chunks(2) {
         let [option, value] = pair else {
             return Err(usage());
         };
+        if matches!(operation.as_str(), "plan" | "login") && option == "--remembered-launcher" {
+            let path = std::path::Path::new(value);
+            if !path.is_absolute() || remembered.replace(path).is_some() {
+                return Err(usage());
+            }
+            continue;
+        }
         if operation == "update" && option == "--expect-target" {
             if value.is_empty() || expected.replace(value.as_str()).is_some() {
                 return Err(usage());
@@ -97,35 +107,39 @@ fn run() -> Result<(Value, bool), Error> {
         transport_paths(&host, target)
             .map_err(|error| error.at_stage(agent_cli_maintenance::Stage::Environment))?;
     }
-    if cancel_stdin {
+    if cancel_stdin || operation == "plan" {
         let options = agent_cli_maintenance::OperationOptions {
             requirements,
             expected_target: expected.map(str::to_owned),
             ..Default::default()
         };
-        let cancel = options.cancellation.clone();
-        std::thread::spawn(move || {
-            use std::io::BufRead;
-            // One bounded control message; EOF alone is not cancellation.
-            let mut line = Vec::new();
-            use std::io::Read;
-            let input = std::io::stdin();
-            if input.lock().take(32).read_until(b'\n', &mut line).is_ok() && line == b"cancel\n" {
-                cancel.cancel();
-            }
-        });
+        if cancel_stdin {
+            let cancel = options.cancellation.clone();
+            std::thread::spawn(move || {
+                use std::io::BufRead;
+                // One bounded control message; EOF alone is not cancellation.
+                let mut line = Vec::new();
+                use std::io::Read;
+                let input = std::io::stdin();
+                if input.lock().take(32).read_until(b'\n', &mut line).is_ok() && line == b"cancel\n"
+                {
+                    cancel.cancel();
+                }
+            });
+        }
         return client_run(
             agent_cli_maintenance::MaintenanceClient::new(host),
             target,
             operation,
             &options,
+            remembered,
         )
         .map_err(|error| error.at_stage(stage));
     }
     (|| match operation.as_str() {
         "auth-status" | "login" => {
             let status = if operation == "login" {
-                agent_cli_maintenance::login_interruptible(&host, target)?
+                agent_cli_maintenance::login_interruptible_for(&host, target, remembered)?
             } else {
                 agent_cli_maintenance::auth_status_interruptible(&host, target)?
             };
@@ -137,10 +151,6 @@ fn run() -> Result<(Value, bool), Error> {
         }
         "inspect" => Ok((
             encode(&(agent_cli_maintenance::inspect_interruptible(&host, target)?))?,
-            true,
-        )),
-        "plan" => Ok((
-            encode(&(agent_cli_maintenance::plan_update(&host, target)))?,
             true,
         )),
         "install-plan" => Ok((
@@ -203,10 +213,18 @@ fn client_run(
     target: agent_cli_maintenance::Target<'_>,
     operation: &str,
     options: &agent_cli_maintenance::OperationOptions,
+    remembered: Option<&std::path::Path>,
 ) -> Result<(Value, bool), Error> {
     match operation {
         "inspect" => Ok((encode(&(client.inspect(target, options)?))?, true)),
-        "plan" => Ok((encode(&(client.plan_update(target, options)?))?, true)),
+        "plan" => Ok((
+            encode(
+                client
+                    .prepare_update_for(target, options, remembered)?
+                    .plan(),
+            )?,
+            true,
+        )),
         "install-plan" => Ok((encode(&(client.plan_install(target, options)?))?, true)),
         "verify" => {
             let result = client.verify(target, options)?;
@@ -228,7 +246,7 @@ fn client_run(
         )),
         "auth-status" | "login" => {
             let result = if operation == "login" {
-                client.login(target, options)?
+                client.login_for(target, options, remembered)?
             } else {
                 client.auth_status(target, options)?
             };

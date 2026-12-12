@@ -23,6 +23,7 @@ export type RunOptions<K extends Operation = Operation> = CommonRunOptions &
   (K extends 'verify' | 'update' | 'install' | 'install-plan'
     ? { minimum?: string; channelVersion?: string }
     : { minimum?: never; channelVersion?: never }) &
+  (K extends 'plan' | 'login' ? { rememberedLauncher?: string } : { rememberedLauncher?: never }) &
   (K extends 'update' ? { expectedTarget?: string } : { expectedTarget?: never });
 export type Result<T> = { kind: 'response'; ok: boolean; value: T } | { kind: 'error'; ok: false; error: ErrorResponse };
 export declare class TransportError extends Error {}

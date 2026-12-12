@@ -16,10 +16,25 @@ pub(crate) struct Selection {
 
 impl Selection {
     pub(crate) fn discover(host: &HostEnv, target: Target<'_>) -> Result<Self, Error> {
+        Self::discover_for(host, target, None)
+    }
+
+    pub(crate) fn discover_for(
+        host: &HostEnv,
+        target: Target<'_>,
+        remembered: Option<&Path>,
+    ) -> Result<Self, Error> {
         let recipe = target
             .recipe
             .ok_or_else(|| Error::Message("adapter has no maintenance recipe".into()))?;
-        let launcher = selected(host, target)?;
+        let launcher = crate::cli::find_installed(
+            host,
+            &crate::cli::search_dirs(host),
+            &target.cli,
+            target.recipe,
+        );
+        require_launcher(remembered, launcher.as_deref())?;
+        let launcher = launcher.ok_or_else(|| Error::Message("CLI executable not found".into()))?;
         let identity = file_identity(&launcher)?;
         let entry = crate::cli_update_plan::npm_entry(&launcher, target.cli.program, recipe)
             .as_deref()
@@ -62,12 +77,32 @@ impl Selection {
     }
 }
 
-fn selected(host: &HostEnv, target: Target<'_>) -> Result<PathBuf, Error> {
-    crate::cli::find_installed(
-        host,
-        &crate::cli::search_dirs(host),
-        &target.cli,
-        target.recipe,
-    )
-    .ok_or_else(|| Error::Message("CLI executable not found".into()))
+/// Compare the actual discovery result, never resolve or execute the saved path.
+/// Different launchers can point to the same file and have different owners.
+pub(crate) fn require_launcher(
+    remembered: Option<&Path>,
+    selected: Option<&Path>,
+) -> Result<(), Error> {
+    let Some(path) = remembered else {
+        return Ok(());
+    };
+    if !path.is_absolute() {
+        return Err(
+            Error::Message("remembered launcher must be absolute".into())
+                .at_stage(crate::Stage::Request),
+        );
+    }
+    if selected == Some(path) {
+        return Ok(());
+    }
+    let reason = if matches!(path.try_exists(), Ok(false)) {
+        crate::LauncherChangeReason::Missing
+    } else {
+        crate::LauncherChangeReason::Mismatch
+    };
+    Err(Error::LauncherChanged(crate::LauncherChange {
+        remembered: path.to_owned(),
+        selected: selected.map(Path::to_owned),
+        reason,
+    }))
 }

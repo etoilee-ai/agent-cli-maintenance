@@ -64,6 +64,7 @@ export type CommandRequest = {
   "expected_target": string | null;
   "minimum": (SemVer | null);
   "operation": Operation;
+  "remembered_launcher"?: string | null;
 };
 
 export type ErrorCategory = "invalid_input" | "environment" | "io" | "probe" | "execution" | "state" | "cancellation" | "timeout" | "verification";
@@ -74,6 +75,7 @@ export type ErrorResponse = {
   "category": ErrorCategory;
   "detail": string;
   "error": ErrorCode;
+  "launcher_change"?: (LauncherChange | null);
   "plan"?: (RecoveryPlan | null);
   "probe"?: (CliProbeError | null);
   "reason"?: (ShutdownError | null);
@@ -91,6 +93,14 @@ export type Install = {
   "after": Verification;
   "authentication": CliAuthentication;
 };
+
+export type LauncherChange = {
+  "reason": LauncherChangeReason;
+  "remembered": string;
+  "selected": string | null;
+};
+
+export type LauncherChangeReason = "missing" | "mismatch";
 
 export type Operation = "inspect" | "plan" | "update" | "verify" | "install-plan" | "install" | "auth-status" | "login";
 

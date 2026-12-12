@@ -164,3 +164,7 @@ For low-level APIs, inspect `Error::TargetChanged`, `Error::Busy`, `Error::Manua
 `Inspection`, `Verification` and plan types serialize to the [JSON protocol](https://github.com/etoilee-ai/agent-cli-maintenance/blob/main/docs/protocol.md). Authentication exposes only `Authenticated`, `Required` or `Unknown`; retain that distinction in your UI.
 
 `HostEnv.vars` stores `OsString` keys and values so unrelated native environment entries survive unchanged. Use `.into()` when inserting strings, `var` for text values, and `var_os` for paths or native values. Do not convert the whole environment with lossy Unicode conversion. `Installation` has optional `method` execution metadata; set it when constructing an installation directly, or use `None` to retain command-derived metadata. Public result types live in `agent-cli-contract` and remain re-exported from this crate. `Error::response()` supplies transport diagnostics; `Error::root()` accesses the underlying variant of a contextual error.
+
+## Remember a launcher
+
+Persist the inspected `executable` and pass its absolute path to `client.prepare_update_for(target, &options, Some(&saved))`. Review the returned plan before consuming it. The same guard is available through `client.login_for(target, &options, Some(&saved))`. A different selection returns `Error::LauncherChanged` through `error.root()`. See [the protocol](protocol.md#remembering-a-discovery) for recovery and the lifetime of a plan.
