@@ -4,14 +4,18 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { run } from './process.mjs';
 
-export function needsUpstream(paths) {
+function affectsRuntime(paths) {
   // Keep all execution/contract changes conservative, but ordinary examples and tests
   // do not alter the binary or the real-upstream driver.
   return paths.some(path => /^(src\/|crates\/|examples\/upstream_manifest\.rs$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|scripts\/(upstream_compat|upstream_changes|http|process)\.mjs$|\.github\/workflows\/upstream-compatibility\.yml$)/.test(path));
 }
 
+export function needsUpstream(paths) {
+  return affectsRuntime(paths) || paths.includes('tests/transfer_probe.py');
+}
+
 export function needsInstalledUpgrade(paths) {
-  return needsUpstream(paths) || paths.some(path => /^(npm\/(?!examples\/)|package(-lock)?\.json$|scripts\/(smoke|pack|verify_release)\.mjs$|\.github\/workflows\/release\.yml$)/.test(path));
+  return affectsRuntime(paths) || paths.some(path => /^(npm\/(?!examples\/)|package(-lock)?\.json$|scripts\/(smoke|pack|verify_release)\.mjs$|\.github\/workflows\/release\.yml$)/.test(path));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
