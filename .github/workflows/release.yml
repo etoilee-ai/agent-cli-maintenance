@@ -72,6 +72,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           cargo run --quiet --locked --features schema --example protocol_schema | Set-Content -Encoding utf8NoBOM npm/protocol.schema.json
           node scripts/generate-protocol.mjs --check
+          node scripts/generate-swift.mjs --check
           npm ci --ignore-scripts --no-audit --no-fund
           npx --no-install tsc --noEmit --strict --module NodeNext --target ES2022 tests/client-types.ts
           git diff --exit-code --ignore-space-at-eol -- npm/protocol.schema.json npm/protocol.d.ts
@@ -79,6 +80,9 @@ jobs:
           cargo build --locked --bin agent-cli-maintenance --example maintenance
           node --test tests/demo.test.mjs
 
+      - name: Test SwiftPM client
+        if: runner.os == 'macOS'
+        run: swift test -Xswiftc -warnings-as-errors
       - name: Verify interactive login and redirected output
         if: runner.os == 'macOS'
         run: python3 scripts/terminal_login.py target/release/agent-cli-maintenance
