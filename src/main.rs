@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = concat!(
     env!("CARGO_BIN_NAME"),
-    " <inspect|plan|update|verify|install-plan|install|auth-status|login> <agent-id> [--minimum VERSION] [--channel-version VERSION] [--expect-target KEY] [--remembered-launcher PATH]"
+    " <resolve|inspect|plan|update|verify|install-plan|install|auth-status|login> <agent-id> [--minimum VERSION] [--channel-version VERSION] [--expect-target KEY] [--remembered-launcher PATH] [--search-dir DIR]..."
 );
 
 fn main() -> ExitCode {
@@ -58,11 +58,18 @@ fn run() -> Result<(Value, bool), Error> {
     let mut requirements = Requirements::default();
     let mut expected = None;
     let mut remembered = None;
+    let mut search_dirs = Vec::new();
     for pair in options.chunks(2) {
         let [option, value] = pair else {
             return Err(usage());
         };
-        if matches!(operation.as_str(), "plan" | "login") && option == "--remembered-launcher" {
+        if option == "--search-dir" {
+            search_dirs.push(std::path::PathBuf::from(value));
+            continue;
+        }
+        if matches!(operation.as_str(), "resolve" | "plan" | "login")
+            && option == "--remembered-launcher"
+        {
             let path = std::path::Path::new(value);
             if !path.is_absolute() || remembered.replace(path).is_some() {
                 return Err(usage());
@@ -91,6 +98,7 @@ fn run() -> Result<(Value, bool), Error> {
     }
     let host = agent_cli_maintenance::host_env_from_process()
         .map_err(|e| Error::from(e).at_stage(agent_cli_maintenance::Stage::Environment))?;
+    let host = agent_cli_maintenance::cli::with_search_dirs(host, &search_dirs)?;
     let target = agent_cli_maintenance::providers::get(agent)
         .ok_or_else(|| Error::Message(format!("unknown adapter: {agent}")))?;
     let stage = match operation.as_str() {
@@ -98,7 +106,7 @@ fn run() -> Result<(Value, bool), Error> {
         "verify" => agent_cli_maintenance::Stage::Verify,
         "update" => agent_cli_maintenance::Stage::Update,
         "install" => agent_cli_maintenance::Stage::Install,
-        "plan" | "install-plan" => agent_cli_maintenance::Stage::Discovery,
+        "resolve" | "plan" | "install-plan" => agent_cli_maintenance::Stage::Discovery,
         "auth-status" => agent_cli_maintenance::Stage::Authentication,
         "login" => agent_cli_maintenance::Stage::Login,
         _ => agent_cli_maintenance::Stage::Request,
@@ -107,7 +115,7 @@ fn run() -> Result<(Value, bool), Error> {
         transport_paths(&host, target)
             .map_err(|error| error.at_stage(agent_cli_maintenance::Stage::Environment))?;
     }
-    if cancel_stdin || operation == "plan" {
+    if cancel_stdin || matches!(operation.as_str(), "plan" | "resolve") {
         let options = agent_cli_maintenance::OperationOptions {
             requirements,
             expected_target: expected.map(str::to_owned),
@@ -216,6 +224,7 @@ fn client_run(
     remembered: Option<&std::path::Path>,
 ) -> Result<(Value, bool), Error> {
     match operation {
+        "resolve" => Ok((encode(&client.resolve(target, options, remembered)?)?, true)),
         "inspect" => Ok((encode(&(client.inspect(target, options)?))?, true)),
         "plan" => Ok((
             encode(

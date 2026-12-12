@@ -10,6 +10,7 @@ pub(crate) struct Selection {
     pub(crate) launcher: PathBuf,
     identity: FileIdentity,
     entry: Option<FileIdentity>,
+    node: Option<(PathBuf, FileIdentity)>,
     payloads: Vec<(PathBuf, Option<FileIdentity>)>,
     native: bool,
 }
@@ -47,12 +48,15 @@ impl Selection {
         } else {
             vec![]
         };
+        let node =
+            crate::launch::node_identity(host, &launcher, entry.as_ref().map(|id| id.0.as_path()))?;
         let native = crate::cli_update_plan::native_launcher(host, &launcher, target);
         Ok(Self {
             launcher,
             identity,
             entry,
             payloads,
+            node,
             native,
         })
     }

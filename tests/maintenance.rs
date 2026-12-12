@@ -735,3 +735,45 @@ fn native_execution_does_not_depend_on_representable_recovery_commands() {
         assert!(explicit.plan.commands.is_empty());
     }
 }
+
+#[test]
+fn an_env_node_launcher_uses_its_neighbor_for_both_inspection_and_authentication() {
+    use agent_cli_maintenance::{HostEnv, MaintenanceClient, OperationOptions, providers};
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join("bin");
+    let other = home.path().join("other");
+    for dir in [&bin, &other] {
+        std::fs::create_dir(dir).unwrap();
+    }
+    for (file, contents) in [
+        (bin.join("codex"), "#!/usr/bin/env node\n"),
+        (other.join("node"), "#!/bin/sh\nexit 42\n"),
+        (
+            bin.join("node"),
+            "#!/bin/sh\ncase \"$2\" in --version) echo codex-cli 1.0.0;; login) echo 'Logged in';; *) exit 42;; esac\n",
+        ),
+    ] {
+        std::fs::write(&file, contents).unwrap();
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let client = MaintenanceClient::new(HostEnv {
+        home: home.path().into(),
+        vars: [("PATH".into(), std::env::join_paths([&other, &bin]).unwrap())].into(),
+    });
+    let options = OperationOptions::default();
+    let facts = client.resolve(providers::CODEX, &options, None).unwrap();
+    assert_eq!(facts.node, Some(bin.join("node")));
+    assert_eq!(
+        client
+            .inspect(providers::CODEX, &options)
+            .unwrap()
+            .version
+            .to_string(),
+        "1.0.0"
+    );
+    assert!(matches!(
+        client.auth_status(providers::CODEX, &options).unwrap(),
+        agent_cli_maintenance::CliAuthentication::Authenticated
+    ));
+}

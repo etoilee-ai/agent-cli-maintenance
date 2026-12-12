@@ -7,6 +7,9 @@
       "$ref": "#/$defs/CommandRequest"
     },
     {
+      "$ref": "#/$defs/LaunchInfo"
+    },
+    {
       "$ref": "#/$defs/Inspection"
     },
     {
@@ -347,6 +350,12 @@
             "string",
             "null"
           ]
+        },
+        "search_dirs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -502,6 +511,73 @@
         "authentication"
       ]
     },
+    "LaunchInfo": {
+      "type": "object",
+      "properties": {
+        "executable": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "method": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliUpdateMethod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path_prepend": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LaunchProblem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resolved": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "executable",
+        "resolved",
+        "method",
+        "path_prepend",
+        "node",
+        "problem"
+      ]
+    },
+    "LaunchProblem": {
+      "type": "string",
+      "enum": [
+        "missing_cli",
+        "invalid_override",
+        "not_executable",
+        "broken_launcher",
+        "missing_runtime"
+      ]
+    },
     "LauncherChange": {
       "type": "object",
       "properties": {
@@ -534,6 +610,7 @@
     "Operation": {
       "type": "string",
       "enum": [
+        "resolve",
         "inspect",
         "plan",
         "update",

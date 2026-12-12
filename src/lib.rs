@@ -14,6 +14,7 @@ mod error_response;
 mod host;
 mod identity;
 mod interrupt;
+mod launch;
 mod operation;
 mod options;
 mod process;

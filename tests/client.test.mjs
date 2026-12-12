@@ -104,3 +104,18 @@ test('remembered paths constrain discovery and cannot authorize mutations', { sk
   }
   await assert.rejects(run('plan', 'codex', { ...options, rememberedLauncher: 'relative' }), TypeError);
 });
+
+test('resolve honors ordered search directories and reports broken pins', { skip }, async t => {
+  const options = fixture(t);
+  const { env } = options;
+  const launcher = env.AGENT_CLI_CODEX_PATH;
+  delete env.AGENT_CLI_CODEX_PATH;
+  const searchDirs = [join(env.HOME, 'empty'), env.HOME];
+  const result = await run('resolve', 'codex', { ...options, searchDirs });
+  assert.equal(result.value.executable, launcher);
+  assert.equal(result.value.problem, null);
+  env.AGENT_CLI_CODEX_PATH = join(env.HOME, 'gone');
+  const broken = await run('resolve', 'codex', { ...options, searchDirs });
+  assert.equal(broken.value.problem, 'invalid_override');
+  await assert.rejects(run('resolve', 'codex', { ...options, searchDirs: ['relative'] }), TypeError);
+});

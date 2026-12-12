@@ -65,6 +65,7 @@ export type CommandRequest = {
   "minimum": (SemVer | null);
   "operation": Operation;
   "remembered_launcher"?: string | null;
+  "search_dirs"?: Array<string>;
 };
 
 export type ErrorCategory = "invalid_input" | "environment" | "io" | "probe" | "execution" | "state" | "cancellation" | "timeout" | "verification";
@@ -94,6 +95,17 @@ export type Install = {
   "authentication": CliAuthentication;
 };
 
+export type LaunchInfo = {
+  "executable": string | null;
+  "method": (CliUpdateMethod | null);
+  "node": string | null;
+  "path_prepend": Array<string>;
+  "problem": (LaunchProblem | null);
+  "resolved": string | null;
+};
+
+export type LaunchProblem = "missing_cli" | "invalid_override" | "not_executable" | "broken_launcher" | "missing_runtime";
+
 export type LauncherChange = {
   "reason": LauncherChangeReason;
   "remembered": string;
@@ -102,7 +114,7 @@ export type LauncherChange = {
 
 export type LauncherChangeReason = "missing" | "mismatch";
 
-export type Operation = "inspect" | "plan" | "update" | "verify" | "install-plan" | "install" | "auth-status" | "login";
+export type Operation = "resolve" | "inspect" | "plan" | "update" | "verify" | "install-plan" | "install" | "auth-status" | "login";
 
 export type Phase = "inspect" | "update" | "verify";
 

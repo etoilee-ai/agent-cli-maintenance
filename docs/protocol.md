@@ -2,7 +2,7 @@
 
 Run `agent-cli-maintenance --version` to read `{"name":"agent-cli-maintenance","version":"0.2.0","protocol_version":2}`. The package version changes with releases; protocol version 2 describes the shapes below. `--help` returns `usage` and the supported `agents` array. These metadata operations do not discover a provider or run an installer.
 
-For provider operations, use `agent-cli-maintenance OPERATION AGENT [OPTIONS]`. AGENT is `codex` or `claude-code`. Options are separate argument/value pairs; duplicates, unknown options and incomplete pairs fail. Pass arguments as an array rather than constructing a shell command.
+For provider operations, use `agent-cli-maintenance OPERATION AGENT [OPTIONS]`. AGENT is `codex` or `claude-code`. Options use separate argument/value pairs. Only `--search-dir DIR` can repeat. Unknown options and incomplete pairs fail. Pass arguments as an array rather than constructing a shell command.
 
 Every normal return writes one JSON object and newline to stdout. Exit 0 means the requested operation succeeded; exit 1 means an error, a login that did not authenticate, or unmet version requirements. A signal or forced termination can prevent any response. Consumers must tolerate unknown object fields and must not parse human-readable `detail` text as a machine code. Changes to existing field meanings or removal of fields require a protocol version change.
 
@@ -10,6 +10,7 @@ Every normal return writes one JSON object and newline to stdout. Exit 0 means t
 
 | Operation | Options | Result |
 | --- | --- | --- |
+| `resolve` | `--remembered-launcher PATH` | Launch facts and optional problem without executing the provider. |
 | `inspect` | None | An inspection: `executable`, `resolved`, `version`, `method`. |
 | `plan` | `--remembered-launcher PATH` | `plan`, `program`, `args`, `executable`, `remove_env`, `target_key`, optional execution `method`. |
 | `update` | `--expect-target KEY`, `--minimum VERSION`, `--channel-version VERSION` | `before` inspection or null, optional `before_error`, and `after` verification. |
@@ -25,6 +26,14 @@ An automatic plan has `plan.automatic: true`, normally `plan.reason: null`, and 
 Manual reasons are `unknown_installation`, `custom_path`, `missing_manager`, `unsupported` and `requires_elevation`. A successful `plan` command means a decision was produced, including manual decisions.
 
 First-install actions are `install`, `ready`, `update`, `repair`, `unsupported` and `busy`. A plan does not perform installation. Pass the same explicit version requirements to `install-plan` and `install`; omitting them imposes no version floor or channel requirement. `ready` means the selected installation meets those requirements. A real lock conflict produces `busy`; a lock inspection I/O failure returns a nonzero error, not a busy plan. Installer phases are `downloading`, `installing` and `verifying`, reported through the progress callback or stderr events rather than installation-plan fields. The library does not encode application-specific admission rules or operation identifiers.
+
+## Reproducing a launch
+
+Every provider operation accepts additional absolute search directories. For example, `agent-cli-maintenance resolve codex --search-dir /opt/tools/bin --search-dir /opt/node/bin` searches those directories in order before PATH and the built-in fallback directories. An explicit pin retains priority. Preserve these inputs across operations. Supply the host environment directly without sourcing shell profiles.
+
+A successful `resolve` returns `executable`, `resolved`, `method`, `path_prepend`, `node` and `problem`. Check `problem` first. Values include `missing_cli`, `invalid_override`, `not_executable`, `broken_launcher` and `missing_runtime`. Treat an unusable candidate as diagnostic evidence only. For a usable selection, launch the absolute `executable` with the host environment, prepending the returned directories in order to the same search PATH. Keep `resolved` for diagnostics. On Windows a selected `.cmd` requires a launcher capable of running command scripts.
+
+For a standard Unix `#!/usr/bin/env node` entry or recognized Windows npm JavaScript shim, `node` identifies the runtime found with the launcher directory first. A null problem cannot guarantee that a custom wrapper's dependencies are present. Verify the version and resolve again when launching. No shell profile or complete environment is returned.
 
 ## Remembering a discovery
 

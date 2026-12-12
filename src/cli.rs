@@ -311,3 +311,23 @@ mod path_tests {
         assert_eq!(find(&host, &paths, &cli), Some(hidden));
     }
 }
+
+/// Prepend absolute host-supplied directories for discovery and child processes.
+/// Reuse the resulting host for planning, execution and subsequent verification.
+pub fn with_search_dirs(mut host: HostEnv, dirs: &[PathBuf]) -> Result<HostEnv, crate::Error> {
+    if dirs.is_empty() {
+        return Ok(host);
+    }
+    if dirs.iter().any(|dir| !dir.is_absolute()) {
+        return Err(crate::Error::Message(
+            "search directories must be absolute".into(),
+        ));
+    }
+    let original = host
+        .var_os("PATH")
+        .into_iter()
+        .flat_map(std::env::split_paths);
+    let path = std::env::join_paths(dirs.iter().cloned().chain(original))?;
+    host.vars.insert("PATH".into(), path);
+    Ok(host)
+}

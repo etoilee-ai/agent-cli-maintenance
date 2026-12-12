@@ -1,6 +1,6 @@
 use crate::HostEnv;
+use crate::recipe::CliVersionFormat;
 use crate::{ChannelStatus, Inspection, Requirements, Verification};
-use crate::{cli, recipe::CliVersionFormat};
 use semver::Version;
 
 use crate::{Error, Installation, Target, plan, selection::Selection};
@@ -68,10 +68,7 @@ pub(crate) fn inspect_selected_controlled(
         return Err(Error::TargetChanged);
     }
     let resolved = selection.resolved().to_owned();
-    let mut dirs = cli::search_dirs(host);
-    if let Some(parent) = executable.parent() {
-        dirs.insert(0, parent.into());
-    }
+    let dirs = crate::launch::child_dirs(host, &executable, None);
     let output = crate::probe::for_host(
         target.name,
         &executable,

@@ -255,3 +255,52 @@ fn non_executable_local_npm_falls_back_without_changing_prefix() {
     assert_eq!(manager, other.join("npm"));
     assert_eq!(args[3], prefix.to_str().unwrap());
 }
+
+#[test]
+fn resolve_prefers_the_launchers_node_and_binds_it_to_the_reviewed_plan() {
+    let (_temp, host, target, entry) = installation();
+    let prefix = host.home.join("node with 'quotes'");
+    let bin = if cfg!(windows) {
+        prefix
+    } else {
+        prefix.join("bin")
+    };
+    std::fs::write(
+        entry
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("package.json"),
+        r#"{"name":"@openai/codex","bin":{"codex":"bin/codex.js"}}"#,
+    )
+    .unwrap();
+    std::fs::write(&entry, "#!/usr/bin/env node\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&entry, bin.join("codex")).unwrap();
+    #[cfg(windows)]
+    std::fs::write(
+        bin.join("codex.cmd"),
+        r#""%dp0%\node.exe" "%dp0%\node_modules\@openai\codex\bin\codex.js" %*"#,
+    )
+    .unwrap();
+    let other = host.home.join("other");
+    std::fs::create_dir(&other).unwrap();
+    let name = cli::executable_name("node");
+    write_fixture_executable(other.join(&name), "wrong");
+    let node = bin.join(&name);
+    write_fixture_executable(&node, "right");
+    let host = cli::with_search_dirs(host, &[other, bin.clone()]).unwrap();
+    let facts = crate::launch::resolve(&host, target, None).unwrap();
+    assert_eq!(facts.method, Some(CliUpdateMethod::Npm));
+    assert_eq!(facts.node, Some(node.clone()));
+    assert_eq!(facts.path_prepend, [bin]);
+    assert_eq!(facts.problem, None);
+    let key = crate::plan_update(&host, target).target_key.unwrap();
+    std::fs::rename(&node, node.with_extension("old")).unwrap();
+    write_fixture_executable(node, "right");
+    assert!(matches!(
+        crate::planned_update::matching(&host, target, &key),
+        Err(crate::Error::TargetChanged)
+    ));
+}

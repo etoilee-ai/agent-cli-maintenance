@@ -147,6 +147,18 @@ impl MaintenanceClient {
         })();
         result.map_err(|error: Error| error.at_stage(stage))
     }
+    /// Resolve launch facts without executing a provider or reading a shell profile.
+    pub fn resolve(
+        &self,
+        target: Target<'_>,
+        options: &OperationOptions,
+        remembered: Option<&std::path::Path>,
+    ) -> Result<LaunchInfo, Error> {
+        self.run(options, Stage::Discovery, |_| {
+            launch::resolve(&self.host, target, remembered)
+        })
+    }
+
     pub fn inspect(
         &self,
         target: Target<'_>,
