@@ -51,7 +51,7 @@ The release is verified only after both OS jobs succeed. Use the version's CHANG
 
 ## Track upstream compatibility
 
-`Upstream native compatibility` runs daily at 02:23 UTC (10:23 Asia/Shanghai), on relevant PR changes, and through `workflow_dispatch`. Each provider runs independently on macOS arm64 and Windows x64.
+`Upstream native compatibility` runs daily at 02:23 UTC (10:23 Asia/Shanghai), on relevant PR changes, and through `workflow_dispatch`. Each provider runs independently on macOS arm64, macOS x64 and Windows x64.
 
 Scheduled and manual checks each use a run-specific concurrency group, so overlapping requests do not replace active or pending runs. PR checks share a group for their PR ref; superseded PR checks are cancelled so the required gate tracks the latest commit.
 

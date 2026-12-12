@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2025]
+        os: [macos-15, macos-15-intel, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -50,6 +50,14 @@ jobs:
           restore-keys: |
             rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.job }}-
       - run: cargo build --release --locked --bin agent-cli-maintenance --example upstream_manifest
+      - name: Verify Intel build architecture and installer capabilities
+        if: matrix.os == 'macos-15-intel'
+        run: |
+          test "$(uname -m)" = x86_64
+          for provider in codex claude-code; do
+            target/release/agent-cli-maintenance capabilities "$provider" |
+              jq -e '.os == "macos" and .arch == "x86_64" and (.operations | index("install") != null)'
+          done
       - name: Prepare shared native artifact
         shell: pwsh
         run: |
@@ -71,7 +79,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2025]
+        os: [macos-15, macos-15-intel, windows-2025]
         provider: [codex, claude-code]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25

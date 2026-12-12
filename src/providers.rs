@@ -1,5 +1,16 @@
 use crate::{Target, cli::AgentCli, recipe::*};
 mod codex;
+
+// Both reviewed macOS bootstraps select the native payload at runtime, including
+// when launched by a translated process on Apple silicon.
+pub(crate) const NATIVE_INSTALL_SUPPORTED: bool = cfg!(any(
+    all(
+        target_os = "macos",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ),
+    all(windows, target_arch = "x86_64"),
+));
+
 pub const CODEX: Target<'static> = Target {
     name: "Codex",
     cli: AgentCli {

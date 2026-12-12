@@ -108,15 +108,15 @@ fn an_unknown_installation_does_not_guess_an_automatic_updater() {
 #[test]
 fn homebrew_is_identified_by_the_selected_cask_and_its_own_prefix() {
     let temp = tempfile::tempdir().unwrap();
-    let path = temp
-        .path()
-        .join("Caskroom/codex/0.169.0/codex-aarch64-apple-darwin");
-    let recipe = recipe();
-    let (program, args, method) =
-        brew(&temp.path().join("bin/codex"), &path, "codex", recipe).unwrap();
-    assert_eq!(program, temp.path().join("bin/brew"));
-    assert_eq!(args, ["upgrade", "--cask", "codex"]);
-    assert_eq!(method, CliUpdateMethod::Homebrew);
+    for (root, arch) in [("opt/homebrew", "aarch64"), ("usr/local", "x86_64")] {
+        let prefix = temp.path().join(root);
+        let path = prefix.join(format!("Caskroom/codex/0.169.0/codex-{arch}-apple-darwin"));
+        let (program, args, method) =
+            brew(&prefix.join("bin/codex"), &path, "codex", recipe()).unwrap();
+        assert_eq!(program, prefix.join("bin/brew"));
+        assert_eq!(args, ["upgrade", "--cask", "codex"]);
+        assert_eq!(method, CliUpdateMethod::Homebrew);
+    }
 }
 
 #[test]

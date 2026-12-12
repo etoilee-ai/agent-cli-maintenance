@@ -1547,6 +1547,43 @@ fn resolve_uses_host_directories_without_leaking_the_environment_or_running_the_
 }
 
 #[test]
+fn capabilities_report_native_installer_support_for_the_build_target() {
+    let temp = tempfile::tempdir().unwrap();
+    let host = host(temp.path(), "codex");
+    let platform = (std::env::consts::OS, std::env::consts::ARCH);
+    let supported = matches!(
+        platform,
+        ("macos", "x86_64" | "aarch64") | ("windows", "x86_64")
+    );
+    for id in ["codex", "claude-code"] {
+        let caps = invoke(&host, "capabilities", id, true);
+        assert_eq!(caps["os"], platform.0);
+        assert_eq!(caps["arch"], platform.1);
+        assert_eq!(
+            caps["operations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|op| op == "install"),
+            supported
+        );
+        let recipe = providers::get(id).unwrap().recipe.unwrap().first_install;
+        assert_eq!(recipe.is_some(), supported);
+        if platform.0 == "macos" && supported {
+            use agent_cli_maintenance::recipe::InstallerKind;
+            let installer = recipe.unwrap();
+            let expected = if id == "codex" {
+                InstallerKind::Shell
+            } else {
+                InstallerKind::Bash
+            };
+            assert_eq!(installer.kind, expected);
+            assert!(installer.url.ends_with(".sh"));
+        }
+    }
+}
+
+#[test]
 fn check_reports_independent_facts_without_launching_maintenance() {
     for (agent, id) in [("codex", "codex"), ("claude", "claude-code")] {
         let temp = tempfile::tempdir().unwrap();
