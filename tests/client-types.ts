@@ -40,7 +40,7 @@ async function consume() {
   }
   const installed = await run('install', 'codex', {
     timeouts: { installMs: 1_800_000, downloadStallMs: 60_000, totalMs: 1_860_000 },
-    onProgress(event) { event.transfer?.exit_code?.toFixed(); event.bootstrap_bytes?.toFixed(); event.transfer?.received_bytes.toFixed(); event.transfer?.total_bytes?.toFixed(); },
+    onProgress(event) { event.step?.toUpperCase(); event.transfer?.exit_code?.toFixed(); event.bootstrap_bytes?.toFixed(); event.transfer?.received_bytes.toFixed(); event.transfer?.total_bytes?.toFixed(); },
   });
   if (installed.kind === 'error') installed.error.install_diagnostic?.exit_code?.toFixed();
   // @ts-expect-error payload stall timeouts apply only to install

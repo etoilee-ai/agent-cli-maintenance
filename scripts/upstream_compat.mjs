@@ -96,9 +96,20 @@ export async function compatibility({ recipe, binary, scratch, execute = run, fe
   function call(context, operation, args = [], expectedStatus = 0) {
     assert.notEqual(operation, 'login', 'Upstream checks must never initiate sign-in');
     const result = execute(binary, [operation, recipe.id, ...args], { env: context.env, cwd: context.home, expectedStatus });
-    if (operation === 'install' && process.platform === 'darwin' && execute === run) {
+    if (operation === 'install' && execute === run) {
       const events = result.stderr.trim().split(/\r?\n/).map(line => JSON.parse(line));
-      const completed = events.find(e => e.transfer?.state === 'completed')?.transfer;
+      assert.deepEqual(events.filter(e => !e.transfer).map(e => [e.phase, e.step]), [
+        ['downloading', 'download_bootstrap'], ['downloading', 'verify_bootstrap'],
+        ['installing', 'run_installer'], ['verifying', 'verify_installation'],
+        ['verifying', 'check_authentication'],
+      ]);
+      const transfers = events.filter(e => e.transfer);
+      if (process.platform !== 'darwin') {
+        assert.equal(transfers.length, 0);
+        return JSON.parse(result.stdout);
+      }
+      assert.ok(transfers.every(e => e.phase === 'installing' && e.step === 'download_payload'));
+      const completed = transfers.find(e => e.transfer.state === 'completed')?.transfer;
       assert.ok(completed?.received_bytes > 0, 'Missing measured payload from native installation');
       if (completed.total_bytes != null) assert.equal(completed.total_bytes, completed.received_bytes);
       assert.equal(events.at(-1).phase, 'verifying');

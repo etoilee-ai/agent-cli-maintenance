@@ -190,9 +190,8 @@ impl Observer {
                 self.last = Some(transfer);
                 if prior != Some(transfer) {
                     progress(ProgressEvent {
-                        phase: CliInstallPhase::Installing,
-                        bootstrap_bytes: None,
                         transfer: Some(transfer),
+                        ..event(InstallStep::DownloadPayload)
                     });
                 }
             }
@@ -383,6 +382,12 @@ mod tests {
                 )
                 .await
                 .unwrap_err();
+            assert!(
+                events
+                    .iter()
+                    .all(|event| event.step == Some(InstallStep::DownloadPayload)
+                        && event.phase == CliInstallPhase::Installing)
+            );
             let event = events.last().unwrap().transfer.unwrap();
             assert_eq!(event.exit_code, Some(60));
             let response =

@@ -1146,6 +1146,17 @@
         "phase": {
           "$ref": "#/$defs/ProgressPhase"
         },
+        "step": {
+          "description": "Observed installer activity within an existing coarse phase.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InstallStep"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "transfer": {
           "description": "Measured separately for each observed payload download.",
           "anyOf": [

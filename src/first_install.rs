@@ -25,6 +25,37 @@ pub(crate) fn observable(recipe: CliFirstInstall) -> bool {
 const TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_SCRIPT: usize = 256 * 1024;
 
+fn event(step: InstallStep) -> ProgressEvent<CliInstallPhase> {
+    let phase = match step {
+        InstallStep::DownloadBootstrap | InstallStep::VerifyBootstrap => {
+            CliInstallPhase::Downloading
+        }
+        InstallStep::RunInstaller | InstallStep::DownloadPayload => CliInstallPhase::Installing,
+        InstallStep::VerifyInstallation | InstallStep::CheckAuthentication => {
+            CliInstallPhase::Verifying
+        }
+    };
+    ProgressEvent {
+        phase,
+        step: Some(step),
+        bootstrap_bytes: None,
+        transfer: None,
+    }
+}
+
+// All three phase-only APIs keep the same number and order of callbacks.
+pub(crate) fn phases(
+    mut progress: impl FnMut(CliInstallPhase),
+) -> impl FnMut(ProgressEvent<CliInstallPhase>) {
+    let mut last = None;
+    move |event| {
+        if last != Some(event.phase) {
+            last = Some(event.phase);
+            progress(event.phase);
+        }
+    }
+}
+
 /// Install on explicit request. With `interruptible: true`, Tokio signal dispositions
 /// remain changed after return, including errors; see the crate-level Signal ownership guide.
 pub fn install(
@@ -32,16 +63,12 @@ pub fn install(
     target: Target<'_>,
     requirements: &Requirements,
     interruptible: bool,
-    mut progress: impl FnMut(CliInstallPhase),
+    progress: impl FnMut(CliInstallPhase),
 ) -> Result<Install, Error> {
-    install_with_progress(host, target, requirements, interruptible, |event| {
-        if event.transfer.is_none() {
-            progress(event.phase)
-        }
-    })
+    install_with_progress(host, target, requirements, interruptible, phases(progress))
 }
 
-/// Like [`install`], including signal ownership, with verified bootstrap size when available.
+/// Like [`install`], including signal ownership, with observed substeps and optional transfer data.
 pub fn install_with_progress(
     host: &HostEnv,
     target: Target<'_>,
@@ -72,13 +99,16 @@ impl Maintenance<'_> {
         requirements: &Requirements,
         shutdown: &Arc<Shutdown>,
         stopping: watch::Receiver<bool>,
-        mut progress: impl FnMut(CliInstallPhase),
+        progress: impl FnMut(CliInstallPhase),
     ) -> Result<Install, Error> {
-        self.install_inner(target, requirements, shutdown, stopping, false, |event| {
-            if event.transfer.is_none() {
-                progress(event.phase)
-            }
-        })
+        self.install_inner(
+            target,
+            requirements,
+            shutdown,
+            stopping,
+            false,
+            phases(progress),
+        )
     }
 
     pub(crate) fn install_inner(
@@ -168,11 +198,7 @@ impl Maintenance<'_> {
                 }
             })?;
         }
-        progress(ProgressEvent {
-            phase: CliInstallPhase::Verifying,
-            transfer: None,
-            bootstrap_bytes: None,
-        });
+        progress(event(InstallStep::VerifyInstallation));
         let verification_error = |error: Error| {
             error
                 .at_stage(crate::Stage::Verify)
@@ -190,14 +216,19 @@ impl Maintenance<'_> {
         selection
             .confirm_version_target(self.host, target, &after.installation.executable)
             .map_err(verification_error)?;
+        progress(event(InstallStep::CheckAuthentication));
+        let auth_error = |error: Error| {
+            error
+                .at_stage(crate::Stage::Authentication)
+                .install_step(InstallStep::CheckAuthentication)
+        };
+        // The host may cancel or replace its selection inside the callback.
+        control.check().map_err(auth_error)?;
+        selection.recheck(self.host, target).map_err(auth_error)?;
         let authentication =
             match selection.status_blocking(self.host, target, shutdown, stopping, interruptible) {
                 Err(Error::TimedOut) => CliAuthentication::Unknown,
-                result => result.map_err(|error| {
-                    error
-                        .at_stage(crate::Stage::Authentication)
-                        .install_step(InstallStep::CheckAuthentication)
-                })?,
+                result => result.map_err(auth_error)?,
             };
         Ok(Install {
             after,
@@ -220,11 +251,7 @@ async fn run(
         InstallerKind::Shell | InstallerKind::Bash => "install.sh",
         InstallerKind::PowerShell => "install.ps1",
     });
-    progress(ProgressEvent {
-        phase: CliInstallPhase::Downloading,
-        transfer: None,
-        bootstrap_bytes: None,
-    });
+    progress(event(InstallStep::DownloadBootstrap));
     command(
         InstallStep::DownloadBootstrap,
         host,
@@ -251,12 +278,18 @@ async fn install_verified(
     deadline: tokio::time::Instant,
     progress: &mut impl FnMut(ProgressEvent<CliInstallPhase>),
 ) -> Result<(), Error> {
+    progress(event(InstallStep::VerifyBootstrap));
+    crate::operation::Control {
+        shutdown: shutdown.clone(),
+        stopping: stopping.clone(),
+    }
+    .check()
+    .map_err(|e| e.install_step(InstallStep::VerifyBootstrap))?;
     let length = verify_script(script, recipe.sha256)
         .map_err(|e| e.install_step(InstallStep::VerifyBootstrap))?;
     progress(ProgressEvent {
-        phase: CliInstallPhase::Installing,
-        transfer: None,
         bootstrap_bytes: Some(length),
+        ..event(InstallStep::RunInstaller)
     });
     let installer = commands::installer(host, recipe, script)
         .map_err(|e| e.install_step(InstallStep::RunInstaller))?;

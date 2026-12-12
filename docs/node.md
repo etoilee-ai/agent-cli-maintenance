@@ -32,8 +32,8 @@ Use `timeouts` to extend the [native phase budgets](protocol.md#native-timeouts)
 ```js
 const installed = await run('install', 'codex', {
   timeouts: { installMs: 1_800_000, totalMs: 1_860_000 },
-  onProgress({ phase, bootstrap_bytes, transfer }) {
-    console.log(phase);
+  onProgress({ phase, step, bootstrap_bytes, transfer }) {
+    console.log(step ?? phase);
     if (bootstrap_bytes != null) console.log('Verified bootstrap bytes', bootstrap_bytes);
     if (transfer?.state === 'active') {
       const { id, received_bytes, total_bytes } = transfer;

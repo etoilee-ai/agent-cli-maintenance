@@ -19,7 +19,7 @@ esac
             echo '{"action":"install"}' ;;
           'install codex --minimum 1.0.0 --total-timeout-ms 500 --cleanup-timeout-ms 300 --install-timeout-ms 400 --download-stall-timeout-ms 200 --cancel-stdin')
             echo '{"phase":"installing","bootstrap_bytes":7}' >&2
-            echo '{"phase":"installing","transfer":{"id":1,"state":"active","received_bytes":32}}' >&2
+            echo '{"phase":"installing","step":"download_payload","transfer":{"id":1,"state":"active","received_bytes":32}}' >&2
             echo '{"after":{"channel_status":"unknown","installation":{"executable":"/bin/codex","resolved":"/bin/codex","version":"1.1.0"}},"authentication":"required"}' ;;
           'auth-status codex --search-dir /a b --remembered-launcher /a b/codex --expect-target key --cancel-stdin')
             echo '{"authentication":"authenticated"}' ;;
@@ -41,7 +41,9 @@ esac
             sink.yield($0)
         }
         sink.finish()
-        let transfers = await events.compactMap { $0.transfer }.reduce(into: []) { $0.append($1) }
+        let samples = await events.reduce(into: [ProgressEvent]()) { $0.append($1) }
+        #expect(samples.map(\.step) == [nil, .downloadPayload])
+        let transfers = samples.compactMap(\.transfer)
         #expect(transfers.count == 1)
         #expect(transfers.first?.receivedBytes == 32)
         #expect(transfers.first?.totalBytes == nil)
