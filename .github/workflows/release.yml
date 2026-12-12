@@ -231,7 +231,7 @@ jobs:
           tar -xOzf "swift-tools/agent-cli-maintenance-$target.tar.gz" agent-cli-maintenance | cmp - "$tool"
           bash examples/swift-app/build.sh swift-tools "$version" "$GITHUB_SHA" "$digest" "$(uname -m)" "$RUNNER_TEMP/Swift Host.app"
           MAINTENANCE_EMBEDDED_TOOL="$RUNNER_TEMP/Swift Host.app/Contents/Helpers/agent-cli-maintenance" \
-            swift test --filter embeddedToolResolution -Xswiftc -warnings-as-errors
+            swift test -c release --filter embeddedToolResolution -Xswiftc -warnings-as-errors
       - name: Exercise the Swift host against the installed macOS executable
         if: runner.os == 'macOS' && matrix.node == '24'
         run: |

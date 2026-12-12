@@ -105,6 +105,8 @@ if let choice = inventory.value.candidates.first(where: { $0.probe.status == .ok
 }
 ```
 
+For frequent `resolve` calls, [opt in to preflight reuse](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/swift#reuse-preflight-for-frequent-resolution) with `preflightPolicy: .reuseForResolve`. The default is `.always`. Each call still resolves the launcher.
+
 Choose and persist launchers in the app. Use the same environment and search directories throughout. The [Swift example](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/swift) covers confirmed updates, host-owned login, errors and cancellation.
 
 The client checks protocol v2 and decodes extensible wire values. Run `swift test` to test the transport and `node scripts/generate-swift.mjs` after changing the generated protocol schema.

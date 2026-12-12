@@ -100,6 +100,12 @@ extension MaintenanceClient {
         if let minimum = requirements.minimum { args += ["--minimum", minimum] }
         if let channel = requirements.channelVersion { args += ["--channel-version", channel] }
         let budgets = try timeouts.arguments(for: op, probing: probe)
+        if op == .resolve, let resolvePreflight {
+            let tool = try await resolvePreflight.prepare(self, for: selection.provider)
+            let result = try await request(T.self, args + budgets, progress: progress)
+            try tool.validate(executable)
+            return result
+        }
         let caps = try await capabilities(selection.provider)
         guard caps.operations.contains(op), budgets.isEmpty || caps.nativeTimeouts == true,
               timeouts.downloadStall == nil || caps.downloadStallTimeout == true

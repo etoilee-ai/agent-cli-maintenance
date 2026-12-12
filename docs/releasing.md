@@ -55,8 +55,9 @@ The pack job takes the exact macOS helpers used for npm. The `swift-tools` artif
 contains two thin tar.gz archives, `SHA256SUMS` and `manifest.json`. The manifest
 records the version, Git revision, protocol version and SHA-256 of each archive and
 executable. Both Mac CI jobs compare the helper to the npm installation, verify its
-version, build and sign a minimal app and exercise the bundled tool. The signed helper test reports 40 warm guarded resolutions per path
-(full Swift client and direct transport) without timing thresholds. A manual run
+version, build and sign a minimal app and exercise the bundled tool. The signed helper test uses a release build of the Swift SDK.
+It alternates 40 warm guarded resolutions per public policy (`always` and `reuseForResolve`),
+reports p50 and p95 without timing thresholds, then checks for a shadowed and a missing launcher. A manual run
 with the default inputs rehearses this without publication.
 
 After registry verification, a tag-only job with repository contents write permission
