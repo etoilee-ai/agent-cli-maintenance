@@ -37,7 +37,7 @@ impl Selection {
         require_launcher(remembered, launcher.as_deref())?;
         let launcher = launcher.ok_or_else(|| Error::Message("CLI executable not found".into()))?;
         let identity = file_identity(&launcher)?;
-        let entry = crate::cli_update_plan::npm_entry(&launcher, target.cli.program, recipe)
+        let entry = crate::launch::entry(&launcher, target)
             .as_deref()
             .map(file_identity)
             .transpose()?;

@@ -350,6 +350,17 @@ fn missing_npm_script_is_a_broken_launcher_but_a_custom_cmd_is_not() {
         crate::launch::resolve(&host, target, None).unwrap().problem,
         Some(crate::LaunchProblem::BrokenLauncher)
     );
+    std::fs::write(
+        &shim,
+        r#""%~dp0\node_modules\@openai\codex\bin\codex.js" %*"#,
+    )
+    .unwrap();
+    let node = shim.with_file_name("node.exe");
+    write_fixture_executable(&node, "node");
+    let facts = crate::launch::resolve(&host, target, None).unwrap();
+    assert_eq!(facts.problem, None);
+    assert_eq!(facts.node, Some(node));
+    assert_eq!(facts.method, None);
     std::fs::write(shim, "@echo off").unwrap();
     assert_eq!(
         crate::launch::resolve(&host, target, None).unwrap().problem,

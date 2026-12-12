@@ -126,7 +126,7 @@ fn native_npm_entry(directory: &Path, cli: &AgentCli) -> Option<PathBuf> {
 fn orphaned_npm_shim(directory: &Path, cli: &AgentCli) -> Option<PathBuf> {
     let package = cli.native_npm_package?;
     let path = directory.join(format!("{}.cmd", cli.program));
-    npm_shim_reference(&path, package)
+    npm_shim_reference(&path, package).map(|_| path)
 }
 
 pub(crate) fn npm_shim_reference(path: &Path, package: &str) -> Option<PathBuf> {
@@ -140,16 +140,26 @@ pub(crate) fn npm_shim_reference(path: &Path, package: &str) -> Option<PathBuf> 
         .take(16 * 1024)
         .read_to_string(&mut text)
         .ok()?;
-    let shim = text.to_ascii_lowercase().replace('\\', "/");
-    let package = package.to_ascii_lowercase();
-    ["%dp0%", "%~dp0"]
-        .iter()
-        .any(|base| {
-            ["", "/"].iter().any(|separator| {
-                shim.contains(&format!("{base}{separator}node_modules/{package}/"))
-            })
-        })
-        .then(|| path.to_owned())
+    let normalized = text.replace('\\', "/");
+    let folded = normalized.to_ascii_lowercase();
+    let root = format!("node_modules/{}/", package.to_ascii_lowercase());
+    for prefix in ["%dp0%/", "%~dp0/", "%~dp0", "%dp0%"] {
+        if let Some(start) = folded.find(&format!("{prefix}{root}")) {
+            let reference = &normalized[start + prefix.len()..];
+            let relative = if normalized[..start].ends_with('"') {
+                Path::new(reference.split_once('"')?.0)
+            } else {
+                Path::new(reference.split_ascii_whitespace().next()?)
+            };
+            if relative
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+            {
+                return Some(path.parent()?.join(relative));
+            }
+        }
+    }
+    None
 }
 
 mod broken_link;

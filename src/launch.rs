@@ -87,6 +87,23 @@ pub(crate) fn npm_node_identity(
         .transpose()
 }
 
+/// A reference can explain a launch even when it is insufficient evidence to
+/// authorize an npm update. Keep the package ownership test in cli_update_plan.
+pub(crate) fn entry(launcher: &Path, target: Target<'_>) -> Option<PathBuf> {
+    let recipe = target.recipe?;
+    if let Some(entry) = crate::cli_update_plan::npm_entry(launcher, target.cli.program, recipe) {
+        return Some(entry);
+    }
+    if cfg!(windows)
+        && launcher
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd"))
+    {
+        return cli::npm_shim_reference(launcher, recipe.npm_package);
+    }
+    None
+}
+
 pub(crate) fn resolve(
     host: &HostEnv,
     target: Target<'_>,
@@ -126,18 +143,8 @@ pub(crate) fn resolve(
         facts.problem = Some(LaunchProblem::NotExecutable);
         return Ok(facts);
     }
-    let entry = target.recipe.and_then(|recipe| {
-        crate::cli_update_plan::npm_entry(&launcher, target.cli.program, recipe)
-    });
-    if cfg!(windows)
-        && launcher
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("cmd"))
-        && entry.is_none()
-        && target
-            .recipe
-            .is_some_and(|recipe| cli::npm_shim_reference(&launcher, recipe.npm_package).is_some())
-    {
+    let entry = entry(&launcher, target);
+    if entry.as_ref().is_some_and(|path| !path.is_file()) {
         facts.problem = Some(LaunchProblem::BrokenLauncher);
         return Ok(facts);
     }
