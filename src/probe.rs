@@ -106,7 +106,7 @@ fn output<'a>(
         } else {
             VERSION_TIMEOUT
         };
-        let timeout = crate::options::budget(timeout, |t| t.probe);
+        let timeout = crate::options::probe(timeout);
         let read = tokio::time::timeout(timeout, async {
             let mut bytes = Vec::new();
             stdout.read_to_end(&mut bytes).await?;

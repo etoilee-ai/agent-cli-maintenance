@@ -153,6 +153,8 @@ pub struct Capabilities {
     pub bundled: bool,
     pub operations: Vec<Operation>,
     pub interactive_login: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native_timeouts: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -167,12 +169,35 @@ pub struct Check {
     pub probe: Option<crate::CliProbeError>,
 }
 
+/// Overrides in positive whole milliseconds. Omitted phases keep their defaults.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct TimeoutOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub probe_ms: Option<std::num::NonZeroU32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authentication_ms: Option<std::num::NonZeroU32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_ms: Option<std::num::NonZeroU32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install_ms: Option<std::num::NonZeroU32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_ms: Option<std::num::NonZeroU32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cleanup_ms: Option<std::num::NonZeroU32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_ms: Option<std::num::NonZeroU32>,
+}
+
 /// Caller policy is explicit; missing requirements impose no version floor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CommandRequest {
     pub operation: Operation,
     pub agent: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeouts: Option<TimeoutOptions>,
     #[serde(default)]
     pub minimum: Option<Version>,
     #[serde(default)]
@@ -286,8 +311,12 @@ pub enum ProgressPhase {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct ProgressEvent {
-    pub phase: ProgressPhase,
+#[cfg_attr(feature = "schema", schemars(rename = "ProgressEvent"))]
+pub struct ProgressEvent<P = ProgressPhase> {
+    pub phase: P,
+    /// Verified bootstrap script length at the transition to installing. Payload size is unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bootstrap_bytes: Option<u64>,
 }
 
 /// Schema inventory; CLI responses retain their existing untagged wire shapes.

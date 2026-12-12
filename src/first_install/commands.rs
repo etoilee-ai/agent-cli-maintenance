@@ -75,8 +75,7 @@ pub(super) fn download(
                 "--proto",
                 "=https",
                 "--tlsv1.2",
-                "--max-time",
-                "120",
+                // The owned download and installer share the native install deadline.
                 "--max-filesize",
                 "262144",
                 "--output",

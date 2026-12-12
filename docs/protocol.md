@@ -8,6 +8,8 @@ Every normal return writes one JSON object and newline to stdout. Exit 0 means t
 
 ## Operations and results
 
+Operations that run children also accept [native timeouts](#native-timeouts).
+
 | Operation | Options | Result |
 | --- | --- | --- |
 | `capabilities` | None | Protocol version, provider, build OS and architecture, packaging and supported operations. |
@@ -126,9 +128,29 @@ Authentication commands intentionally do not return raw provider output. Install
 
 On Unix, independently terminating an authentication child with any signal returns `failed`; `shutdown` is reserved for actual host or operation cancellation. A signal-killed probe is not a successful status read and cannot be reported as `required` or `unknown` with exit 0. A completed authentication result remains valid if a signal arrives only after the work completes.
 
+## Native timeouts
+
+Check `capabilities.native_timeouts` before using these optional protocol 2 flags with an independently bundled executable. A missing field means support is unknown. Each value is a positive decimal integer in milliseconds, up to 4294967295. Unsupported combinations, duplicates and out-of-range values fail at the request stage.
+
+| Flag | Node `timeouts` key | Applies to | Default |
+| --- | --- | --- | --- |
+| `--probe-timeout-ms` | `probeMs` | Each version probe in inspect, verify, check, install-plan, install and update | 3000, or 10000 for Windows .cmd and Windows stdin-controlled operations |
+| `--authentication-timeout-ms` | `authenticationMs` | Status in auth-status, check, install and login | 10000 |
+| `--install-timeout-ms` | `installMs` | Bootstrap download and upstream installer together | 300000 |
+| `--update-timeout-ms` | `updateMs` | Update steps together | 180000 |
+| `--login-timeout-ms` | `loginMs` | Login command | 300000 |
+| `--total-timeout-ms` | `totalMs` | All of the above operations, including probes and callbacks | Unset |
+| `--cleanup-timeout-ms` | `cleanupMs` | Cleanup of each owned process tree | 5000 |
+
+After consent, a slow connection might call for `agent-cli-maintenance install codex --install-timeout-ms 1800000 --total-timeout-ms 1860000`. This allows up to 30 minutes for the download and installer, with a 31-minute ceiling on cooperative work including verification. The native deadline now also controls curl in place of its separate 120-second cap. The upstream installer may impose its own limits.
+
+A total budget caps each remaining phase. Increasing it alone leaves phase limits unchanged. Synchronous callbacks must return cooperatively. Cleanup has an independent allowance even after timeout or cancellation. Wait for the final response, and handle `shutdown` with `reason: "unconfirmed"` before allowing conflicting work.
+
 ## Progress and cancellation
 
 During updates, stderr carries newline-delimited `{"phase":"inspect"}`, `{"phase":"update"}` and `{"phase":"verify"}` events. Installation uses `downloading`, `installing` and `verifying`. Events indicate progress, not success. Terminal login may also stream the provider's plain text directly to the terminal, so stderr is not universally a JSON-only channel.
+
+For a first install, `downloading` covers only the bootstrap script. After SHA-256 verification the event may be `{"phase":"installing","bootstrap_bytes":12345}`. This is the measured length of that script. The upstream installer owns the payload transfer and installation. Render both phases as indeterminate and never infer a payload total, percentage or completion from the script length. An already installed CLI can go straight to `verifying`.
 
 Unix SIGINT and SIGTERM cancel owned work and produce a `shutdown` response after cleanup when confirmation succeeds. Windows console Ctrl-C supports cancellation; forced termination is not graceful. A timeout is bounded process ownership, not transactional rollback. See [the ownership design](design.md).
 

@@ -29,8 +29,27 @@ impl Default for Timeouts {
         }
     }
 }
+impl From<crate::TimeoutOptions> for Timeouts {
+    fn from(options: crate::TimeoutOptions) -> Self {
+        let millis = |value: std::num::NonZeroU32| Duration::from_millis(value.get().into());
+        let defaults = Self::default();
+        Self {
+            probe: options.probe_ms.map_or(defaults.probe, millis),
+            authentication: options
+                .authentication_ms
+                .map_or(defaults.authentication, millis),
+            update: options.update_ms.map_or(defaults.update, millis),
+            install: options.install_ms.map_or(defaults.install, millis),
+            login: options.login_ms.map_or(defaults.login, millis),
+            cleanup: options.cleanup_ms.map_or(defaults.cleanup, millis),
+            total: options.total_ms.map(millis),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Context {
+    use_launcher_probe_default: bool,
     timeouts: Timeouts,
     deadline: Option<Instant>,
 }
@@ -44,8 +63,26 @@ impl Drop for Scope {
     }
 }
 
+/// Apply CLI overrides to a synchronous operation on this thread, preserving launcher-specific
+/// probe defaults. MaintenanceClient operations set their own scope from OperationOptions.
+pub fn with_timeouts<T>(
+    overrides: crate::TimeoutOptions,
+    run: impl FnOnce() -> Result<T, crate::Error>,
+) -> Result<T, crate::Error> {
+    let use_launcher_probe_default = overrides.probe_ms.is_none();
+    scoped(&overrides.into(), use_launcher_probe_default, run)
+}
+
 pub(crate) fn scope<T>(
     timeouts: &Timeouts,
+    run: impl FnOnce() -> Result<T, crate::Error>,
+) -> Result<T, crate::Error> {
+    scoped(timeouts, false, run)
+}
+
+fn scoped<T>(
+    timeouts: &Timeouts,
+    use_launcher_probe_default: bool,
     run: impl FnOnce() -> Result<T, crate::Error>,
 ) -> Result<T, crate::Error> {
     for duration in [
@@ -73,6 +110,7 @@ pub(crate) fn scope<T>(
     let _scope = Scope(CURRENT.with(|slot| {
         slot.replace(Some(Context {
             timeouts: timeouts.clone(),
+            use_launcher_probe_default,
             deadline,
         }))
     }));
@@ -107,6 +145,17 @@ pub(crate) fn budget(default: Duration, select: impl FnOnce(&Timeouts) -> Durati
             })
         }
     })
+}
+pub(crate) fn probe(default: Duration) -> Duration {
+    if CURRENT.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|c| c.use_launcher_probe_default)
+    }) {
+        remaining(default)
+    } else {
+        budget(default, |t| t.probe)
+    }
 }
 pub(crate) fn remaining(default: Duration) -> Duration {
     budget(default, |_| default)

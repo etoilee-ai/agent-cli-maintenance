@@ -7,7 +7,7 @@ use crate::{CliAuthentication, CliInstallAction, CliInstallPhase, HostEnv, shutd
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
-use crate::{Error, Install, Installation, Maintenance, Requirements, Target};
+use crate::{Error, Install, Installation, Maintenance, ProgressEvent, Requirements, Target};
 
 pub(crate) mod commands;
 
@@ -21,7 +21,20 @@ pub fn install(
     target: Target<'_>,
     requirements: &Requirements,
     interruptible: bool,
-    progress: impl FnMut(CliInstallPhase),
+    mut progress: impl FnMut(CliInstallPhase),
+) -> Result<Install, Error> {
+    install_with_progress(host, target, requirements, interruptible, |event| {
+        progress(event.phase)
+    })
+}
+
+/// Like [`install`], including signal ownership, with verified bootstrap size when available.
+pub fn install_with_progress(
+    host: &HostEnv,
+    target: Target<'_>,
+    requirements: &Requirements,
+    interruptible: bool,
+    progress: impl FnMut(ProgressEvent<CliInstallPhase>),
 ) -> Result<Install, Error> {
     crate::interrupt::scope(interruptible, || {
         let mut maintenance = Maintenance::acquire(host)?;
@@ -46,19 +59,21 @@ impl Maintenance<'_> {
         requirements: &Requirements,
         shutdown: &Arc<Shutdown>,
         stopping: watch::Receiver<bool>,
-        progress: impl FnMut(CliInstallPhase),
+        mut progress: impl FnMut(CliInstallPhase),
     ) -> Result<Install, Error> {
-        self.install_inner(target, requirements, shutdown, stopping, false, progress)
+        self.install_inner(target, requirements, shutdown, stopping, false, |event| {
+            progress(event.phase)
+        })
     }
 
-    fn install_inner(
+    pub(crate) fn install_inner(
         &mut self,
         target: Target<'_>,
         requirements: &Requirements,
         shutdown: &Arc<Shutdown>,
         stopping: watch::Receiver<bool>,
         interruptible: bool,
-        mut progress: impl FnMut(CliInstallPhase),
+        mut progress: impl FnMut(ProgressEvent<CliInstallPhase>),
     ) -> Result<Install, Error> {
         let interrupted = std::cell::Cell::new(None);
         let control = crate::operation::Control {
@@ -109,7 +124,14 @@ impl Maintenance<'_> {
                 if interruptible {
                     let mut interrupt = crate::interrupt::Interrupt::new(true)?;
                     let (cancel, receiver) = watch::channel(false);
-                    let work = run(&host, recipe, shutdown, receiver, &mut progress);
+                    let work = run(
+                        &host,
+                        recipe,
+                        shutdown,
+                        receiver,
+                        &mut progress,
+                        commands::download,
+                    );
                     tokio::pin!(work);
                     tokio::select! {
                         result = &mut work => result,
@@ -119,11 +141,22 @@ impl Maintenance<'_> {
                         }
                     }
                 } else {
-                    run(&host, recipe, shutdown, stopping.clone(), &mut progress).await
+                    run(
+                        &host,
+                        recipe,
+                        shutdown,
+                        stopping.clone(),
+                        &mut progress,
+                        commands::download,
+                    )
+                    .await
                 }
             })?;
         }
-        progress(CliInstallPhase::Verifying);
+        progress(ProgressEvent {
+            phase: CliInstallPhase::Verifying,
+            bootstrap_bytes: None,
+        });
         control
             .check()
             .map_err(|error| error.at_stage(crate::Stage::Verify))?;
@@ -156,7 +189,8 @@ async fn run(
     recipe: CliFirstInstall,
     shutdown: &Arc<Shutdown>,
     stopping: watch::Receiver<bool>,
-    progress: &mut impl FnMut(CliInstallPhase),
+    progress: &mut impl FnMut(ProgressEvent<CliInstallPhase>),
+    download: impl FnOnce(&HostEnv, CliFirstInstall, &Path) -> Result<Installation, Error>,
 ) -> Result<(), Error> {
     let deadline = tokio::time::Instant::now() + crate::options::budget(TIMEOUT, |t| t.install);
     let directory = tempfile::tempdir()?;
@@ -164,10 +198,13 @@ async fn run(
         InstallerKind::Shell | InstallerKind::Bash => "install.sh",
         InstallerKind::PowerShell => "install.ps1",
     });
-    progress(CliInstallPhase::Downloading);
+    progress(ProgressEvent {
+        phase: CliInstallPhase::Downloading,
+        bootstrap_bytes: None,
+    });
     command(
         host,
-        commands::download(host, recipe, &script)?,
+        download(host, recipe, &script)?,
         shutdown,
         stopping.clone(),
         deadline.saturating_duration_since(tokio::time::Instant::now()),
@@ -187,10 +224,13 @@ async fn install_verified(
     shutdown: &Arc<Shutdown>,
     stopping: watch::Receiver<bool>,
     deadline: tokio::time::Instant,
-    progress: &mut impl FnMut(CliInstallPhase),
+    progress: &mut impl FnMut(ProgressEvent<CliInstallPhase>),
 ) -> Result<(), Error> {
-    verify_script(script, recipe.sha256)?;
-    progress(CliInstallPhase::Installing);
+    let length = verify_script(script, recipe.sha256)?;
+    progress(ProgressEvent {
+        phase: CliInstallPhase::Installing,
+        bootstrap_bytes: Some(length),
+    });
     command(
         host,
         commands::installer(host, recipe, script)?,
@@ -202,16 +242,16 @@ async fn install_verified(
     Ok(())
 }
 
-fn verify_script(script: &Path, expected: &str) -> Result<(), Error> {
+fn verify_script(script: &Path, expected: &str) -> Result<u64, Error> {
     if std::fs::metadata(script)?.len() > MAX_SCRIPT as u64 {
         return Err(Error::Integrity);
     }
     let bytes = std::fs::read(script)?;
-    let actual = format!("{:x}", Sha256::digest(bytes));
+    let actual = format!("{:x}", Sha256::digest(&bytes));
     if actual != expected {
         return Err(Error::Integrity);
     }
-    Ok(())
+    Ok(bytes.len() as u64)
 }
 
 async fn command(

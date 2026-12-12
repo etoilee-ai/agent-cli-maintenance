@@ -68,6 +68,9 @@
         "interactive_login": {
           "type": "boolean"
         },
+        "native_timeouts": {
+          "type": "boolean"
+        },
         "operations": {
           "type": "array",
           "items": {
@@ -466,6 +469,16 @@
           "items": {
             "type": "string"
           }
+        },
+        "timeouts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TimeoutOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -754,6 +767,15 @@
     "ProgressEvent": {
       "type": "object",
       "properties": {
+        "bootstrap_bytes": {
+          "description": "Verified bootstrap script length at the transition to installing. Payload size is unknown.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
         "phase": {
           "$ref": "#/$defs/ProgressPhase"
         }
@@ -815,6 +837,69 @@
         "login",
         "cleanup"
       ]
+    },
+    "TimeoutOptions": {
+      "description": "Overrides in positive whole milliseconds. Omitted phases keep their defaults.",
+      "type": "object",
+      "properties": {
+        "authentication_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        },
+        "cleanup_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        },
+        "install_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        },
+        "login_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        },
+        "probe_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        },
+        "total_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        },
+        "update_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
     },
     "Update": {
       "type": "object",
