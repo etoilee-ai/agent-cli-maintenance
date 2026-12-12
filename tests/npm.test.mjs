@@ -20,11 +20,26 @@ test('npm exposes exactly the library-owned command', () => {
   assert.deepEqual(manifest.bin, { 'agent-cli-maintenance': './npm/cli.mjs' });
 });
 
+test('English and Chinese READMEs link to each other and share examples and references', () => {
+  const read = file => readFileSync(join(root, file), 'utf8').replaceAll('\r\n', '\n');
+  const english = read('README.md');
+  const chinese = read('README.zh-CN.md');
+  assert.ok(english.split('## ')[0].includes('[简体中文](README.zh-CN.md)'));
+  assert.ok(chinese.split('## ')[0].includes('[English](README.md)'));
+
+  // Cargo compiles the English Rust snippet. Keep all runnable blocks identical in translation.
+  const blocks = text => text.match(/```[^\n]+\n[\s\S]*?```/g);
+  assert.deepEqual(blocks(chinese), blocks(english));
+  const references = text => Array.from(text.matchAll(/\]\(([^)]+)\)/g), match => match[1])
+    .filter(link => !['README.md', 'README.zh-CN.md'].includes(link)).sort();
+  assert.deepEqual(references(chinese), references(english));
+});
+
 test('shipped documentation has valid local links, JSON and JavaScript examples', () => {
-  for (const file of ['README.md', 'CONTRIBUTING.md', 'SECURITY.md', 'CHANGELOG.md',
+  for (const file of ['README.md', 'README.zh-CN.md', 'CONTRIBUTING.md', 'SECURITY.md', 'CHANGELOG.md',
     'docs/node.md', 'docs/rust.md', 'docs/protocol.md', 'docs/design.md', 'docs/releasing.md', 'docs/examples.md']) {
     const path = join(root, file);
-    const content = readFileSync(path, 'utf8');
+    const content = readFileSync(path, 'utf8').replaceAll('\r\n', '\n');
     for (const [, link] of content.matchAll(/\]\(([^)]+)\)/g)) {
       if (link.includes('://') || link.startsWith('#')) continue;
       assert.ok(existsSync(resolve(dirname(path), link.split('#')[0])), `${file}: ${link}`);

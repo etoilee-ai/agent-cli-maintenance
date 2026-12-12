@@ -1,5 +1,7 @@
 # Agent CLI Maintenance
 
+**English** · [简体中文](README.zh-CN.md)
+
 **Update the copy of Codex CLI or Claude Code that your app actually launches.** Find its path and version, review an update plan, then check what your app will run next.
 
 [crates.io](https://crates.io/crates/agent-cli-maintenance) · [npm](https://www.npmjs.com/package/@etoilee-ai/agent-cli-maintenance) · [Desktop example](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/desktop) · [Releases](https://github.com/etoilee-ai/agent-cli-maintenance/releases) · [MIT](LICENSE)
@@ -49,7 +51,7 @@ The JSON response includes the executable, resolved path and version. Use `AGENT
 cargo add agent-cli-maintenance
 ```
 
-```rust
+```rust no_run
 use agent_cli_maintenance::{MaintenanceClient, OperationOptions, providers};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

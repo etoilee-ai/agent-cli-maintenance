@@ -4,6 +4,12 @@
 //! calling them directly from an async task can panic when entering a nested Tokio runtime.
 //! Embedded operations should not opt into process-wide signal handlers.
 #![doc = include_str!("../docs/rust.md")]
+
+// Compile the shared quick start without adding a second introduction to the API docs.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}
+
 mod authentication;
 pub use authentication::{
     auth_status, auth_status_interruptible, auth_status_with_shutdown, login, login_interruptible,
