@@ -65,6 +65,7 @@ pub(crate) fn collect(
         return Err(Error::Busy);
     }
     let mut check = Check {
+        application_owner: None,
         launch,
         verification: None,
         authentication: None,
@@ -144,5 +145,6 @@ pub(crate) fn collect(
     selection.recheck(host, target)?;
     check.can_update = plan.installation.plan.automatic && plan.target_key.is_some();
     check.manual_reason = plan.installation.plan.reason;
+    check.application_owner = plan.application_owner;
     Ok(check)
 }

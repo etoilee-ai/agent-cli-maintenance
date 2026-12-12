@@ -61,6 +61,11 @@ pub(crate) fn collect(
             )?
         };
         candidates.push(Candidate {
+            application_owner: if launch.problem.is_none() {
+                crate::app_bundle::owner(target, Some(&executable))
+            } else {
+                None
+            },
             launch,
             search_dir: path.search_dir,
             sources: path.sources,

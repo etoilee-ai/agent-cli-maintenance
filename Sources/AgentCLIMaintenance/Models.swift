@@ -1,11 +1,25 @@
 // Generated from the Rust schema by scripts/generate-swift.mjs. Do not edit.
 
+public struct ApplicationMaintenance: RawRepresentable, Decodable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let parentApplication = Self(rawValue: "parent_application")
+}
+
+public struct ApplicationOwner: Decodable, Sendable {
+    public let bundleId: String
+    public let bundlePath: String
+    public let maintenance: ApplicationMaintenance
+    public let name: String
+}
+
 public struct Authentication: Decodable, Sendable {
     public let authentication: CliAuthentication
 }
 
 public struct Candidate: Decodable, Sendable {
     public let aliases: [String]
+    public let applicationOwner: ApplicationOwner?
     public let launch: LaunchInfo
     public let probe: CandidateProbe
     public let requiresPin: Bool
@@ -71,6 +85,7 @@ public struct ChannelStatus: RawRepresentable, Decodable, Hashable, Sendable {
 
 public struct Check: Decodable, Sendable {
     public let action: CliInstallAction
+    public let applicationOwner: ApplicationOwner?
     public let authentication: CliAuthentication?
     public let canUpdate: Bool
     public let launch: LaunchInfo
@@ -401,6 +416,7 @@ public struct Update: Decodable, Sendable {
 }
 
 public struct UpdatePlan: Decodable, Sendable {
+    public let applicationOwner: ApplicationOwner?
     public let args: [String]
     public let executable: String?
     public let method: CliUpdateMethod?

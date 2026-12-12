@@ -54,6 +54,19 @@ impl Selection {
         } else {
             vec![]
         };
+        #[cfg(target_os = "macos")]
+        let payloads = if target.cli == crate::providers::CODEX.cli
+            && let Some(inner) = crate::app_bundle::payload(&identity.0)
+        {
+            let id = file_identity(&inner).map_err(|source| Error::BrokenLauncher {
+                launcher: launcher.clone(),
+                entry: inner.clone(),
+                source,
+            })?;
+            vec![(inner, Some(id))]
+        } else {
+            payloads
+        };
         let node =
             crate::launch::node_identity(host, &launcher, entry.as_ref().map(|id| id.0.as_path()))?;
         let native = crate::cli_update_plan::native_launcher(host, &launcher, target);
