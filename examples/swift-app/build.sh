@@ -20,7 +20,7 @@ helper="$app/Contents/Helpers/agent-cli-maintenance"
 python3 scripts/swift_tools.py embed "$assets" --version "$version" --revision "$revision" \
     --manifest-sha256 "$digest" --arch "$arch" --output "$helper"
 for binary in "$helper" "$app/Contents/MacOS/EmbeddedDemo"; do
-    lipo -verify_arch "$arch" "$binary"
+    lipo "$binary" -verify_arch "$arch"
 done
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
