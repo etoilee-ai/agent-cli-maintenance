@@ -63,6 +63,8 @@ func demo() throws -> Never {
   guard let path = args.popFirst(), path.hasPrefix("/"),
     let agent = args.popFirst(), !agent.hasPrefix("-")
   else { throw Failure(error: "usage") }
+  var externalLogin = false
+  var loginTimeout: Int?
   var update = false
   var firstWorking = false
   var search = [String]()
@@ -70,6 +72,12 @@ func demo() throws -> Never {
   var remembered = [String]()
   while let argument = args.popFirst() {
     switch argument {
+    case "--external-login" where !externalLogin: externalLogin = true
+    case "--login-timeout-ms" where loginTimeout == nil:
+      guard let value = args.popFirst(), let ms = Int(value), (1...86400000).contains(ms) else {
+        throw Failure(error: "usage")
+      }
+      loginTimeout = ms
     case "--update" where !update: update = true
     case "--first-working" where !firstWorking: firstWorking = true
     case "--minimum", "--remembered-launcher", "--search-dir":
@@ -85,6 +93,9 @@ func demo() throws -> Never {
       }
     default: throw Failure(error: "usage")
     }
+  }
+  if externalLogin ? (update || firstWorking || !requirements.isEmpty) : loginTimeout != nil {
+    throw Failure(error: "usage")
   }
   let cancellation = Cancellation()
   let signals = [SIGINT, SIGTERM].map { number -> DispatchSourceSignal in
@@ -102,6 +113,12 @@ func demo() throws -> Never {
     throw Failure(error: "incompatible_protocol")
   }
   let supported = try client.run(Capabilities.self, ["capabilities", agent]).value.operations
+  if externalLogin {
+    guard supported.contains("login-plan"), supported.contains("auth-status") else {
+      throw Failure(error: "unsupported")
+    }
+    try client.externalLogin(agent, search: search, remembered: remembered, timeout: loginTimeout ?? 300000)
+  }
   let needed = update ? ["check", "plan", "update"] : ["check"]
   guard needed.allSatisfy(supported.contains) else { throw Failure(error: "unsupported") }
   if firstWorking {

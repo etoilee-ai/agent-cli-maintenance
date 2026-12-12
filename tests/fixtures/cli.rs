@@ -110,6 +110,12 @@ fn main() {
         if mode == "hold-login" {
             hold(&home);
         }
+        if mode == "move-release" {
+            let program = env::current_exe().unwrap();
+            fs::rename(program.with_file_name("replacement"), program).unwrap();
+            fs::write(home.join("authorized"), "ready").unwrap();
+            return;
+        }
         let mut log = fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -120,6 +126,23 @@ fn main() {
         eprintln!("private-marker");
         if mode == "login-fails" {
             process::exit(1);
+        }
+        if mode == "no-credentials" {
+            return;
+        }
+        if mode == "login-environment" {
+            assert_eq!(
+                env::current_dir().unwrap().canonicalize().unwrap(),
+                home.canonicalize().unwrap()
+            );
+            assert_eq!(env::var_os("USERPROFILE").unwrap(), home.as_os_str());
+            let dirs: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap()).collect();
+            assert_eq!(dirs[0], env::current_exe().unwrap().parent().unwrap());
+            assert_eq!(dirs[1], home.join(".local/bin"));
+            assert_eq!(dirs[2], home.join("shadow"));
+            assert_eq!(dirs[3], home.join(".local/bin"));
+            assert_eq!(dirs[4], home.join(".local/bin"));
+            fs::write(home.join("env-ok"), "ok").unwrap();
         }
         fs::write(home.join("authorized"), "ready").unwrap();
     } else if args == ["update"] {

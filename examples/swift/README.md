@@ -26,6 +26,24 @@ On first use only, pass `--first-working` to opt into probing all discovered ins
 
 The second line uses example paths. The demo forwards the search order through planning, the confirmed bound update and reinspection. A missing saved launcher stops the operation.
 
+## Host-owned login
+
+Use the library's managed `login` when its built-in interaction works for the app. To try an external browser-based flow with a trusted CLI and a tool advertising `login-plan` and `auth-status`, run one of these commands:
+
+```sh
+/tmp/maintenance-demo "$tool" codex --external-login
+/tmp/maintenance-demo "$tool" claude-code --external-login --login-timeout-ms 180000 \
+  --search-dir "$HOME/.local/bin" --remembered-launcher "$HOME/.local/bin/claude"
+```
+
+This mode runs separately from installation selection, minimum-version checks and updates. It can start a real sign-in after you enter `yes`. Use the fixture test below for a local simulation.
+
+- `Login.swift` requests a [login plan](../../docs/protocol.md#host-owned-login). It skips authenticated installations and declines to run uncertain or unavailable ones. Replace the confirmation prompt and phase messages with app UI. After approval the host checks the saved launcher and login key again, then proceeds only if sign-in is still required.
+- `LoginCommand.swift` executes the plan with literal arguments and the specified working directory and PATH. It redirects all three standard streams to the null device. The official CLI must be able to open a browser and finish without input. If a link or code is needed, cancel and offer terminal login. Product-specific interaction belongs in this host layer. Keep links, codes and raw output out of logs.
+- The host owns the new process group. Ctrl-C, SIGTERM or the child timeout (default 300000 ms, range 1 to 86400000 ms) triggers cleanup. The example reaps the leader and checks the group for up to five seconds. Independently detached processes such as browsers are outside its control. Stop on `shutdown` with `unconfirmed` and investigate before retrying.
+- After normal cleanup the host rechecks authentication on the **same** target even if the command failed. Only `authenticated` confirms login. Declining returns the original `required` status with exit 0. A completed attempt that still needs login returns exit 1. A changed selection invalidates the plan.
+- Keep the same environment and serialize maintenance in the host. The library cannot hold its cross-process lock across external execution. The last status check and process creation are separate operations. Use managed login if you need lock coverage.
+
 ## Embed
 
 1. At build time copy the matching native file into the app bundle, preserving its executable bit. Use a trusted absolute URL from the bundle. The app owns signing, entitlements and distribution.
