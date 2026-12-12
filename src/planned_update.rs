@@ -45,6 +45,11 @@ fn binding(host: &HostEnv, target: Target<'_>, installation: &Installation) -> O
         .ok()?;
     let selected = file_identity(launcher).ok()?;
     let node = crate::launch::node_identity(host, launcher, package_entry.as_deref()).ok()?;
+    let npm_node = if method == CliUpdateMethod::Npm {
+        crate::launch::npm_node_identity(host, manager, launcher).ok()?
+    } else {
+        None
+    };
     let identified = manager::identify(manager, method, host)?;
     let resolved_program = identified.path();
     if method == CliUpdateMethod::Native && resolved_program != selected.0 {
@@ -74,6 +79,9 @@ fn binding(host: &HostEnv, target: Target<'_>, installation: &Installation) -> O
         NativePath(launcher),
         identity_key(&selected),
         node.as_ref()
+            .map(|(path, id)| (NativePath(path), identity_key(id))),
+        npm_node
+            .as_ref()
             .map(|(path, id)| (NativePath(path), identity_key(id))),
         package.as_ref().map(identity_key),
         payload_keys,

@@ -304,3 +304,55 @@ fn resolve_prefers_the_launchers_node_and_binds_it_to_the_reviewed_plan() {
         Err(crate::Error::TargetChanged)
     ));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_fallback_npm_binds_its_own_node_even_when_the_cli_uses_a_different_one() {
+    let (_temp, host, target, entry) = installation();
+    let bin = host.home.join("node with 'quotes'/bin");
+    std::fs::remove_file(bin.join("npm")).unwrap();
+    std::fs::write(&entry, "#!/usr/bin/env node\n").unwrap();
+    std::os::unix::fs::symlink(entry, bin.join("codex")).unwrap();
+    let first = host.home.join("first");
+    let second = host.home.join("second");
+    for dir in [&first, &second] {
+        std::fs::create_dir(dir).unwrap();
+        write_fixture_executable(dir.join("node"), "runtime");
+    }
+    write_fixture_executable(second.join("npm"), "#!/usr/bin/env node\n");
+    let host = cli::with_search_dirs(host, &[bin, first.clone(), second.clone()]).unwrap();
+    assert_eq!(
+        crate::launch::resolve(&host, target, None).unwrap().node,
+        Some(first.join("node"))
+    );
+    let key = crate::plan_update(&host, target).target_key.unwrap();
+    std::fs::rename(second.join("node"), second.join("old")).unwrap();
+    write_fixture_executable(second.join("node"), "new");
+    assert!(matches!(
+        crate::planned_update::matching(&host, target, &key),
+        Err(crate::Error::TargetChanged)
+    ));
+}
+
+#[cfg(windows)]
+#[test]
+fn missing_npm_script_is_a_broken_launcher_but_a_custom_cmd_is_not() {
+    let (_temp, host, target, _entry) = installation();
+    let bin = host.home.join("node with 'quotes'");
+    let shim = bin.join("codex.cmd");
+    let host = cli::with_search_dirs(host, &[bin]).unwrap();
+    std::fs::write(
+        &shim,
+        r#""%dp0%\node.exe" "%dp0%\node_modules\@openai\codex\gone.js" %*"#,
+    )
+    .unwrap();
+    assert_eq!(
+        crate::launch::resolve(&host, target, None).unwrap().problem,
+        Some(crate::LaunchProblem::BrokenLauncher)
+    );
+    std::fs::write(shim, "@echo off").unwrap();
+    assert_eq!(
+        crate::launch::resolve(&host, target, None).unwrap().problem,
+        None
+    );
+}

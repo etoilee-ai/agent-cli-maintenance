@@ -91,6 +91,7 @@ if (result.kind === 'error') {
 
 | 命令 | 用途 |
 | --- | --- |
+| `resolve` | 不运行 CLI，查看启动路径、运行时依赖和结构化的问题原因。 |
 | `inspect` | 查看选中的路径、解析后的实际路径、更新方式和版本。 |
 | `plan` / `update` | 预览更新计划。用户授权后，通过 `--expect-target KEY` 将更新绑定到已确认的目标。 |
 | `verify` | 使用原始环境重新查找并验证 CLI。可按需传入 `--minimum VERSION` 和 `--channel-version VERSION`。 |

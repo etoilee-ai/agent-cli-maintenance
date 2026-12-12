@@ -124,14 +124,18 @@ fn native_npm_entry(directory: &Path, cli: &AgentCli) -> Option<PathBuf> {
 // A shim alone can survive an npm uninstall or an interrupted update. Only use it as
 // repair evidence when it refers to this provider's package relative to the launcher.
 fn orphaned_npm_shim(directory: &Path, cli: &AgentCli) -> Option<PathBuf> {
-    use std::io::Read;
     let package = cli.native_npm_package?;
     let path = directory.join(format!("{}.cmd", cli.program));
+    npm_shim_reference(&path, package)
+}
+
+pub(crate) fn npm_shim_reference(path: &Path, package: &str) -> Option<PathBuf> {
+    use std::io::Read;
     if !path.is_file() {
         return None;
     }
     let mut text = String::new();
-    std::fs::File::open(&path)
+    std::fs::File::open(path)
         .ok()?
         .take(16 * 1024)
         .read_to_string(&mut text)
@@ -145,7 +149,7 @@ fn orphaned_npm_shim(directory: &Path, cli: &AgentCli) -> Option<PathBuf> {
                 shim.contains(&format!("{base}{separator}node_modules/{package}/"))
             })
         })
-        .then_some(path)
+        .then(|| path.to_owned())
 }
 
 mod broken_link;
@@ -193,6 +197,26 @@ pub fn search_dirs(host: &HostEnv) -> Vec<PathBuf> {
         dirs.extend(versions);
     }
     dirs
+}
+
+/// Prepend absolute host-supplied directories for discovery and child processes.
+/// Reuse the resulting host for planning, execution and subsequent verification.
+pub fn with_search_dirs(mut host: HostEnv, dirs: &[PathBuf]) -> Result<HostEnv, crate::Error> {
+    if dirs.is_empty() {
+        return Ok(host);
+    }
+    if dirs.iter().any(|dir| !dir.is_absolute()) {
+        return Err(crate::Error::Message(
+            "search directories must be absolute".into(),
+        ));
+    }
+    let original = host
+        .var_os("PATH")
+        .into_iter()
+        .flat_map(std::env::split_paths);
+    let path = std::env::join_paths(dirs.iter().cloned().chain(original))?;
+    host.vars.insert("PATH".into(), path);
+    Ok(host)
 }
 
 #[cfg(test)]
@@ -310,24 +334,4 @@ mod path_tests {
         );
         assert_eq!(find(&host, &paths, &cli), Some(hidden));
     }
-}
-
-/// Prepend absolute host-supplied directories for discovery and child processes.
-/// Reuse the resulting host for planning, execution and subsequent verification.
-pub fn with_search_dirs(mut host: HostEnv, dirs: &[PathBuf]) -> Result<HostEnv, crate::Error> {
-    if dirs.is_empty() {
-        return Ok(host);
-    }
-    if dirs.iter().any(|dir| !dir.is_absolute()) {
-        return Err(crate::Error::Message(
-            "search directories must be absolute".into(),
-        ));
-    }
-    let original = host
-        .var_os("PATH")
-        .into_iter()
-        .flat_map(std::env::split_paths);
-    let path = std::env::join_paths(dirs.iter().cloned().chain(original))?;
-    host.vars.insert("PATH".into(), path);
-    Ok(host)
 }

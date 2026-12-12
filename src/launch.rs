@@ -69,6 +69,24 @@ pub(crate) fn node_identity(
         .transpose()
 }
 
+/// npm can come from another prefix. Its own Node can differ from the provider's.
+/// On Windows npm.cmd explicitly prefers a neighboring node.exe over PATH.
+pub(crate) fn npm_node_identity(
+    host: &HostEnv,
+    manager: &Path,
+    launcher: &Path,
+) -> Result<Option<(PathBuf, FileIdentity)>, Error> {
+    let mut dirs = child_dirs(host, manager, Some(launcher));
+    if cfg!(windows)
+        && let Some(parent) = manager.parent()
+    {
+        dirs.insert(0, parent.to_owned());
+    }
+    find_node(&dirs)
+        .map(|path| Ok((path.clone(), file_identity(&path)?)))
+        .transpose()
+}
+
 pub(crate) fn resolve(
     host: &HostEnv,
     target: Target<'_>,
@@ -111,6 +129,18 @@ pub(crate) fn resolve(
     let entry = target.recipe.and_then(|recipe| {
         crate::cli_update_plan::npm_entry(&launcher, target.cli.program, recipe)
     });
+    if cfg!(windows)
+        && launcher
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("cmd"))
+        && entry.is_none()
+        && target
+            .recipe
+            .is_some_and(|recipe| cli::npm_shim_reference(&launcher, recipe.npm_package).is_some())
+    {
+        facts.problem = Some(LaunchProblem::BrokenLauncher);
+        return Ok(facts);
+    }
     facts
         .path_prepend
         .extend(launcher.parent().map(Path::to_owned));
