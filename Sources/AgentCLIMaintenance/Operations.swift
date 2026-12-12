@@ -89,7 +89,7 @@ extension MaintenanceClient {
             guard launcher.hasPrefix("/") else { throw MaintenanceError.invalidRequest }
             if op != .update {
                 guard [.check, .resolve, .plan, .login, .authStatus, .loginPlan].contains(op)
-                else { throw MaintenanceError.invalidRequest }
+                else { throw MaintenanceError.unsupportedRememberedLauncher(op) }
                 args += ["--remembered-launcher", launcher]
             }
         }

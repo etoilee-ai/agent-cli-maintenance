@@ -64,10 +64,23 @@ esac
             _ = try await client.loginPlan(Selection(.codex))
             Issue.record("Expected missing capability")
         } catch MaintenanceError.unsupported(.loginPlan) {}
+        let saved = Selection(.codex, rememberedLauncher: "/bin/codex")
         do {
-            _ = try await client.install(Selection(.codex, rememberedLauncher: "/bin/codex"))
+            _ = try await client.install(saved)
             Issue.record("Never drop a saved launcher to install")
-        } catch MaintenanceError.invalidRequest {}
+        } catch MaintenanceError.unsupportedRememberedLauncher(.install) {}
+        do {
+            _ = try await client.installPlan(saved)
+            Issue.record("Unexpected unguarded install plan")
+        } catch MaintenanceError.unsupportedRememberedLauncher(.installPlan) {}
+        do {
+            _ = try await client.inspect(saved)
+            Issue.record("Unexpected unguarded inspection")
+        } catch MaintenanceError.unsupportedRememberedLauncher(.inspect) {}
+        do {
+            _ = try await client.verify(saved)
+            Issue.record("Unexpected unguarded verification")
+        } catch MaintenanceError.unsupportedRememberedLauncher(.verify) {}
         do {
             _ = try await client.discover(.codex, timeouts: .init(probe: 100))
             Issue.record("No probing was requested")
