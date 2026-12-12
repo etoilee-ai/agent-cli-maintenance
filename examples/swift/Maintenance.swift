@@ -53,6 +53,19 @@ final class Cancellation: @unchecked Sendable {
   private let queue = DispatchQueue(label: "demo.cancel")
   private var active: FileHandle?
   private var stopped = false
+  private var external = false
+
+  var isCancelled: Bool { queue.sync { stopped } }
+
+  // Keep the host alive on signals until the external process group is reaped.
+  func withExternalChild(_ body: () throws -> Void) throws {
+    try queue.sync {
+      guard !stopped else { throw Failure(error: "shutdown", reason: "stopping") }
+      external = true
+    }
+    defer { queue.sync { external = false } }
+    try body()
+  }
 
   func attach(_ pipe: FileHandle) throws {
     try queue.sync {
@@ -70,8 +83,9 @@ final class Cancellation: @unchecked Sendable {
 
   func cancel() -> Bool {
     queue.sync {
-      guard !stopped else { return active != nil }
+      guard !stopped else { return active != nil || external }
       stopped = true
+      if external { return true }
       guard let active else { return false }
       try? active.write(contentsOf: Data("cancel\n".utf8))
       return true

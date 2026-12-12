@@ -4,7 +4,7 @@ The [independent desktop host](https://github.com/etoilee-ai/agent-cli-maintenan
 
 These command-line hosts demonstrate integration through the public APIs:
 
-- [Swift caller](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/swift) uses Foundation and the bundled executable. It checks a remembered launcher, confirms a bound update, reports progress, supports cooperative cancellation and reinspects the next launch. See its own build instructions for macOS.
+- [Swift caller](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/swift) uses Foundation and the bundled executable. It checks a remembered launcher, confirms a bound update, reports progress, supports cooperative cancellation and reinspects the next launch. Its optional `--external-login` mode runs a confirmed [host-owned login](protocol.md#host-owned-login) and checks the same CLI before and after execution. See its build instructions for macOS.
 - [Rust caller](https://github.com/etoilee-ai/agent-cli-maintenance/blob/main/examples/maintenance.rs): `MaintenanceClient`, blocking-pool work, typed requirements, target binding, cancellation and application shutdown.
 - [Node caller](https://github.com/etoilee-ai/agent-cli-maintenance/blob/main/npm/examples/maintenance.mjs): the asynchronous `/client` API, progress, `AbortController`, structured native results and transport failures.
 

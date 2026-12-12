@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import select
 import shutil
 import signal
 import subprocess
@@ -24,7 +25,7 @@ with tempfile.TemporaryDirectory() as directory:
     binary = home / "Bundled tool"
     shutil.copy2(Path(sys.argv[1]).resolve(), binary)
     subprocess.run(["swiftc", "-warnings-as-errors", "-module-cache-path", home / "cache",
-                    "examples/swift/Maintenance.swift", "examples/swift/main.swift",
+                    *sorted(Path("examples/swift").glob("*.swift")),
                     "-o", demo], check=True)
     fixture = home / "provider"
     subprocess.run(["rustc", "--edition=2024", "tests/fixtures/cli.rs", "-o", fixture], check=True)
@@ -104,4 +105,107 @@ with tempfile.TemporaryDirectory() as directory:
     assert result["launch"]["executable"] == saved
     assert 'progress "update"' in progress and 'progress "verify"' in progress
     assert (home / "updated").exists() and not (home / "logins").exists()
+    # Host-owned login, independent of the update path and of any live account.
+    login = ["claude-code", "--external-login", "--remembered-launcher", saved]
+    changed, _ = invoke(*login, answer="yes\n", code=1)
+    assert changed["error"] == "target_changed"
+    login += ["--search-dir", str(first)]
+    for flags in [["--update"], ["--first-working"], ["--login-timeout-ms", "0"]]:
+        assert invoke(*login, *flags, code=1)[0]["error"] == "usage"
+    assert invoke("codex", "--login-timeout-ms", "5", code=1)[0]["error"] == "usage"
+    declined, _ = invoke(*login, answer="no\n")
+    assert declined == {"authentication": "required"}
+    env["MAINTENANCE_FIXTURE_MODE"] = "unknown"
+    assert invoke(*login, answer="yes\n", code=1)[0]["error"] == "manual_login"
+    del env["MAINTENANCE_FIXTURE_MODE"]
+    assert not (home / "logins").exists()
+
+    # Another client finished sign-in while consent was pending. Skip the child.
+    with subprocess.Popen([demo, binary, *login], env=env, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+        assert select.select([child.stderr], [], [], 15)[0]
+        assert "Type yes" in child.stderr.readline()
+        (home / "authorized").touch()
+        out, err = child.communicate(input="yes\n", timeout=15)
+        assert child.returncode == 0 and json.loads(out)["authentication"] == "authenticated", (out, err)
+        assert not (home / "logins").exists()
+        (home / "authorized").unlink()
+
+    # Replace a release behind the same launcher during consent. Even the
+    # replacement's status command must not execute under the old approval.
+    with subprocess.Popen([demo, binary, *login], env=env, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+        assert select.select([child.stderr], [], [], 15)[0]
+        assert "Type yes" in child.stderr.readline()
+        replacement = release / "replacement"
+        replacement.write_text('#!/bin/sh\necho ran > "$HOME/unapproved"\n')
+        replacement.chmod(0o755)
+        replacement.replace(release / "fixture")
+        out, err = child.communicate(input="yes\n", timeout=15)
+        assert child.returncode == 1 and json.loads(out)["error"] == "target_changed", (out, err)
+        assert not (home / "unapproved").exists()
+        shutil.copy2(fixture, release / "fixture")
+
+    # The command succeeded but moved its own release. Never credit the new copy.
+    (release / "fixture").write_text("""#!/bin/sh
+if [ "$2" = "status" ]; then
+  echo '{"loggedIn":false}'
+  exit 1
+fi
+/bin/mv "$0" "$0.previous"
+/bin/cp "$HOME/provider" "$0"
+echo ok > "$HOME/authorized"
+""")
+    changed, _ = invoke(*login, answer="yes\n", code=1)
+    assert changed["error"] == "target_changed" and (home / "authorized").exists()
+    (home / "authorized").unlink()
+    shutil.copy2(fixture, release / "fixture")
+
+    for reason in ["stopping", "timeout"]:
+        # The previous update also used this fixture and its readiness marker.
+        (home / "tree-ready").unlink(missing_ok=True)
+        env["MAINTENANCE_FIXTURE_MODE"] = "hold-login"
+        if reason == "stopping":
+            with subprocess.Popen([demo, binary, *login], env=env, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+                child.stdin.write("yes\n")
+                child.stdin.flush()
+                deadline = time.monotonic() + 15
+                while not (home / "tree-ready").exists():
+                    assert child.poll() is None and time.monotonic() < deadline, "no login child"
+                    time.sleep(0.02)
+                child.send_signal(signal.SIGINT)
+                out, err = child.communicate(timeout=15)
+                assert child.returncode == 1 and json.loads(out) == {
+                    "error": "shutdown", "reason": "stopping"}, (out, err)
+        else:
+            failure, _ = invoke(*login, "--login-timeout-ms", "1500", answer="yes\n", code=1)
+            assert failure == {"error": "timeout"}, failure
+        assert (home / "tree-ready").exists()
+        for name in ["helper-pid", "updater-pid"]:
+            try:
+                os.kill(int((home / name).read_text()), 0)
+            except ProcessLookupError:
+                continue
+            raise AssertionError(f"{name} survived {reason}")
+
+    for mode in ["login-fails", "no-credentials"]:
+        env["MAINTENANCE_FIXTURE_MODE"] = mode
+        status, log = invoke(*login, answer="yes\n", code=1)
+        assert status == {"authentication": "required"} and "Verifying" in log
+    env["MAINTENANCE_FIXTURE_MODE"] = "login-environment"
+    status, log = invoke(*login, answer="yes\n")
+    assert (home / "env-ok").exists()
+    assert status == {"authentication": "authenticated"} and "login-v1-" not in log
+    del env["MAINTENANCE_FIXTURE_MODE"]
+    status, log = invoke(*login, answer="yes\n")
+    assert status == {"authentication": "authenticated"} and "Type yes" not in log
+    assert (home / "logins").read_text() == "attempt\n" * 3
+    (home / "authorized").unlink()
+    env["MAINTENANCE_FIXTURE_AGENT"] = "codex"
+    custom = home / "pinned codex"
+    shutil.copy2(fixture, custom)
+    env["AGENT_CLI_CODEX_PATH"] = str(custom)
+    assert invoke("codex", "--external-login", answer="yes\n")[0] == {"authentication": "authenticated"}
+    assert (home / "logins").read_text() == "attempt\n" * 4
     print("Swift host passed with both isolated providers")
