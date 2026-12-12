@@ -3,3 +3,5 @@
 /native/
 /*.tgz
 /examples/desktop/target/
+.build/
+.swiftpm/
