@@ -43,6 +43,11 @@ func report<T: Encodable>(_ value: T, code: Int32) -> Never {
   exit(2)
 }
 
+func reportNative(_ json: Data, code: Int32) -> Never {
+  FileHandle.standardOutput.write(json)
+  exit(code)
+}
+
 func demo() throws -> Never {
   var args = CommandLine.arguments.dropFirst()
   guard let path = args.popFirst(), path.hasPrefix("/"),
@@ -85,11 +90,12 @@ func demo() throws -> Never {
   let needed = update ? ["check", "plan", "update"] : ["check"]
   guard needed.allSatisfy(supported.contains) else { throw Failure(error: "unsupported") }
   let check = ["check", agent] + requirements
-  let status = try client.run(Check.self, check + remembered).value
-  guard update else { report(status, code: 0) }
+  let initial = try client.run(Check.self, check + remembered)
+  let status = initial.value
+  guard update else { reportNative(initial.json, code: 0) }
   guard status.can_update, let launcher = status.launch.executable,
     let current = status.verification?.installation
-  else { report(status, code: 1) }
+  else { reportNative(initial.json, code: 1) }
 
   let guardArgs = ["--remembered-launcher", launcher]
   let plan = try client.run(Plan.self, ["plan", agent] + guardArgs).value
@@ -99,24 +105,29 @@ func demo() throws -> Never {
   show(
     "Update \(launcher.debugDescription) (\(current.version)) via \(plan.method ?? "unknown")? Type yes to confirm."
   )
-  guard readLine() == "yes" else { report(status, code: 0) }
+  guard readLine() == "yes" else { reportNative(initial.json, code: 0) }
   let result = try client.run(
     Update.self, ["update", agent, "--expect-target", key] + requirements)
   guard result.value.after.installation.executable == launcher else {
     throw Failure(error: "target_changed")
   }
-  let next = try client.run(Check.self, check + guardArgs).value
-  guard let verified = next.verification,
+  let next = try client.run(Check.self, check + guardArgs)
+  guard let verified = next.value.verification,
     verified.installation.version == result.value.after.installation.version
   else {
     throw Failure(error: "verification_failed")
   }
-  report(next, code: result.code)
+  reportNative(next.json, code: result.code)
 }
 
 signal(SIGPIPE, SIG_IGN)
 do {
   try demo()
+} catch let native as NativeFailure {
+  if native.failure.reason == "unconfirmed" {
+    show("Cleanup could not be confirmed. Do not retry automatically.")
+  }
+  reportNative(native.json, code: 1)
 } catch let failure as Failure {
   report(failure, code: 1)
 } catch {

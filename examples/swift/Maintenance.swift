@@ -79,13 +79,21 @@ final class Cancellation: @unchecked Sendable {
   }
 }
 
+// Retain the validated JSON alongside the subset decoded for host decisions.
+struct NativeFailure: Error {
+  let failure: Failure
+  let json: Data
+}
+
 struct Maintenance {
   let cancellation: Cancellation
   let binary: URL
   let environment: [String: String]
 
   // Blocking adapter. Use a worker queue in an app. The standalone demo owns signals.
-  func run<T: Decodable>(_ type: T.Type, _ args: [String]) throws -> (value: T, code: Int32) {
+  func run<T: Decodable>(_ type: T.Type, _ args: [String]) throws -> (
+    value: T, code: Int32, json: Data
+  ) {
     let process = Process()
     let input = Pipe()
     let output = Pipe()
@@ -118,12 +126,12 @@ struct Maintenance {
     let decoder = JSONDecoder()
     if let failure = try? decoder.decode(Failure.self, from: data) {
       guard code != 0 else { throw Failure(error: "transport_error") }
-      throw failure
+      throw NativeFailure(failure: failure, json: data)
     }
     // update can exit 1 with valid verification facts.
     guard code == 0 || (args.first == "update" && code == 1) else {
       throw Failure(error: "transport_error")
     }
-    return (try decoder.decode(type, from: data), code)
+    return (try decoder.decode(type, from: data), code, data)
   }
 }

@@ -35,6 +35,12 @@ with tempfile.TemporaryDirectory() as directory:
         path.mkdir(parents=True)
     env = {"HOME": str(home), "PATH": str(first), "MAINTENANCE_FIXTURE_AGENT": "codex"}
     shutil.copy2(fixture, first / "codex")
+    failure, _ = invoke("unknown", code=1)
+    assert failure["error"] == "failed" and "unknown adapter" in failure["detail"]
+    env["MAINTENANCE_FIXTURE_MODE"] = "invalid-version"
+    broken, _ = invoke("codex")
+    assert broken["probe"]["kind"] == "version_invalid"
+    del env["MAINTENANCE_FIXTURE_MODE"]
     codex, _ = invoke("codex")
     assert codex["authentication"] == "required" and codex["action"] == "ready"
     env["MAINTENANCE_FIXTURE_AGENT"] = "claude"
@@ -71,7 +77,9 @@ with tempfile.TemporaryDirectory() as directory:
                 time.sleep(0.02)
             child.send_signal(signal.SIGINT)
             out, err = child.communicate(timeout=15)
-            assert child.returncode == 1 and json.loads(out) == {"error": "shutdown", "reason": "stopping"}, (out, err)
+            cancelled = json.loads(out)
+            assert child.returncode == 1 and cancelled["error"] == "shutdown", (out, err)
+            assert cancelled["reason"] == "stopping" and cancelled["category"] == "cancellation"
         finally:
             if child.poll() is None:
                 child.kill()
