@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { accessSync, constants, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, constants, copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { bytes } from './http.mjs';
@@ -58,6 +58,30 @@ export function bootstrapCommand(recipe, script, baseline, env) {
   return [recipe.kind === 'bash' ? '/bin/bash' : '/bin/sh', [script, ...args]];
 }
 
+// Probe the approved script in a disposable CI home. Only numeric observations
+// leave the private directory. The installed binary is still verified below.
+function probeTransfer(program, args, options) {
+  const root = mkdtempSync(join(options.cwd, 'observe-'));
+  try {
+    const curl = join(root, 'curl');
+    copyFileSync(new URL('../src/first_install/curl-observer.sh', import.meta.url), curl);
+    chmodSync(curl, 0o700);
+    run(program, args, { ...options, env: { ...options.env, PATH: root + ':' + options.env.PATH } });
+    const attempts = readdirSync(root).filter(id => /^\d+$/.test(id));
+    const completed = attempts.filter(id => readFileSync(join(root, id, 'status'), 'utf8') === '0');
+    assert.ok(completed.length, 'No payload transfer observed in the reviewed script');
+    for (const id of completed) {
+      const size = Number(readFileSync(join(root, id, 'size'), 'utf8'));
+      assert.ok(Number.isSafeInteger(size) && size > 0);
+      const headers = readFileSync(join(root, id, 'headers'), 'latin1').trim().split(/\r?\n\r?\n/).at(-1);
+      const length = /^content-length:\s*(\d+)\s*$/im.exec(headers);
+      console.log('Observed payload bytes', size, 'response length', length ? Number(length[1]) : 'unknown');
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 export async function compatibility({ recipe, binary, scratch, execute = run, fetcher = fetch, baseEnv = process.env }) {
   const baseline = baselines[recipe.id];
   assert.ok(baseline, `Unsupported provider ${recipe.id}`);
@@ -101,7 +125,9 @@ export async function compatibility({ recipe, binary, scratch, execute = run, fe
   const script = join(older.home, recipe.kind === 'powershell' ? 'bootstrap.ps1' : 'bootstrap.sh');
   writeFileSync(script, content);
   const [program, args] = bootstrapCommand(recipe, script, baseline, older.env);
-  execute(program, args, { env: older.env, cwd: older.home });
+  const bootstrap = process.platform === 'darwin' && execute === run && process.env.GITHUB_ACTIONS === 'true'
+    ? probeTransfer : execute;
+  bootstrap(program, args, { env: older.env, cwd: older.home });
   const before = call(older, 'inspect');
   assert.equal(before.version, baseline);
   ownedPath(before.executable, older.home);
