@@ -39,7 +39,18 @@ impl Selection {
         let identity = file_identity(&launcher)?;
         let entry = crate::launch::entry(&launcher, target)
             .as_deref()
-            .map(file_identity)
+            .map(|script| {
+                file_identity(script).map_err(|error| {
+                    std::io::Error::new(
+                        error.kind(),
+                        format!(
+                            "launcher {} refers to an inaccessible package entry {} ({error})",
+                            launcher.display(),
+                            script.display()
+                        ),
+                    )
+                })
+            })
             .transpose()?;
         let path = entry.as_ref().map_or(&identity.0, |file| &file.0);
         let payloads = if path.ancestors().any(|p| p.ends_with(recipe.npm_package)) {

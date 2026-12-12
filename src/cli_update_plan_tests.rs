@@ -350,6 +350,12 @@ fn missing_npm_script_is_a_broken_launcher_but_a_custom_cmd_is_not() {
         crate::launch::resolve(&host, target, None).unwrap().problem,
         Some(crate::LaunchProblem::BrokenLauncher)
     );
+    let error = crate::inspect(&host, target).unwrap_err();
+    assert!(
+        matches!(error.root(), crate::Error::Io(e) if e.kind() == std::io::ErrorKind::NotFound)
+    );
+    assert!(error.to_string().contains("codex.cmd"));
+    assert!(error.to_string().contains("gone.js"));
     std::fs::write(
         &shim,
         r#""%~dp0\node_modules\@openai\codex\bin\codex.js" %*"#,
