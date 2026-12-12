@@ -22,7 +22,18 @@ export interface CommonRunOptions {
   cwd?: string;
   executable?: string;
 }
+/** Native positive millisecond budgets. Cleanup has its own allowance. */
+export type NativeTimeouts<K extends Operation> = {
+  totalMs?: number;
+  cleanupMs?: number;
+  probeMs?: K extends 'check' | 'verify' | 'inspect' | 'install-plan' | 'install' | 'update' ? number : never;
+  authenticationMs?: K extends 'check' | 'auth-status' | 'login' | 'install' ? number : never;
+  updateMs?: K extends 'update' ? number : never;
+  installMs?: K extends 'install' ? number : never;
+  loginMs?: K extends 'login' ? number : never;
+};
 export type RunOptions<K extends Operation = Operation> = CommonRunOptions &
+  (K extends 'capabilities' | 'resolve' | 'plan' ? { timeouts?: never } : { timeouts?: NativeTimeouts<K> }) &
   (K extends 'capabilities' ? { searchDirs?: never } : { searchDirs?: readonly string[] }) &
   (K extends 'check' | 'verify' | 'update' | 'install' | 'install-plan'
     ? { minimum?: string; channelVersion?: string }

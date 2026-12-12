@@ -7,6 +7,7 @@ export type Capabilities = {
   "arch": string;
   "bundled": boolean;
   "interactive_login": boolean;
+  "native_timeouts"?: boolean;
   "operations": Array<Operation>;
   "os": string;
   "protocol_version": number;
@@ -86,6 +87,7 @@ export type CommandRequest = {
   "operation": Operation;
   "remembered_launcher"?: string | null;
   "search_dirs"?: Array<string>;
+  "timeouts"?: (TimeoutOptions | null);
 };
 
 export type ErrorCategory = "invalid_input" | "environment" | "io" | "probe" | "execution" | "state" | "cancellation" | "timeout" | "verification";
@@ -140,6 +142,7 @@ export type Operation = "capabilities" | "check" | "resolve" | "inspect" | "plan
 export type Phase = "inspect" | "update" | "verify";
 
 export type ProgressEvent = {
+  "bootstrap_bytes"?: number | null;
   "phase": ProgressPhase;
 };
 
@@ -152,6 +155,16 @@ export type SemVer = string;
 export type ShutdownError = ("stopping" | "unconfirmed");
 
 export type Stage = "request" | "environment" | "discovery" | "inspect" | "update" | "install" | "verify" | "authentication" | "login" | "cleanup";
+
+export type TimeoutOptions = {
+  "authentication_ms"?: number | null;
+  "cleanup_ms"?: number | null;
+  "install_ms"?: number | null;
+  "login_ms"?: number | null;
+  "probe_ms"?: number | null;
+  "total_ms"?: number | null;
+  "update_ms"?: number | null;
+};
 
 export type Update = {
   "after": Verification;

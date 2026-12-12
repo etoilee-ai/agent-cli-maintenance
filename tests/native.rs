@@ -1598,3 +1598,58 @@ fn check_reports_independent_facts_without_launching_maintenance() {
         }
     }
 }
+
+#[test]
+fn json_budget_overrides_reach_both_signal_and_stdin_operations() {
+    for (agent, id) in [("codex", "codex"), ("claude", "claude-code")] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut host = host(temp.path(), agent);
+        assert_eq!(
+            invoke(&host, "capabilities", id, true)["native_timeouts"],
+            true
+        );
+        host.vars
+            .insert("MAINTENANCE_FIXTURE_MODE".into(), "hold-probe".into());
+        for cancel_stdin in [false, true] {
+            for (flag, total) in [("--probe-timeout-ms", false), ("--total-timeout-ms", true)] {
+                let mut cli = command(&host);
+                cli.args(["inspect", id, flag, "80", "--cleanup-timeout-ms", "5000"]);
+                if cancel_stdin {
+                    cli.arg("--cancel-stdin");
+                }
+                let output = cli.output().unwrap();
+                let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+                assert!(!output.status.success());
+                assert_eq!(value["category"], "timeout", "{value}");
+                if total {
+                    assert_eq!(value["error"], "timed_out", "{value}");
+                } else {
+                    assert_eq!(value["probe"]["kind"], "version_timeout", "{value}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn unsupported_or_malformed_budgets_are_request_errors() {
+    let temp = tempfile::tempdir().unwrap();
+    let host = host(temp.path(), "codex");
+    for args in [
+        vec!["--install-timeout-ms", "0"],
+        vec!["--install-timeout-ms", "-1"],
+        vec!["--total-timeout-ms", "4294967296"],
+        vec!["--cleanup-timeout-ms", "1.2"],
+        vec!["--update-timeout-ms", "30"],
+        vec!["--install-timeout-ms", "30", "--install-timeout-ms", "40"],
+    ] {
+        let output = command(&host)
+            .args(["install", "codex"])
+            .args(args)
+            .output()
+            .unwrap();
+        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(value["category"], "invalid_input", "{value}");
+        assert!(output.stderr.is_empty());
+    }
+}

@@ -30,7 +30,7 @@ pub use client::{
     Cancellation, ExecutionOptions, MaintenanceClient, OperationHandle, OperationOptions,
     PlannedUpdate,
 };
-pub use options::Timeouts;
+pub use options::{Timeouts, with_timeouts};
 mod runtime;
 mod selection;
 pub use agent_cli_contract::*;
@@ -58,7 +58,7 @@ use tokio::sync::watch;
 
 pub use cli_update_plan::plan;
 pub use cli_update_process::Outcome;
-pub use first_install::install;
+pub use first_install::{install, install_with_progress};
 pub use install_plan::{install_plan, install_plan_interruptible};
 pub use planned_update::plan_update;
 pub use probe::version_output;

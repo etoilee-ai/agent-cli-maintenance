@@ -255,14 +255,24 @@ impl MaintenanceClient {
         &self,
         target: Target<'_>,
         options: &OperationOptions,
-        progress: impl FnMut(CliInstallPhase),
+        mut progress: impl FnMut(CliInstallPhase),
+    ) -> Result<Install, Error> {
+        self.install_with_progress(target, options, |event| progress(event.phase))
+    }
+    /// Install with phase events and the size of the verified bootstrap, when downloaded.
+    pub fn install_with_progress(
+        &self,
+        target: Target<'_>,
+        options: &OperationOptions,
+        progress: impl FnMut(ProgressEvent<CliInstallPhase>),
     ) -> Result<Install, Error> {
         self.run(options, Stage::Install, |c| {
-            Maintenance::acquire(&self.host)?.install(
+            Maintenance::acquire(&self.host)?.install_inner(
                 target,
                 &options.requirements,
                 &c.shutdown,
                 c.stopping.clone(),
+                false,
                 progress,
             )
         })

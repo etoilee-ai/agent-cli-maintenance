@@ -25,7 +25,21 @@ A nonzero verification result can contain complete verification facts: check bot
 
 `timeoutMs` and `AbortSignal` send a cooperative `cancel` message over stdin on macOS and Windows. The promise waits for the native process to complete cleanup; the timeout is not a hard promise deadline. A pre-aborted signal prevents launch. An `executable` override must support the bundled executable’s stdin cancellation protocol. Native cleanup failure remains a structured `shutdown` error with `reason: unconfirmed`. Killing the Node host or forcibly terminating the native executable bypasses this handshake.
 
-`RunOptions<K>` restricts options to the selected operation. `minimum` and `channelVersion` are accepted by `verify`, `update`, `install` and `install-plan`; `expectedTarget` is accepted only by `update`. Version values must be complete SemVer strings, such as `1.2.3` or `1.2.3-beta.1`. JavaScript callers receive a `TypeError` for unsupported options or malformed versions before any process starts. The library supplies no version floor.
+Use `timeouts` to extend the [native phase budgets](protocol.md#native-timeouts). The separate wrapper timer `timeoutMs` can cancel earlier. For example, after the user confirms a first installation on a slow connection, the host can allow 30 minutes for the bootstrap and installer.
+
+```js
+const installed = await run('install', 'codex', {
+  timeouts: { installMs: 1_800_000, totalMs: 1_860_000 },
+  onProgress({ phase, bootstrap_bytes }) {
+    console.log(phase);
+    if (bootstrap_bytes != null) console.log('Verified bootstrap bytes', bootstrap_bytes);
+  },
+});
+```
+
+Keep the progress indicator indeterminate during the upstream payload transfer. Only the verified script length is available. Check the final result even after receiving `verifying`.
+
+`RunOptions<K>` restricts options to the selected operation. `minimum` and `channelVersion` are accepted by `check`, `verify`, `update`, `install` and `install-plan`; `expectedTarget` is accepted only by `update`. Version values must be complete SemVer strings, such as `1.2.3` or `1.2.3-beta.1`. JavaScript callers receive a `TypeError` for unsupported options or malformed versions before any process starts. The library supplies no version floor.
 
 For a desktop status view use `run('capabilities', 'codex')` to check operation support, then `run('check', 'codex', { env, rememberedLauncher: savedExecutable })`. Read [the combined facts](protocol.md#a-read-only-desktop-check) even if the requested version is unmet.
 

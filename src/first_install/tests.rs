@@ -369,3 +369,60 @@ fn install_plan_identifies_a_broken_search_entry_and_skips_unrelated_directories
             .contains(path.to_str().unwrap())
     );
 }
+
+#[test]
+fn delayed_bootstrap_and_payload_share_one_budget_and_only_report_verified_bytes() {
+    let (temp, host) = host();
+    let bytes = b"echo installed > \"$HOME/marker\"\n";
+    let mut trusted = recipe();
+    trusted.sha256 = Box::leak(format!("{:x}", Sha256::digest(bytes)).into_boxed_str());
+    let source = temp.path().join("fixture.sh");
+    std::fs::write(&source, bytes).unwrap();
+    let marker = temp.path().join("marker");
+    let runtime = crate::runtime::blocking().unwrap();
+    for (ms, delay, succeeds) in [(50, "30", false), (5000, "0.1", true)] {
+        let shutdown = Arc::default();
+        let (_cancel, stopping) = watch::channel(false);
+        let mut events = Vec::new();
+        let result = crate::with_timeouts(
+            crate::TimeoutOptions {
+                install_ms: std::num::NonZeroU32::new(ms),
+                ..Default::default()
+            },
+            || {
+                runtime.block_on(run(
+                    &host,
+                    trusted,
+                    &shutdown,
+                    stopping,
+                    &mut |e| events.push(serde_json::to_value(e).unwrap()),
+                    |_, _, path| {
+                        Ok(commands::local(
+                            Path::new("/bin/sh"),
+                            &[
+                                "-c",
+                                "sleep \"$1\" && cp \"$2\" \"$3\"",
+                                "fixture",
+                                delay,
+                                source.to_str().unwrap(),
+                                path.to_str().unwrap(),
+                            ],
+                        ))
+                    },
+                ))
+            },
+        );
+        assert_eq!(marker.exists(), succeeds);
+        assert_eq!(events[0], serde_json::json!({"phase":"downloading"}));
+        if succeeds {
+            result.unwrap();
+            assert_eq!(
+                events[1],
+                serde_json::json!({"phase":"installing","bootstrap_bytes":bytes.len()})
+            );
+        } else {
+            assert!(matches!(result, Err(Error::TimedOut)));
+            assert_eq!(events.len(), 1);
+        }
+    }
+}

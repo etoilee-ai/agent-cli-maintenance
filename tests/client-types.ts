@@ -17,6 +17,12 @@ async function consume() {
       error.probe.status;
     }
   }
+  await run('install', 'codex', {
+    timeouts: { installMs: 1_800_000, totalMs: 1_860_000 },
+    onProgress(event) { event.bootstrap_bytes?.toFixed(); },
+  });
+  // @ts-expect-error native install timeouts apply only to install
+  await run('inspect', 'codex', { timeouts: { installMs: 30 } });
   const verification = await run('verify', 'codex', { minimum: '1.0.0', signal: AbortSignal.abort() });
   if (verification.kind === 'response') {
     const meetsMinimum: boolean | null = verification.value.meets_minimum;

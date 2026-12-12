@@ -25,6 +25,7 @@ pub fn capabilities(target: Target<'_>) -> Capabilities {
         )),
         operations,
         interactive_login: false,
+        native_timeouts: true,
     }
 }
 

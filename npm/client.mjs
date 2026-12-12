@@ -3,6 +3,15 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 const schema = JSON.parse(readFileSync(new URL('./protocol.schema.json', import.meta.url)));
 const shapes = { check: 'Check', capabilities: 'Capabilities', resolve: 'LaunchInfo', inspect: 'Inspection', verify: 'Verification', plan: 'UpdatePlan', 'install-plan': 'CliInstallPlan', install: 'Install', update: 'Update', 'auth-status': 'Authentication', login: 'Authentication' };
+const timeoutOperations = {
+  probeMs: ['check', 'verify', 'inspect', 'install-plan', 'install', 'update'],
+  authenticationMs: ['check', 'auth-status', 'login', 'install'],
+  updateMs: ['update'],
+  installMs: ['install'],
+  loginMs: ['login'],
+  cleanupMs: ['check', 'verify', 'inspect', 'install-plan', 'install', 'update', 'auth-status', 'login'],
+  totalMs: ['check', 'verify', 'inspect', 'install-plan', 'install', 'update', 'auth-status', 'login'],
+};
 function matches(value, shape) {
   if (Object.hasOwn(shape, 'const')) return value === shape.const;
   if (shape.$ref) return matches(value, schema.$defs[shape.$ref.split('/').at(-1)]);
@@ -55,6 +64,15 @@ export function run(operation, agent, options = {}) {
     if (!['check', 'resolve', 'plan', 'login'].includes(operation) || typeof path !== 'string' || !isAbsolute(path) || path.includes('\0')) return Promise.reject(new TypeError('Invalid rememberedLauncher'));
     args.push('--remembered-launcher', path);
   }
+  if (options.timeouts !== undefined) {
+    const limits = options.timeouts;
+    if (!limits || typeof limits !== 'object' || Array.isArray(limits) || ['plan', 'resolve', 'capabilities'].includes(operation)) return Promise.reject(new TypeError('Invalid timeouts'));
+    for (const [key, ms] of Object.entries(limits)) {
+      if (!Object.hasOwn(timeoutOperations, key) || !timeoutOperations[key].includes(operation)) return Promise.reject(new TypeError(`Unsupported timeout ${key} for ${operation}`));
+      if (!Number.isInteger(ms) || ms < 1 || ms > 0xffffffff) return Promise.reject(new TypeError(`Invalid timeout ${key}`));
+      args.push(`--${key.slice(0, -2)}-timeout-ms`, String(ms));
+    }
+  }
   if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs < 0 || options.timeoutMs > 2 ** 31 - 1)) return Promise.reject(new TypeError('Invalid timeoutMs'));
   if (options.signal?.aborted) return Promise.reject(new TransportError('Operation cancelled before launch'));
   return new Promise((resolve, reject) => {
@@ -87,7 +105,8 @@ export function run(operation, agent, options = {}) {
         const line = pending.slice(0, newline); pending = pending.slice(newline + 1);
         let event;
         try { event = JSON.parse(line); } catch { continue; }
-        if (event && typeof event.phase === 'string') {
+        if (matches(event, schema.$defs.ProgressEvent)) {
+          if (event.bootstrap_bytes != null && (event.phase !== 'installing' || !Number.isSafeInteger(event.bootstrap_bytes) || event.bootstrap_bytes < 0)) continue;
           try { options.onProgress?.(event); } catch (error) { fail(new TransportError('Progress callback failed', { cause: error })); }
         }
       }

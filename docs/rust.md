@@ -87,6 +87,8 @@ async fn authorized_update(client: MaintenanceClient) -> Result<(), Box<dyn std:
 
 A plan is consumed on execution, including on failure. Planning budgets and cancellation apply to preparation; `ExecutionOptions` supplies fresh execution budgets and cancellation. Planning does not reserve files against external programs. Installation keeps its separate planning/execution API because an absent installation has different identity preconditions.
 
+Use `MaintenanceClient::install_with_progress` for phase events with an optional verified `bootstrap_bytes` value. The existing `install` callback receives just the phase. The installer controls the payload transfer, so its total remains unknown. The install budget covers both the bootstrap download and installer execution.
+
 `Timeouts` supplies probe, authentication, update, installation, login and cleanup budgets. An optional `total` limits the whole operation, including time spent in synchronous progress callbacks. Callbacks must return cooperatively. Cleanup has a separate allowance, and failure to confirm exit remains `shutdown/unconfirmed`. Timeout budgets are scoped to the calling thread and its internal current-thread runtime, restored on return or panic, and never stored as global defaults. The blocking methods still require `spawn_blocking` when used inside Tokio; `client.spawn` handles that boundary.
 
 ## Synchronous hosts

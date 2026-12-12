@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = concat!(
     env!("CARGO_BIN_NAME"),
-    " <capabilities|check|resolve|inspect|plan|update|verify|install-plan|install|auth-status|login> <agent-id> [--minimum VERSION] [--channel-version VERSION] [--expect-target KEY] [--remembered-launcher PATH] [--search-dir DIR]..."
+    " <capabilities|check|resolve|inspect|plan|update|verify|install-plan|install|auth-status|login> <agent-id> [--minimum VERSION] [--channel-version VERSION] [--expect-target KEY] [--remembered-launcher PATH] [--search-dir DIR]... [--<probe|authentication|update|install|login|cleanup|total>-timeout-ms MS]..."
 );
 
 fn main() -> ExitCode {
@@ -66,11 +66,39 @@ fn run() -> Result<(Value, bool), Error> {
     let mut requirements = Requirements::default();
     let mut expected = None;
     let mut remembered = None;
+    let mut budgets = None;
     let mut search_dirs = Vec::new();
     for pair in options.chunks(2) {
         let [option, value] = pair else {
             return Err(usage());
         };
+        if let Some(phase) = option
+            .strip_prefix("--")
+            .and_then(|s| s.strip_suffix("-timeout-ms"))
+        {
+            let limits = budgets.get_or_insert_with(agent_cli_maintenance::TimeoutOptions::default);
+            let slot = match (operation.as_str(), phase) {
+                (
+                    "check" | "verify" | "inspect" | "install-plan" | "install" | "update",
+                    "probe",
+                ) => &mut limits.probe_ms,
+                ("check" | "auth-status" | "login" | "install", "authentication") => {
+                    &mut limits.authentication_ms
+                }
+                ("install", "install") => &mut limits.install_ms,
+                ("update", "update") => &mut limits.update_ms,
+                ("login", "login") => &mut limits.login_ms,
+                ("resolve" | "plan", _) => return Err(usage()),
+                (_, "total") => &mut limits.total_ms,
+                (_, "cleanup") => &mut limits.cleanup_ms,
+                _ => return Err(usage()),
+            };
+            if slot.is_some() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(usage());
+            }
+            *slot = Some(value.parse().map_err(|_| usage())?);
+            continue;
+        }
         if option == "--search-dir" {
             search_dirs.push(std::path::PathBuf::from(value));
             continue;
@@ -124,6 +152,7 @@ fn run() -> Result<(Value, bool), Error> {
     if cancel_stdin || matches!(operation.as_str(), "plan" | "resolve") {
         let options = agent_cli_maintenance::OperationOptions {
             requirements,
+            timeouts: budgets.map(Into::into).unwrap_or_default(),
             expected_target: expected.map(str::to_owned),
             ..Default::default()
         };
@@ -150,7 +179,7 @@ fn run() -> Result<(Value, bool), Error> {
         )
         .map_err(|error| error.at_stage(stage));
     }
-    (|| match operation.as_str() {
+    let execute = || match operation.as_str() {
         "check" => Ok((
             encode(&agent_cli_maintenance::check_interruptible(
                 &host,
@@ -183,10 +212,13 @@ fn run() -> Result<(Value, bool), Error> {
             true,
         )),
         "install" => {
-            let installed =
-                agent_cli_maintenance::install(&host, target, &requirements, true, |phase| {
-                    eprintln!("{}", json!({"phase": phase}));
-                })?;
+            let installed = agent_cli_maintenance::install_with_progress(
+                &host,
+                target,
+                &requirements,
+                true,
+                install_progress,
+            )?;
             Ok((encode(&(installed))?, true))
         }
         "verify" => {
@@ -208,8 +240,18 @@ fn run() -> Result<(Value, bool), Error> {
             Ok((encode(&(updated))?, updated.after.satisfies_requirements()))
         }
         _ => Err(usage()),
-    })()
+    };
+    match budgets {
+        Some(overrides) => agent_cli_maintenance::with_timeouts(overrides, execute),
+        None => execute(),
+    }
     .map_err(|error: Error| error.at_stage(stage))
+}
+
+fn install_progress(
+    event: agent_cli_maintenance::ProgressEvent<agent_cli_maintenance::CliInstallPhase>,
+) {
+    eprintln!("{}", json!(event));
 }
 
 // The JSON adapter requires representable result paths before permitting side effects.
@@ -262,11 +304,7 @@ fn client_run(
             Ok((encode(&(result))?, result.after.satisfies_requirements()))
         }
         "install" => Ok((
-            encode(
-                &(client.install(target, options, |phase| {
-                    eprintln!("{}", json!({"phase": phase}))
-                })?),
-            )?,
+            encode(&(client.install_with_progress(target, options, install_progress)?))?,
             true,
         )),
         "auth-status" | "login" => {
