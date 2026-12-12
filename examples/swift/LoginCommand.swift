@@ -1,3 +1,4 @@
+import AgentCLIMaintenance
 import Foundation
 #if canImport(Darwin)
   import Darwin
@@ -6,27 +7,21 @@ import Foundation
 #endif
 
 // This host supports browser-based login only. Product-specific I/O belongs here.
-struct LoginCommand: Decodable {
-  let program: String
-  let args: [String]
-  let cwd: String
-  let path_prepend: [String]
-  let path_append: [String]
-
+extension LoginCommand {
   func execute(_ environment: [String: String], _ search: [String],
-               _ cancellation: Cancellation, _ timeout: Int) throws {
+               _ timeout: Int) throws {
     var env = environment
     let original = (env["PATH"] ?? "").split(separator: ":").filter { $0.hasPrefix("/") }
-    let dirs = path_prepend + search + original.map(String.init) + path_append
+    let dirs = pathPrepend + search + original.map(String.init) + pathAppend
     guard program.hasPrefix("/"), cwd.hasPrefix("/"), !cwd.utf8.contains(0), !args.isEmpty,
       dirs.allSatisfy({ $0.hasPrefix("/") && !$0.contains(":") })
     else { throw Failure(error: "invalid_plan") }
     env["PATH"] = dirs.joined(separator: ":")
     env["HOME"] = cwd
     env["USERPROFILE"] = cwd
-    guard !cancellation.isCancelled else { throw Failure(error: "shutdown", reason: "stopping") }
+    guard !Task.isCancelled else { throw Failure(error: "shutdown", reason: "stopping") }
     let pid = try spawn(env)
-    try supervise(pid, cancellation, DispatchTime.now() + .milliseconds(timeout))
+    try supervise(pid, DispatchTime.now() + .milliseconds(timeout))
   }
 
   private func spawn(_ env: [String: String]) throws -> pid_t {
@@ -81,20 +76,20 @@ struct LoginCommand: Decodable {
     return pid
   }
 
-  private func supervise(_ pid: pid_t, _ cancellation: Cancellation, _ deadline: DispatchTime) throws {
+  private func supervise(_ pid: pid_t, _ deadline: DispatchTime) throws {
     let unconfirmed = Failure(error: "shutdown", reason: "unconfirmed")
     var failure: Failure?
     // Keep the group leader waitable until the last group signal to prevent PID reuse.
     while true {
       var info = siginfo_t()
       if waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT) != 0 {
-        if errno == EINTR && !cancellation.isCancelled && DispatchTime.now() < deadline { continue }
+        if errno == EINTR && !Task.isCancelled && DispatchTime.now() < deadline { continue }
         if errno == ECHILD { throw unconfirmed }
         failure = unconfirmed
         break
       }
       if info.si_signo != 0 { break }
-      if cancellation.isCancelled {
+      if Task.isCancelled {
         failure = Failure(error: "shutdown", reason: "stopping")
         break
       }

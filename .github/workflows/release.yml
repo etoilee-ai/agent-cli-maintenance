@@ -160,7 +160,11 @@ jobs:
             tests/fixtures/registry-consumer.mjs
             tests/fixtures/cli.rs
             tests/swift_demo.py
+            Package.swift
+            Sources/AgentCLIMaintenance/*.swift
+            Tests/AgentCLIMaintenanceTests/*.swift
             examples/swift/*.swift
+            examples/swift/README.md
             tests/npm.test.mjs
             tests/release-tools.test.mjs
             examples/registry_consumer.rs

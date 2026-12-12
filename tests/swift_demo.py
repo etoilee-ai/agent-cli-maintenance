@@ -24,9 +24,10 @@ with tempfile.TemporaryDirectory() as directory:
     demo = home / "Swift host"
     binary = home / "Bundled tool"
     shutil.copy2(Path(sys.argv[1]).resolve(), binary)
-    subprocess.run(["swiftc", "-warnings-as-errors", "-module-cache-path", home / "cache",
-                    *sorted(Path("examples/swift").glob("*.swift")),
-                    "-o", demo], check=True)
+    build = ["swift", "build", "--package-path", "examples/swift", "--scratch-path", home / "build"]
+    subprocess.run([*build, "-Xswiftc", "-warnings-as-errors"], check=True)
+    path = subprocess.check_output([*build, "--show-bin-path"], text=True).strip()
+    shutil.copy2(Path(path) / "MaintenanceDemo", demo)
     fixture = home / "provider"
     subprocess.run(["rustc", "--edition=2024", "tests/fixtures/cli.rs", "-o", fixture], check=True)
     first = home / ".local/bin"
@@ -36,8 +37,11 @@ with tempfile.TemporaryDirectory() as directory:
         path.mkdir(parents=True)
     env = {"HOME": str(home), "PATH": str(first), "MAINTENANCE_FIXTURE_AGENT": "codex"}
     shutil.copy2(fixture, first / "codex")
+    subprocess.run(["swift", "test", "--scratch-path", home / "client-build",
+                    "--filter", "packagedTool", "-Xswiftc", "-warnings-as-errors"],
+                   env={**os.environ, "MAINTENANCE_SWIFT_TEST_HOME": str(home)}, check=True)
     failure, _ = invoke("unknown", code=1)
-    assert failure["error"] == "failed" and "unknown adapter" in failure["detail"]
+    assert failure["error"] == "unsupported"
     env["MAINTENANCE_FIXTURE_MODE"] = "invalid-version"
     broken, _ = invoke("codex")
     assert broken["probe"]["kind"] == "version_invalid"
@@ -90,6 +94,7 @@ with tempfile.TemporaryDirectory() as directory:
                 time.sleep(0.02)
             child.send_signal(signal.SIGINT)
             out, err = child.communicate(timeout=15)
+            assert child.returncode == 1 and out, (child.returncode, out, err)
             cancelled = json.loads(out)
             assert child.returncode == 1 and cancelled["error"] == "shutdown", (out, err)
             assert cancelled["reason"] == "stopping" and cancelled["category"] == "cancellation"

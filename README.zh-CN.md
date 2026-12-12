@@ -91,8 +91,19 @@ if (result.kind === 'error') {
 import AgentCLIMaintenance
 
 let client = MaintenanceClient(executable: bundledTool)
-let capabilities = try await client.capabilities(.codex)
+let inventory = try await client.discover(.codex, probe: true)
+if let choice = inventory.value.candidates.first(where: { $0.probe.status == .ok && !$0.requiresPin }) {
+    let selection = try Selection(.codex, candidate: choice)
+    let status = try await client.check(selection)
+    let plan = try await client.loginPlan(selection)
+    if let key = plan.targetKey {
+        let auth = try await client.authStatus(selection, expectedTarget: key)
+        // Use status.value and auth.authentication to decide what to offer.
+    }
+}
 ```
+
+[Swift 示例](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/swift) 演示如何选择并复核同一份 CLI、确认升级、接管登录交互和响应取消。取消 Swift 任务后，请等待原生清理结果。验证、升级和登录即使返回退出码 1，也可能带有有效的结构化结果。
 
 客户端检查协议版本 2，并保留未知枚举值。使用 `swift test` 验证通信层。更新协议模型后，执行 `node scripts/generate-swift.mjs` 同步生成 Swift 类型。
 
