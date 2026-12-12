@@ -153,6 +153,9 @@ jobs:
             tests/client.test.mjs
             tests/client-types.ts
             tests/fixtures/registry-consumer.mjs
+            tests/fixtures/cli.rs
+            tests/swift_demo.py
+            examples/swift/*.swift
             tests/npm.test.mjs
             tests/release-tools.test.mjs
             examples/registry_consumer.rs
@@ -190,6 +193,9 @@ jobs:
           node --test tests/npm.test.mjs tests/release-tools.test.mjs tests/client.test.mjs
           $version = (Get-Content -Raw node_modules/@etoilee-ai/agent-cli-maintenance/package.json | ConvertFrom-Json).version
           node scripts/verify_release.mjs --npm-consumer . $version
+      - name: Exercise the Swift host against the installed macOS executable
+        if: runner.os == 'macOS' && matrix.node == '24'
+        run: python3 tests/swift_demo.py node_modules/@etoilee-ai/agent-cli-maintenance/native/darwin-arm64/agent-cli-maintenance
       - name: Verify independent Rust and Node consumers against candidate archives
         if: matrix.node == '24'
         shell: pwsh
