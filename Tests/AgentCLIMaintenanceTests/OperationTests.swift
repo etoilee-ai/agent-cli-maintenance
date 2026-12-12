@@ -72,3 +72,26 @@ esac
         } catch MaintenanceError.invalidRequest {}
     }
 }
+
+@Test func installFailurePreservesAttemptAndOuterExit() async throws {
+    try await withTool(preflightScript + """
+        echo '{"phase":"installing","transfer":{"id":2,"state":"failed","received_bytes":0,"exit_code":60}}' >&2
+        echo '{"error":"installer_failed","category":"execution","stage":"install","detail":"fixture","install_diagnostic":{"step":"download_payload","tool":"curl","exit_code":60,"installer_exit_code":1,"transfer_id":2}}'
+        exit 1
+        """) { client in
+        let (events, sink) = AsyncStream<ProgressEvent>.makeStream()
+        do {
+            _ = try await client.install(Selection(.codex)) { sink.yield($0) }
+            Issue.record("Expected an installation error")
+        } catch let MaintenanceError.native(error, _) {
+            let facts = try #require(error.installDiagnostic)
+            #expect(facts.step == .downloadPayload)
+            #expect(facts.tool == .curl)
+            #expect(facts.exitCode == 60 && facts.installerExitCode == 1)
+            #expect(facts.transferId == 2)
+        }
+        sink.finish()
+        let codes = await events.reduce(into: []) { $0.append($1.transfer?.exitCode) }
+        #expect(codes == [60])
+    }
+}

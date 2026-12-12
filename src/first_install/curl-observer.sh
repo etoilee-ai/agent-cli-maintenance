@@ -48,5 +48,16 @@ fi
 # Ignore user curlrc so extra output, retries or transfers cannot distort a sample.
 /usr/bin/curl -q --no-buffer --dump-header "$dir/headers" --write-out '%{size_download}' "$@" > "$dir/size"
 status=$?
+# Only these final sources in the pinned scripts abort on download failure.
+# The Claude script exits 1, while Codex propagates its mirror's exit code.
+# Never persist a URL or mistake a recoverable primary attempt for the cause.
+if [ "$status" -gt 0 ] && [ "$status" -lt 126 ]; then
+  case "$url" in
+    https://downloads.claude.ai/claude-code-releases/*/darwin-*/claude)
+      printf 1 > "$dir/expected-exit" ;;
+    https://github.com/openai/codex/releases/download/rust-v*/codex-*)
+      printf '%s' "$status" > "$dir/expected-exit" ;;
+  esac
+fi
 printf '%s' "$status" > "$dir/status.tmp" && /bin/mv "$dir/status.tmp" "$dir/status"
 exit "$status"

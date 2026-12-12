@@ -87,6 +87,8 @@ async fn authorized_update(client: MaintenanceClient) -> Result<(), Box<dyn std:
 
 A plan is consumed on execution, including on failure. Planning budgets and cancellation apply to preparation; `ExecutionOptions` supplies fresh execution budgets and cancellation. Planning does not reserve files against external programs. Installation keeps its separate planning/execution API because an absent installation has different identity preconditions.
 
+For a failed first install, `error.install_diagnostic()` returns optional [step and exit facts](protocol.md#first-install-diagnostics). Match `error.root()` to recover the underlying error through context wrappers. When updating Rust source, account for the new `Error::InstallContext` variant and optional fields on `Outcome`, `ErrorResponse` and `PayloadTransfer`. JSON clients can omit all new fields.
+
 Use `MaintenanceClient::install_with_progress` for phase events with an optional verified `bootstrap_bytes` value. The existing `install` callback receives just the phase. When `capabilities(target).payload_progress` is true, an event can also include a `transfer` with observed body bytes, an optional length, an attempt ID and a state. Follow the [progress rules](protocol.md#progress-and-cancellation) when handling retries or unknown lengths. The install budget covers both the bootstrap download and installer execution.
 
 To opt into [stall detection](protocol.md#slow-networks) on supported first installers, set `options.timeouts.download_stall = Some(Duration::from_secs(60))`. Set `options.timeouts.pause_install_during_download = true` to exclude reliably observed downloads from the install budget. The total always applies.

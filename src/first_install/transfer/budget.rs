@@ -45,6 +45,12 @@ impl Budget {
         self.sampled + delay
     }
 
+    /// On expiry, an active attempt identifies the stall. The opaque-work
+    /// budget can expire only when there is no active attempt.
+    pub(super) fn stalled_id(&self) -> Option<u32> {
+        self.active.map(|(id, _, _)| id)
+    }
+
     pub(super) fn expired(&mut self, now: Instant, transfer: Option<PayloadTransfer>) -> bool {
         if self.pause && self.active.is_none() {
             self.remaining = self
@@ -85,6 +91,7 @@ mod tests {
             Some(PayloadTransfer {
                 id,
                 received_bytes,
+                exit_code: None,
                 state: TransferState::Active,
                 total_bytes: None,
             })
@@ -112,6 +119,7 @@ mod tests {
         );
         let mut sample = PayloadTransfer {
             id: 1,
+            exit_code: None,
             state: TransferState::Active,
             received_bytes: 10,
             total_bytes: None,

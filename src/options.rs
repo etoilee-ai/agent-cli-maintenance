@@ -136,7 +136,8 @@ fn scoped<T>(
     let result = run();
     // Completion wins a late deadline, just as it wins late cancellation. Preserve
     // verified facts and cleanup failures; deadlines are enforced before/during work.
-    if matches!(&result, Err(error) if !matches!(error.root(), crate::Error::Shutdown(_))) {
+    if matches!(&result, Err(error) if !matches!(error.root(), crate::Error::Shutdown(_) | crate::Error::TimedOut))
+    {
         check()?;
     }
     result

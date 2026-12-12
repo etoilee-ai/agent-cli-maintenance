@@ -20,6 +20,19 @@ pub(super) struct Observer {
 mod budget;
 use budget::Budget;
 
+fn download_timeout(attempt: Option<u32>) -> Error {
+    match attempt {
+        Some(id) => Error::TimedOut.with_install_diagnostic(InstallDiagnostic {
+            step: InstallStep::DownloadPayload,
+            tool: Some(InstallTool::Curl),
+            transfer_id: Some(id),
+            exit_code: None,
+            installer_exit_code: None,
+        }),
+        None => Error::TimedOut.install_step(InstallStep::RunInstaller),
+    }
+}
+
 impl Observer {
     pub(super) fn prepare(host: &HostEnv) -> Option<Self> {
         let root = tempfile::Builder::new()
@@ -51,11 +64,18 @@ impl Observer {
         let host = self.host.clone();
         let now = Instant::now();
         if deadline <= now && !*stopping.borrow() {
-            return Err(Error::TimedOut);
+            return Err(Error::TimedOut.install_step(InstallStep::RunInstaller));
         }
         let (stall, pause) = crate::options::download_policy();
         let mut budget = Budget::new(now, deadline, stall, pause);
-        let work = command(&host, installer, shutdown, receiver, budget.fixed_timeout());
+        let work = command(
+            InstallStep::RunInstaller,
+            &host,
+            installer,
+            shutdown,
+            receiver,
+            budget.fixed_timeout(),
+        );
         tokio::pin!(work);
         loop {
             tokio::select! {
@@ -68,7 +88,7 @@ impl Observer {
                     if !matches!(result, Err(Error::Shutdown(_))) {
                         self.sample(progress, true);
                     }
-                    return result.map(|_| ());
+                    return result.map(|_| ()).map_err(|e|self.attribute(e));
                 }
                 _ = tokio::time::sleep_until(budget.next_sample()) => {
                     // Never drop a running command (including on callback unwind).
@@ -84,13 +104,49 @@ impl Observer {
                         stop.send_replace(true);
                         return match work.await {
                             Err(Error::Shutdown(crate::shutdown::ShutdownError::Stopping))
-                                if !*stopping.borrow() => Err(Error::TimedOut),
+                                if !*stopping.borrow() => Err(download_timeout(budget.stalled_id())),
                             result => result.map(|_| ()),
                         };
                     }
                 }
             }
         }
+    }
+
+    // The last completed transfer is relevant only if no subsequent attempt
+    // started and the reviewed script exited exactly as that failure dictates.
+    fn terminal_failure(&self, outer: i32) -> Option<InstallDiagnostic> {
+        if self.id <= 1 || self.root.path().join(self.id.to_string()).exists() {
+            return None;
+        }
+        let id = self.id - 1;
+        let dir = self.root.path().join(id.to_string());
+        if !fs::symlink_metadata(&dir).ok()?.is_dir() {
+            return None;
+        }
+        let exit_code = number(&dir.join("status"))?;
+        if !(1..126).contains(&exit_code)
+            || number(&dir.join("expected-exit"))? != u64::try_from(outer).ok()?
+        {
+            return None;
+        }
+        Some(InstallDiagnostic {
+            step: InstallStep::DownloadPayload,
+            tool: Some(InstallTool::Curl),
+            transfer_id: Some(id),
+            exit_code: Some(exit_code as i32),
+            installer_exit_code: Some(outer),
+        })
+    }
+
+    fn attribute(&self, mut error: Error) -> Error {
+        if let Error::InstallContext { diagnostic, .. } = &mut error
+            && let Some(code) = diagnostic.exit_code
+            && let Some(payload) = self.terminal_failure(code)
+        {
+            *diagnostic = payload;
+        }
+        error
     }
 
     fn sample(
@@ -125,6 +181,8 @@ impl Observer {
                     });
                 let transfer = PayloadTransfer {
                     id: self.id,
+                    // Shell signal statuses are not downloader exit codes.
+                    exit_code: status.filter(|code| *code < 126).map(|code| code as i32),
                     state,
                     received_bytes,
                     total_bytes,
@@ -264,6 +322,89 @@ mod tests {
         assert!(!root.exists());
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn only_a_matching_terminal_failure_explains_the_script_exit() {
+        for (url, outer, payload) in [
+            (
+                "https://downloads.claude.ai/claude-code-releases/1/darwin-arm64/claude.zst",
+                1,
+                false,
+            ),
+            (
+                "https://downloads.claude.ai/claude-code-releases/1/darwin-arm64/claude",
+                1,
+                true,
+            ),
+            (
+                "https://downloads.claude.ai/claude-code-releases/1/darwin-arm64/claude",
+                2,
+                false,
+            ),
+            (
+                "https://releases.openai.com/codex/releases/1/codex-package-aarch64-apple-darwin.tar.gz",
+                60,
+                false,
+            ),
+            (
+                "https://github.com/openai/codex/releases/download/rust-v1/codex-package-x86_64-apple-darwin.tar.gz",
+                60,
+                true,
+            ),
+        ] {
+            let (_home, host) = super::super::tests::host();
+            let observer = Observer::prepare(&host).unwrap();
+            // Replace every network invocation in the private test copy only.
+            let adapter = observer.root.path().join("curl");
+            let script = include_str!("curl-observer.sh").replace(
+                "/usr/bin/curl",
+                r#"/bin/sh -c 'printf 0; echo private-marker >&2; exit 60' fixture"#,
+            );
+            fs::write(&adapter, script).unwrap();
+            let installer = commands::local(
+                Path::new("/bin/sh"),
+                &[
+                    "-c",
+                    r#""$1" -fsSL -o "$HOME/package" "$2"; exit "$3""#,
+                    "fixture",
+                    adapter.to_str().unwrap(),
+                    url,
+                    &outer.to_string(),
+                ],
+            );
+            let (_stop, stopping) = watch::channel(false);
+            let mut events = vec![];
+            let error = observer
+                .run(
+                    installer,
+                    &Arc::default(),
+                    stopping,
+                    Instant::now() + Duration::from_secs(5),
+                    &mut |event| events.push(event),
+                )
+                .await
+                .unwrap_err();
+            let event = events.last().unwrap().transfer.unwrap();
+            assert_eq!(event.exit_code, Some(60));
+            let response =
+                serde_json::to_value(error.at_stage(crate::Stage::Install).response()).unwrap();
+            assert_eq!(response["error"], "installer_failed");
+            let facts = &response["install_diagnostic"];
+            if payload {
+                assert_eq!(
+                    facts,
+                    &serde_json::json!({"tool":"curl","step":"download_payload","exit_code":60,"installer_exit_code":outer,"transfer_id":1})
+                );
+            } else {
+                assert_eq!(
+                    facts,
+                    &serde_json::json!({"tool":"sh","step":"run_installer","exit_code":outer})
+                );
+            }
+            let json = serde_json::to_string(&(response, events)).unwrap();
+            assert!(!json.contains("private-marker") && !json.contains(url));
+        }
+    }
+
     #[test]
     fn attempts_never_share_lengths_or_stale_files() {
         let (_home, host) = super::super::tests::host();
@@ -285,6 +426,7 @@ mod tests {
         observer.sample(&mut push, false);
         fs::write(dir.join("size"), "3").unwrap();
         fs::write(dir.join("status"), "18").unwrap();
+        fs::write(dir.join("expected-exit"), "1").unwrap();
         let retry = observer.root.path().join("2");
         fs::create_dir(&retry).unwrap();
         fs::write(retry.join("size"), "15").unwrap();
@@ -293,10 +435,21 @@ mod tests {
         assert_eq!(observed.len(), 3);
         assert_eq!(observed[0].total_bytes, Some(9));
         assert_eq!(observed[1].state, TransferState::Failed);
+        assert_eq!(observed[1].exit_code, Some(18));
+        assert_eq!(observer.terminal_failure(1), None);
+        let failure = observer.root.path().join("3");
+        fs::create_dir(&failure).unwrap();
+        fs::write(failure.join("status"), "22").unwrap();
+        fs::write(failure.join("expected-exit"), "1").unwrap();
+        observer.sample(&mut |_| {}, true);
+        let diagnostic = observer.terminal_failure(1).unwrap();
+        assert_eq!(diagnostic.transfer_id, Some(3));
+        assert_eq!(diagnostic.exit_code, Some(22));
         assert_eq!(
             observed[2],
             PayloadTransfer {
                 id: 2,
+                exit_code: Some(0),
                 state: TransferState::Completed,
                 received_bytes: 15,
                 total_bytes: None
@@ -404,7 +557,11 @@ mod network_tests {
                 result.unwrap();
                 assert!(active > 1);
             } else {
-                assert!(matches!(result, Err(Error::TimedOut)));
+                let error = result.unwrap_err();
+                assert!(matches!(error.root(), Error::TimedOut));
+                let diagnostic = error.install_diagnostic().unwrap();
+                assert_eq!(diagnostic.exit_code, None);
+                assert_eq!(diagnostic.transfer_id, stall.then_some(1));
             }
         }
     }

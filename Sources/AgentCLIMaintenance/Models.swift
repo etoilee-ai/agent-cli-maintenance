@@ -203,6 +203,7 @@ public struct ErrorResponse: Decodable, Sendable {
     public let category: ErrorCategory
     public let detail: String
     public let error: ErrorCode
+    public let installDiagnostic: InstallDiagnostic?
     public let launchProblem: LaunchProblem?
     public let launcherChange: LauncherChange?
     public let plan: RecoveryPlan?
@@ -221,6 +222,34 @@ public struct Inspection: Decodable, Sendable {
 public struct Install: Decodable, Sendable {
     public let after: Verification
     public let authentication: CliAuthentication
+}
+
+public struct InstallDiagnostic: Decodable, Sendable {
+    public let exitCode: Int32?
+    public let installerExitCode: Int32?
+    public let step: InstallStep
+    public let tool: InstallTool?
+    public let transferId: UInt32?
+}
+
+public struct InstallStep: RawRepresentable, Decodable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let downloadBootstrap = Self(rawValue: "download_bootstrap")
+    public static let verifyBootstrap = Self(rawValue: "verify_bootstrap")
+    public static let runInstaller = Self(rawValue: "run_installer")
+    public static let downloadPayload = Self(rawValue: "download_payload")
+    public static let verifyInstallation = Self(rawValue: "verify_installation")
+    public static let checkAuthentication = Self(rawValue: "check_authentication")
+}
+
+public struct InstallTool: RawRepresentable, Decodable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let curl = Self(rawValue: "curl")
+    public static let sh = Self(rawValue: "sh")
+    public static let bash = Self(rawValue: "bash")
+    public static let powershell = Self(rawValue: "powershell")
 }
 
 public struct LaunchInfo: Decodable, Sendable {
@@ -300,6 +329,7 @@ public struct MaintenanceOperation: RawRepresentable, Decodable, Hashable, Senda
 }
 
 public struct PayloadTransfer: Decodable, Sendable {
+    public let exitCode: Int32?
     public let id: UInt32
     public let receivedBytes: UInt64
     public let state: TransferState

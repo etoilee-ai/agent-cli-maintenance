@@ -74,6 +74,12 @@ pub use verification::{
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("{source}")]
+    InstallContext {
+        diagnostic: InstallDiagnostic,
+        #[source]
+        source: Box<Error>,
+    },
+    #[error("{source}")]
     Context {
         stage: Stage,
         #[source]
@@ -250,6 +256,7 @@ impl<'a> Maintenance<'a> {
             None,
         ) {
             Err(Error::HomebrewConfirmationTimedOut(detail)) => Ok(Outcome {
+                exit_code: None,
                 success: false,
                 timed_out: true,
                 detail,

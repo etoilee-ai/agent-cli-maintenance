@@ -380,6 +380,9 @@ pub enum LauncherChangeReason {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ErrorResponse {
+    /// Facts from first installation. Never infer a cause by parsing detail.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install_diagnostic: Option<InstallDiagnostic>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub launch_problem: Option<LaunchProblem>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -432,10 +435,51 @@ pub struct PayloadTransfer {
     /// One-based, scoped to this installation. Never sum attempts.
     pub id: u32,
     pub state: TransferState,
+    /// System curl's status for this attempt, when known. A retry may succeed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
     /// Observed output size while writing, or curl's final body byte count.
     pub received_bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum InstallStep {
+    DownloadBootstrap,
+    VerifyBootstrap,
+    RunInstaller,
+    DownloadPayload,
+    VerifyInstallation,
+    CheckAuthentication,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum InstallTool {
+    Curl,
+    Sh,
+    Bash,
+    Powershell,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct InstallDiagnostic {
+    pub step: InstallStep,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool: Option<InstallTool>,
+    /// Exit status of the named tool, absent on cancellation or timeout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transfer_id: Option<u32>,
+    /// Outer script status when reporting a nested downloader failure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installer_exit_code: Option<i32>,
 }
 
 /// Schema inventory; CLI responses retain their existing untagged wire shapes.

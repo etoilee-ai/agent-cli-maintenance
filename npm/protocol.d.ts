@@ -128,6 +128,7 @@ export type ErrorResponse = {
   "category": ErrorCategory;
   "detail": string;
   "error": ErrorCode;
+  "install_diagnostic"?: (InstallDiagnostic | null);
   "launch_problem"?: (LaunchProblem | null);
   "launcher_change"?: (LauncherChange | null);
   "plan"?: (RecoveryPlan | null);
@@ -147,6 +148,18 @@ export type Install = {
   "after": Verification;
   "authentication": CliAuthentication;
 };
+
+export type InstallDiagnostic = {
+  "exit_code"?: number | null;
+  "installer_exit_code"?: number | null;
+  "step": InstallStep;
+  "tool"?: (InstallTool | null);
+  "transfer_id"?: number | null;
+};
+
+export type InstallStep = "download_bootstrap" | "verify_bootstrap" | "run_installer" | "download_payload" | "verify_installation" | "check_authentication";
+
+export type InstallTool = "curl" | "sh" | "bash" | "powershell";
 
 export type LaunchInfo = {
   "executable": string | null;
@@ -189,6 +202,7 @@ export type LoginPlan = {
 export type Operation = "capabilities" | "discover" | "check" | "resolve" | "inspect" | "plan" | "update" | "verify" | "install-plan" | "install" | "auth-status" | "login-plan" | "login";
 
 export type PayloadTransfer = {
+  "exit_code"?: number | null;
   "id": number;
   "received_bytes": number;
   "state": TransferState;

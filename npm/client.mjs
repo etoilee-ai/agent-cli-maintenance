@@ -116,6 +116,9 @@ export function run(operation, agent, options = {}) {
           if (event.bootstrap_bytes != null && (event.phase !== 'installing' || !Number.isSafeInteger(event.bootstrap_bytes) || event.bootstrap_bytes < 0)) continue;
           if (event.transfer != null) {
             const { id, received_bytes: bytes, total_bytes: total, state } = event.transfer;
+            const exit = event.transfer.exit_code;
+            if (exit != null && (!Number.isInteger(exit) || exit < 0 || exit >= 126 ||
+                state === 'active' || (state === 'completed') !== (exit === 0))) continue;
             if (operation !== 'install' || event.phase !== 'installing' || event.bootstrap_bytes != null ||
                 !Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(bytes) || bytes < 0 ||
                 (total != null && (!Number.isSafeInteger(total) || total <= 0 || total < bytes ||
