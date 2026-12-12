@@ -1504,3 +1504,42 @@ fn remembered_discovery_keeps_normal_ownership_and_requires_a_fresh_binding() {
     assert_eq!(value["plan"]["reason"], "custom_path");
     assert!(value["target_key"].is_null());
 }
+
+#[test]
+fn resolve_uses_host_directories_without_leaking_the_environment_or_running_the_cli() {
+    for (agent, id) in [("codex", "codex"), ("claude", "claude-code")] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut host = host(temp.path(), agent);
+        let launcher = host
+            .vars
+            .remove(std::ffi::OsStr::new(
+                providers::get(id).unwrap().cli.override_variable,
+            ))
+            .unwrap();
+        host.vars
+            .insert("PRIVATE_VALUE".into(), "private-marker".into());
+        host.vars
+            .insert("MAINTENANCE_FIXTURE_MODE".into(), "invalid-version".into());
+        let output = command(&host)
+            .args(["resolve", id, "--search-dir"])
+            .arg(&host.home)
+            .arg("--remembered-launcher")
+            .arg(&launcher)
+            .output()
+            .unwrap();
+        let facts: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(output.status.success(), "{facts}");
+        assert_eq!(facts["executable"], launcher.to_str().unwrap());
+        assert_eq!(facts["path_prepend"][0], host.home.to_str().unwrap());
+        assert_eq!(facts["problem"], Value::Null);
+        assert!(facts["node"].is_null());
+        assert!(!facts.to_string().contains("private-marker"));
+        assert!(
+            !command(&host)
+                .args(["resolve", id, "--search-dir", "relative"])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+}

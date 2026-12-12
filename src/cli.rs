@@ -124,28 +124,42 @@ fn native_npm_entry(directory: &Path, cli: &AgentCli) -> Option<PathBuf> {
 // A shim alone can survive an npm uninstall or an interrupted update. Only use it as
 // repair evidence when it refers to this provider's package relative to the launcher.
 fn orphaned_npm_shim(directory: &Path, cli: &AgentCli) -> Option<PathBuf> {
-    use std::io::Read;
     let package = cli.native_npm_package?;
     let path = directory.join(format!("{}.cmd", cli.program));
+    npm_shim_reference(&path, package).map(|_| path)
+}
+
+pub(crate) fn npm_shim_reference(path: &Path, package: &str) -> Option<PathBuf> {
+    use std::io::Read;
     if !path.is_file() {
         return None;
     }
     let mut text = String::new();
-    std::fs::File::open(&path)
+    std::fs::File::open(path)
         .ok()?
         .take(16 * 1024)
         .read_to_string(&mut text)
         .ok()?;
-    let shim = text.to_ascii_lowercase().replace('\\', "/");
-    let package = package.to_ascii_lowercase();
-    ["%dp0%", "%~dp0"]
-        .iter()
-        .any(|base| {
-            ["", "/"].iter().any(|separator| {
-                shim.contains(&format!("{base}{separator}node_modules/{package}/"))
-            })
-        })
-        .then_some(path)
+    let normalized = text.replace('\\', "/");
+    let folded = normalized.to_ascii_lowercase();
+    let root = format!("node_modules/{}/", package.to_ascii_lowercase());
+    for prefix in ["%dp0%/", "%~dp0/", "%~dp0", "%dp0%"] {
+        if let Some(start) = folded.find(&format!("{prefix}{root}")) {
+            let reference = &normalized[start + prefix.len()..];
+            let relative = if normalized[..start].ends_with('"') {
+                Path::new(reference.split_once('"')?.0)
+            } else {
+                Path::new(reference.split_ascii_whitespace().next()?)
+            };
+            if relative
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+            {
+                return Some(path.parent()?.join(relative));
+            }
+        }
+    }
+    None
 }
 
 mod broken_link;
@@ -193,6 +207,26 @@ pub fn search_dirs(host: &HostEnv) -> Vec<PathBuf> {
         dirs.extend(versions);
     }
     dirs
+}
+
+/// Prepend absolute host-supplied directories for discovery and child processes.
+/// Reuse the resulting host for planning, execution and subsequent verification.
+pub fn with_search_dirs(mut host: HostEnv, dirs: &[PathBuf]) -> Result<HostEnv, crate::Error> {
+    if dirs.is_empty() {
+        return Ok(host);
+    }
+    if dirs.iter().any(|dir| !dir.is_absolute()) {
+        return Err(crate::Error::Message(
+            "search directories must be absolute".into(),
+        ));
+    }
+    let original = host
+        .var_os("PATH")
+        .into_iter()
+        .flat_map(std::env::split_paths);
+    let path = std::env::join_paths(dirs.iter().cloned().chain(original))?;
+    host.vars.insert("PATH".into(), path);
+    Ok(host)
 }
 
 #[cfg(test)]

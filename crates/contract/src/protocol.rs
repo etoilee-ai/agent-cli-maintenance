@@ -6,6 +6,28 @@ use std::path::PathBuf;
 
 #[derive(Debug, Serialize, Clone, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct LaunchInfo {
+    pub executable: Option<PathBuf>,
+    pub resolved: Option<PathBuf>,
+    pub method: Option<CliUpdateMethod>,
+    pub path_prepend: Vec<PathBuf>,
+    pub node: Option<PathBuf>,
+    pub problem: Option<LaunchProblem>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LaunchProblem {
+    MissingCli,
+    InvalidOverride,
+    NotExecutable,
+    BrokenLauncher,
+    MissingRuntime,
+}
+
+#[derive(Debug, Serialize, Clone, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Inspection {
     pub executable: PathBuf,
     pub resolved: PathBuf,
@@ -107,6 +129,7 @@ pub struct UpdatePlan {
 #[serde(rename_all = "kebab-case")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Operation {
+    Resolve,
     Inspect,
     Plan,
     Update,
@@ -131,6 +154,8 @@ pub struct CommandRequest {
     pub expected_target: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remembered_launcher: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub search_dirs: Vec<PathBuf>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -209,6 +234,8 @@ pub enum LauncherChangeReason {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ErrorResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub launch_problem: Option<LaunchProblem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub launcher_change: Option<LauncherChange>,
     pub error: ErrorCode,
     pub detail: String,
@@ -242,6 +269,7 @@ pub struct ProgressEvent {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum ProtocolMessage {
     Request(CommandRequest),
+    Launch(LaunchInfo),
     Inspection(Inspection),
     Verification(Verification),
     Update(Update),

@@ -91,6 +91,7 @@ Run `agent-cli-maintenance --help` for commands or `--version` for the package a
 
 | Command | When to use it |
 | --- | --- |
+| `resolve` | Get launch paths, runtime requirements and typed problems without running the CLI. |
 | `inspect` | Find the selected path, resolved path, update method and version. |
 | `plan` / `update` | Preview the decision, then pass `--expect-target KEY` to bind an authorized update to the reviewed target. |
 | `verify` | Rediscover the CLI using the original environment. Optionally supply `--minimum VERSION` and `--channel-version VERSION`. |

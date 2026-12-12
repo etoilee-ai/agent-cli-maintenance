@@ -10,6 +10,7 @@ pub(crate) struct Selection {
     pub(crate) launcher: PathBuf,
     identity: FileIdentity,
     entry: Option<FileIdentity>,
+    node: Option<(PathBuf, FileIdentity)>,
     payloads: Vec<(PathBuf, Option<FileIdentity>)>,
     native: bool,
 }
@@ -36,9 +37,15 @@ impl Selection {
         require_launcher(remembered, launcher.as_deref())?;
         let launcher = launcher.ok_or_else(|| Error::Message("CLI executable not found".into()))?;
         let identity = file_identity(&launcher)?;
-        let entry = crate::cli_update_plan::npm_entry(&launcher, target.cli.program, recipe)
+        let entry = crate::launch::entry(&launcher, target)
             .as_deref()
-            .map(file_identity)
+            .map(|script| {
+                file_identity(script).map_err(|source| Error::BrokenLauncher {
+                    launcher: launcher.clone(),
+                    entry: script.to_owned(),
+                    source,
+                })
+            })
             .transpose()?;
         let path = entry.as_ref().map_or(&identity.0, |file| &file.0);
         let payloads = if path.ancestors().any(|p| p.ends_with(recipe.npm_package)) {
@@ -47,12 +54,15 @@ impl Selection {
         } else {
             vec![]
         };
+        let node =
+            crate::launch::node_identity(host, &launcher, entry.as_ref().map(|id| id.0.as_path()))?;
         let native = crate::cli_update_plan::native_launcher(host, &launcher, target);
         Ok(Self {
             launcher,
             identity,
             entry,
             payloads,
+            node,
             native,
         })
     }

@@ -1,6 +1,7 @@
-import type { Operation, Inspection, Verification, UpdatePlan, CliInstallPlan, Install, Update, Authentication, ErrorResponse, ProgressEvent } from './protocol.js';
+import type { Operation, LaunchInfo, Inspection, Verification, UpdatePlan, CliInstallPlan, Install, Update, Authentication, ErrorResponse, ProgressEvent } from './protocol.js';
 export * from './protocol.js';
 export interface Responses {
+  resolve: LaunchInfo;
   inspect: Inspection;
   verify: Verification;
   plan: UpdatePlan;
@@ -12,6 +13,7 @@ export interface Responses {
 }
 export interface CommonRunOptions {
   signal?: AbortSignal;
+  searchDirs?: readonly string[];
   /** Requests cancellation at this time; resolution waits for native cleanup. */
   timeoutMs?: number;
   onProgress?: (event: ProgressEvent) => void;
@@ -23,7 +25,7 @@ export type RunOptions<K extends Operation = Operation> = CommonRunOptions &
   (K extends 'verify' | 'update' | 'install' | 'install-plan'
     ? { minimum?: string; channelVersion?: string }
     : { minimum?: never; channelVersion?: never }) &
-  (K extends 'plan' | 'login' ? { rememberedLauncher?: string } : { rememberedLauncher?: never }) &
+  (K extends 'resolve' | 'plan' | 'login' ? { rememberedLauncher?: string } : { rememberedLauncher?: never }) &
   (K extends 'update' ? { expectedTarget?: string } : { expectedTarget?: never });
 export type Result<T> = { kind: 'response'; ok: boolean; value: T } | { kind: 'error'; ok: false; error: ErrorResponse };
 export declare class TransportError extends Error {}

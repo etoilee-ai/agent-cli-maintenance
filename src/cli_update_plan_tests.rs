@@ -255,3 +255,130 @@ fn non_executable_local_npm_falls_back_without_changing_prefix() {
     assert_eq!(manager, other.join("npm"));
     assert_eq!(args[3], prefix.to_str().unwrap());
 }
+
+#[test]
+fn resolve_prefers_the_launchers_node_and_binds_it_to_the_reviewed_plan() {
+    let (_temp, host, target, entry) = installation();
+    let prefix = host.home.join("node with 'quotes'");
+    let bin = if cfg!(windows) {
+        prefix
+    } else {
+        prefix.join("bin")
+    };
+    std::fs::write(
+        entry
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("package.json"),
+        r#"{"name":"@openai/codex","bin":{"codex":"bin/codex.js"}}"#,
+    )
+    .unwrap();
+    std::fs::write(&entry, "#!/usr/bin/env node\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&entry, bin.join("codex")).unwrap();
+    #[cfg(windows)]
+    std::fs::write(
+        bin.join("codex.cmd"),
+        r#""%dp0%\node.exe" "%dp0%\node_modules\@openai\codex\bin\codex.js" %*"#,
+    )
+    .unwrap();
+    let other = host.home.join("other");
+    std::fs::create_dir(&other).unwrap();
+    let name = cli::executable_name("node");
+    write_fixture_executable(other.join(&name), "wrong");
+    let node = bin.join(&name);
+    write_fixture_executable(&node, "right");
+    let host = cli::with_search_dirs(host, &[other, bin.clone()]).unwrap();
+    let facts = crate::launch::resolve(&host, target, None).unwrap();
+    assert_eq!(facts.method, Some(CliUpdateMethod::Npm));
+    assert_eq!(facts.node, Some(node.clone()));
+    assert_eq!(facts.path_prepend, [bin]);
+    assert_eq!(facts.problem, None);
+    let key = crate::plan_update(&host, target).target_key.unwrap();
+    std::fs::rename(&node, node.with_extension("old")).unwrap();
+    write_fixture_executable(node, "right");
+    assert!(matches!(
+        crate::planned_update::matching(&host, target, &key),
+        Err(crate::Error::TargetChanged)
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fallback_npm_binds_its_own_node_even_when_the_cli_uses_a_different_one() {
+    let (_temp, host, target, entry) = installation();
+    let bin = host.home.join("node with 'quotes'/bin");
+    std::fs::remove_file(bin.join("npm")).unwrap();
+    std::fs::write(&entry, "#!/usr/bin/env node\n").unwrap();
+    std::os::unix::fs::symlink(entry, bin.join("codex")).unwrap();
+    let first = host.home.join("first");
+    let second = host.home.join("second");
+    for dir in [&first, &second] {
+        std::fs::create_dir(dir).unwrap();
+        write_fixture_executable(dir.join("node"), "runtime");
+    }
+    write_fixture_executable(second.join("npm"), "#!/usr/bin/env node\n");
+    let host = cli::with_search_dirs(host, &[bin, first.clone(), second.clone()]).unwrap();
+    assert_eq!(
+        crate::launch::resolve(&host, target, None).unwrap().node,
+        Some(first.join("node"))
+    );
+    let key = crate::plan_update(&host, target).target_key.unwrap();
+    std::fs::rename(second.join("node"), second.join("old")).unwrap();
+    write_fixture_executable(second.join("node"), "new");
+    assert!(matches!(
+        crate::planned_update::matching(&host, target, &key),
+        Err(crate::Error::TargetChanged)
+    ));
+}
+
+#[cfg(windows)]
+#[test]
+fn missing_npm_script_is_a_broken_launcher_but_a_custom_cmd_is_not() {
+    let (_temp, host, target, _entry) = installation();
+    let bin = host.home.join("node with 'quotes'");
+    let shim = bin.join("codex.cmd");
+    let host = cli::with_search_dirs(host, &[bin]).unwrap();
+    std::fs::write(
+        &shim,
+        r#""%dp0%\node.exe" "%dp0%\node_modules\@openai\codex\gone.js" %*"#,
+    )
+    .unwrap();
+    assert_eq!(
+        crate::launch::resolve(&host, target, None).unwrap().problem,
+        Some(crate::LaunchProblem::BrokenLauncher)
+    );
+    let error = crate::inspect(&host, target).unwrap_err();
+    assert!(matches!(error.root(), crate::Error::BrokenLauncher { .. }));
+    assert_eq!(
+        error.response().launch_problem,
+        Some(crate::LaunchProblem::BrokenLauncher)
+    );
+    assert_eq!(
+        crate::auth_status(&host, target)
+            .unwrap_err()
+            .response()
+            .launch_problem,
+        Some(crate::LaunchProblem::BrokenLauncher)
+    );
+    assert!(error.to_string().contains("codex.cmd"));
+    assert!(error.to_string().contains("gone.js"));
+    std::fs::write(
+        &shim,
+        r#""%~dp0\node_modules\@openai\codex\bin\codex.js" %*"#,
+    )
+    .unwrap();
+    let node = shim.with_file_name("node.exe");
+    write_fixture_executable(&node, "node");
+    let facts = crate::launch::resolve(&host, target, None).unwrap();
+    assert_eq!(facts.problem, None);
+    assert_eq!(facts.node, Some(node));
+    assert_eq!(facts.method, None);
+    std::fs::write(shim, "@echo off").unwrap();
+    assert_eq!(
+        crate::launch::resolve(&host, target, None).unwrap().problem,
+        None
+    );
+}

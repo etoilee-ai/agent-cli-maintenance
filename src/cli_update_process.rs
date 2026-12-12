@@ -231,17 +231,7 @@ async fn execute_command(
         .program
         .as_ref()
         .expect("automatic installation");
-    let mut paths = crate::cli::search_dirs(host);
-    if let Some(parent) = program.parent() {
-        paths.insert(0, parent.to_path_buf());
-    }
-    if let Some(parent) = installation
-        .executable
-        .as_ref()
-        .and_then(|path| path.parent())
-    {
-        paths.insert(0, parent.to_path_buf());
-    }
+    let paths = crate::launch::child_dirs(host, program, installation.executable.as_deref());
     let path = std::env::join_paths(paths)?;
     let mut command = CommandWrap::with_new(program, |command| {
         #[cfg(unix)]
