@@ -31,6 +31,8 @@ First-install actions are `install`, `ready`, `update`, `repair`, `unsupported` 
 
 Every provider operation accepts additional absolute search directories. For example, `agent-cli-maintenance resolve codex --search-dir /opt/tools/bin --search-dir /opt/node/bin` searches those directories in order before PATH and the built-in fallback directories. An explicit pin retains priority. Preserve these inputs across operations. Supply the host environment directly without sourcing shell profiles.
 
+If an npm launcher refers to an inaccessible script, selection fails before starting a provider probe. The error includes `launch_problem: "broken_launcher"` and names both paths in the diagnostic.
+
 A successful `resolve` returns `executable`, `resolved`, `method`, `path_prepend`, `node` and `problem`. Check `problem` first. Values include `missing_cli`, `invalid_override`, `not_executable`, `broken_launcher` and `missing_runtime`. Treat an unusable candidate as diagnostic evidence only. For a usable selection, launch the absolute `executable` with the host environment, prepending the returned directories in order to the same search PATH. Keep `resolved` for diagnostics. On Windows a selected `.cmd` requires a launcher capable of running command scripts.
 
 For a standard Unix `#!/usr/bin/env node` entry or recognized Windows npm JavaScript shim, `node` identifies the runtime found with the launcher directory first. A null problem cannot guarantee that a custom wrapper's dependencies are present. Verify the version and resolve again when launching. No shell profile or complete environment is returned.

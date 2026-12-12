@@ -51,7 +51,7 @@ impl Error {
             Self::TimedOut
             | Self::HomebrewConfirmationTimedOut(_)
             | Self::Probe(CliProbeError::VersionTimeout { .. }) => ErrorCategory::Timeout,
-            Self::Probe(_) => ErrorCategory::Probe,
+            Self::Probe(_) | Self::BrokenLauncher { .. } => ErrorCategory::Probe,
             Self::Io(_) => ErrorCategory::Io,
             Self::JoinPaths(_) => ErrorCategory::Environment,
             Self::Verification(_) => ErrorCategory::Verification,
@@ -66,6 +66,8 @@ impl Error {
         };
         ErrorResponse {
             error: code,
+            launch_problem: matches!(error, Self::BrokenLauncher { .. })
+                .then_some(LaunchProblem::BrokenLauncher),
             launcher_change: match error {
                 Self::LauncherChanged(change) => Some(change.clone()),
                 _ => None,

@@ -40,15 +40,10 @@ impl Selection {
         let entry = crate::launch::entry(&launcher, target)
             .as_deref()
             .map(|script| {
-                file_identity(script).map_err(|error| {
-                    std::io::Error::new(
-                        error.kind(),
-                        format!(
-                            "launcher {} refers to an inaccessible package entry {} ({error})",
-                            launcher.display(),
-                            script.display()
-                        ),
-                    )
+                file_identity(script).map_err(|source| Error::BrokenLauncher {
+                    launcher: launcher.clone(),
+                    entry: script.to_owned(),
+                    source,
                 })
             })
             .transpose()?;

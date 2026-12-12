@@ -76,6 +76,7 @@ export type ErrorResponse = {
   "category": ErrorCategory;
   "detail": string;
   "error": ErrorCode;
+  "launch_problem"?: (LaunchProblem | null);
   "launcher_change"?: (LauncherChange | null);
   "plan"?: (RecoveryPlan | null);
   "probe"?: (CliProbeError | null);

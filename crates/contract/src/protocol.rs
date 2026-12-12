@@ -234,6 +234,8 @@ pub enum LauncherChangeReason {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ErrorResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub launch_problem: Option<LaunchProblem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub launcher_change: Option<LauncherChange>,
     pub error: ErrorCode,
     pub detail: String,

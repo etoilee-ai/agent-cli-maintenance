@@ -87,6 +87,13 @@ pub enum Error {
     TargetChanged,
     #[error("normal discovery no longer selects the remembered launcher")]
     LauncherChanged(LauncherChange),
+    #[error("launcher {launcher} refers to an inaccessible package entry {entry} ({source})")]
+    BrokenLauncher {
+        launcher: PathBuf,
+        entry: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
     #[error("another CLI update is in progress")]
     Busy,
     #[error("this installation requires a manual update")]

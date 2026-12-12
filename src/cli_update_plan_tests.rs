@@ -351,8 +351,17 @@ fn missing_npm_script_is_a_broken_launcher_but_a_custom_cmd_is_not() {
         Some(crate::LaunchProblem::BrokenLauncher)
     );
     let error = crate::inspect(&host, target).unwrap_err();
-    assert!(
-        matches!(error.root(), crate::Error::Io(e) if e.kind() == std::io::ErrorKind::NotFound)
+    assert!(matches!(error.root(), crate::Error::BrokenLauncher { .. }));
+    assert_eq!(
+        error.response().launch_problem,
+        Some(crate::LaunchProblem::BrokenLauncher)
+    );
+    assert_eq!(
+        crate::auth_status(&host, target)
+            .unwrap_err()
+            .response()
+            .launch_problem,
+        Some(crate::LaunchProblem::BrokenLauncher)
     );
     assert!(error.to_string().contains("codex.cmd"));
     assert!(error.to_string().contains("gone.js"));

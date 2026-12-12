@@ -408,6 +408,16 @@
         "error": {
           "$ref": "#/$defs/ErrorCode"
         },
+        "launch_problem": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LaunchProblem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "launcher_change": {
           "anyOf": [
             {
