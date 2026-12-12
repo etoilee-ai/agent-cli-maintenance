@@ -1,6 +1,17 @@
 import { run, type Inspection, type ErrorResponse, type RunOptions } from '@etoilee-ai/agent-cli-maintenance/client';
 import type { Operation } from '@etoilee-ai/agent-cli-maintenance/protocol';
 async function consume() {
+  const inventory = await run('discover', 'codex', { probe: true, timeouts: { probeMs: 5000 } });
+  if (inventory.kind === 'response') {
+    for (const candidate of inventory.value.candidates) {
+      if (candidate.probe.status === 'ok') candidate.probe.version.toUpperCase();
+      if (candidate.probe.status === 'failed') candidate.probe.error.kind.toUpperCase();
+    }
+  }
+  // @ts-expect-error only discover takes probe
+  await run('check', 'codex', { probe: true });
+  // @ts-expect-error a filesystem-only inventory does not run probes
+  await run('discover', 'codex', { timeouts: { probeMs: 10 } });
   const result = await run('inspect', 'codex');
   if (result.kind === 'response') {
     const inspection: Inspection = result.value;

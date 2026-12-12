@@ -1653,3 +1653,124 @@ fn unsupported_or_malformed_budgets_are_request_errors() {
         assert!(output.stderr.is_empty());
     }
 }
+
+#[test]
+fn restoring_a_second_copy_guards_login_planning_update_and_reinspection() {
+    use agent_cli_maintenance::cli::executable_name;
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let mut host = native_claude(home);
+    let name = executable_name("claude");
+    let first = home.join("first");
+    fs::create_dir_all(&first).unwrap();
+    let second = home.join(".local/bin");
+    let launcher = second.join(&name);
+    let broken = first.join(&name);
+    fs::write(&broken, "not an executable image").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&broken, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    host.vars.insert(
+        "PATH".into(),
+        std::env::join_paths([&first, &second]).unwrap(),
+    );
+    let inventory = invoke(&host, "discover", "claude-code", true);
+    let candidates = inventory["candidates"].as_array().unwrap();
+    assert_eq!(
+        candidates[0]["launch"]["executable"],
+        broken.to_str().unwrap()
+    );
+    assert_eq!(
+        candidates[1]["launch"]["executable"],
+        launcher.to_str().unwrap()
+    );
+    assert_eq!(candidates[1]["probe"]["status"], "not_requested");
+    assert_eq!(candidates[1]["requires_pin"], false);
+    assert!(!home.join("logins").exists() && !home.join("updated").exists());
+    let dir = candidates[1]["search_dir"].as_str().unwrap();
+    let saved = candidates[1]["launch"]["executable"].as_str().unwrap();
+    let call = |op: &str, key: Option<&str>, ok: bool| {
+        let mut cmd = command(&host);
+        cmd.args([op, "claude-code", "--cancel-stdin", "--search-dir", dir]);
+        if let Some(key) = key {
+            cmd.args(["--expect-target", key]);
+        } else {
+            cmd.args(["--remembered-launcher", saved]);
+        }
+        let output = cmd.output().unwrap();
+        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.success(), ok, "{value}");
+        value
+    };
+    assert_eq!(call("check", None, true)["authentication"], "required");
+    assert_eq!(call("login", None, true)["authentication"], "authenticated");
+    fs::copy(common::fixture_binary(), &broken).unwrap();
+    let plan = call("plan", None, true);
+    assert_eq!(plan["executable"], saved);
+    let key = plan["target_key"].as_str().unwrap();
+    assert_eq!(
+        call("update", Some(key), true)["after"]["installation"]["executable"],
+        saved
+    );
+    assert_eq!(
+        call("check", None, true)["verification"]["installation"]["version"],
+        "2.1.90"
+    );
+    fs::remove_file(&launcher).unwrap();
+    for op in ["check", "plan", "login"] {
+        assert_eq!(
+            call(op, None, false)["launcher_change"]["reason"],
+            "missing"
+        );
+    }
+    assert_eq!(call("update", Some(key), false)["error"], "target_changed");
+    assert_eq!(
+        fs::read_to_string(home.join("logins"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn discovery_explains_shadowed_shims_and_never_probes_orphaned_native_shims() {
+    use agent_cli_maintenance::{
+        CandidateProbe, LaunchProblem, MaintenanceClient, OperationOptions,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let mut codex = providers::CODEX;
+    codex.cli.program = "isolated-codex";
+    let mut claude = providers::CLAUDE_CODE;
+    claude.cli.program = "isolated-claude";
+    fs::copy(common::fixture_binary(), home.join("isolated-codex.exe")).unwrap();
+    fs::write(
+        home.join("isolated-codex.cmd"),
+        "@echo off\r\necho codex-cli 1.0.0\r\n",
+    )
+    .unwrap();
+    fs::write(home.join("isolated-claude.cmd"),"@echo off\r\necho ran > orphan-ran\r\n\"%~dp0node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\" %*\r\n").unwrap();
+    let client = MaintenanceClient::new(HostEnv {
+        home: home.into(),
+        vars: [
+            ("PATH".into(), home.into()),
+            ("MAINTENANCE_FIXTURE_AGENT".into(), "codex".into()),
+        ]
+        .into(),
+    });
+    let opts = OperationOptions::default();
+    let found = client.discover(codex, &opts, true).unwrap().candidates;
+    assert!(!found[0].requires_pin && found[1].requires_pin);
+    assert!(matches!(&found[1].probe,CandidateProbe::Ok{version} if version.to_string()=="1.0.0"));
+    let orphan = client.discover(claude, &opts, true).unwrap().candidates;
+    assert_eq!(
+        orphan[0].launch.problem,
+        Some(LaunchProblem::BrokenLauncher)
+    );
+    assert!(matches!(orphan[0].probe, CandidateProbe::Unavailable));
+    assert!(!home.join("orphan-ran").exists());
+}

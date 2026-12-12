@@ -3,6 +3,29 @@ export type Authentication = {
   "authentication": CliAuthentication;
 };
 
+export type Candidate = {
+  "aliases": Array<string>;
+  "launch": LaunchInfo;
+  "probe": CandidateProbe;
+  "requires_pin": boolean;
+  "search_dir": string | null;
+  "sources": Array<CandidateSource>;
+};
+
+export type CandidateProbe = ({
+  "status": "not_requested";
+} | {
+  "status": "unavailable";
+} | {
+  "status": "ok";
+  "version": SemVer;
+} | {
+  "error": CliProbeError;
+  "status": "failed";
+});
+
+export type CandidateSource = "override" | "path" | "local_bin" | "claude_local" | "volta" | "bun" | "windows_npm" | "system" | "nvm" | "pnpm" | "npm_global" | "npm_prefix" | "npmrc" | "standalone";
+
 export type Capabilities = {
   "arch": string;
   "bundled": boolean;
@@ -85,9 +108,14 @@ export type CommandRequest = {
   "expected_target": string | null;
   "minimum": (SemVer | null);
   "operation": Operation;
+  "probe"?: boolean;
   "remembered_launcher"?: string | null;
   "search_dirs"?: Array<string>;
   "timeouts"?: (TimeoutOptions | null);
+};
+
+export type Discovery = {
+  "candidates": Array<Candidate>;
 };
 
 export type ErrorCategory = "invalid_input" | "environment" | "io" | "probe" | "execution" | "state" | "cancellation" | "timeout" | "verification";
@@ -137,7 +165,7 @@ export type LauncherChange = {
 
 export type LauncherChangeReason = "missing" | "mismatch";
 
-export type Operation = "capabilities" | "check" | "resolve" | "inspect" | "plan" | "update" | "verify" | "install-plan" | "install" | "auth-status" | "login";
+export type Operation = "capabilities" | "discover" | "check" | "resolve" | "inspect" | "plan" | "update" | "verify" | "install-plan" | "install" | "auth-status" | "login";
 
 export type Phase = "inspect" | "update" | "verify";
 

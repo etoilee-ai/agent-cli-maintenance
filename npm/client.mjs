@@ -2,15 +2,15 @@ import { isAbsolute } from 'node:path';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 const schema = JSON.parse(readFileSync(new URL('./protocol.schema.json', import.meta.url)));
-const shapes = { check: 'Check', capabilities: 'Capabilities', resolve: 'LaunchInfo', inspect: 'Inspection', verify: 'Verification', plan: 'UpdatePlan', 'install-plan': 'CliInstallPlan', install: 'Install', update: 'Update', 'auth-status': 'Authentication', login: 'Authentication' };
+const shapes = { discover: 'Discovery', check: 'Check', capabilities: 'Capabilities', resolve: 'LaunchInfo', inspect: 'Inspection', verify: 'Verification', plan: 'UpdatePlan', 'install-plan': 'CliInstallPlan', install: 'Install', update: 'Update', 'auth-status': 'Authentication', login: 'Authentication' };
 const timeoutOperations = {
-  probeMs: ['check', 'verify', 'inspect', 'install-plan', 'install', 'update'],
+  probeMs: ['discover', 'check', 'verify', 'inspect', 'install-plan', 'install', 'update'],
   authenticationMs: ['check', 'auth-status', 'login', 'install'],
   updateMs: ['update'],
   installMs: ['install'],
   loginMs: ['login'],
-  cleanupMs: ['check', 'verify', 'inspect', 'install-plan', 'install', 'update', 'auth-status', 'login'],
-  totalMs: ['check', 'verify', 'inspect', 'install-plan', 'install', 'update', 'auth-status', 'login'],
+  cleanupMs: ['discover', 'check', 'verify', 'inspect', 'install-plan', 'install', 'update', 'auth-status', 'login'],
+  totalMs: ['discover', 'check', 'verify', 'inspect', 'install-plan', 'install', 'update', 'auth-status', 'login'],
 };
 function matches(value, shape) {
   if (Object.hasOwn(shape, 'const')) return value === shape.const;
@@ -52,6 +52,10 @@ export function run(operation, agent, options = {}) {
       args.push(flag, options[key]);
     }
   }
+  if (options.probe !== undefined) {
+    if (operation !== 'discover' || typeof options.probe !== 'boolean') return Promise.reject(new TypeError('Invalid probe'));
+    if (options.probe) args.push('--probe');
+  }
   if (options.searchDirs !== undefined) {
     if (operation === 'capabilities' || !Array.isArray(options.searchDirs)) return Promise.reject(new TypeError('Invalid searchDirs'));
     for (const dir of options.searchDirs) {
@@ -68,6 +72,7 @@ export function run(operation, agent, options = {}) {
     const limits = options.timeouts;
     if (!limits || typeof limits !== 'object' || Array.isArray(limits) || ['plan', 'resolve', 'capabilities'].includes(operation)) return Promise.reject(new TypeError('Invalid timeouts'));
     for (const [key, ms] of Object.entries(limits)) {
+      if (operation === 'discover' && !options.probe && key !== 'totalMs') return Promise.reject(new TypeError('Phase timeouts require probe'));
       if (!Object.hasOwn(timeoutOperations, key) || !timeoutOperations[key].includes(operation)) return Promise.reject(new TypeError(`Unsupported timeout ${key} for ${operation}`));
       if (!Number.isInteger(ms) || ms < 1 || ms > 0xffffffff) return Promise.reject(new TypeError(`Invalid timeout ${key}`));
       args.push(`--${key.slice(0, -2)}-timeout-ms`, String(ms));

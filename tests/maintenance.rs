@@ -854,3 +854,118 @@ fn script_interpreters_are_consistent_across_resolution_and_probes() {
         "missing_runtime"
     );
 }
+
+#[test]
+fn bound_update_does_not_probe_a_fallback_after_losing_the_launcher() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let bin = home.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let release = home.join(".local/share/claude/versions/one");
+    executable(
+        &release,
+        "1.2.3 (Claude Code)",
+        "/bin/rm \"$HOME/.local/bin/claude\"",
+    );
+    symlink(release, bin.join("claude")).unwrap();
+    let fallback = home.join(".claude/local/claude");
+    executable(&fallback, "2.0.0 (Claude Code)", "exit 1");
+    fs::write(
+        &fallback,
+        "#!/bin/sh\ntouch \"$HOME/switched\"\necho '2.0.0 (Claude Code)'\n",
+    )
+    .unwrap();
+    let plan = invoke(home, &["plan", "claude-code"], true);
+    let result = invoke(
+        home,
+        &[
+            "update",
+            "claude-code",
+            "--expect-target",
+            plan["target_key"].as_str().unwrap(),
+        ],
+        false,
+    );
+    assert_eq!(result["error"], "target_changed", "{result}");
+    assert_eq!(result["stage"], "verify");
+    assert!(!home.join("switched").exists());
+}
+
+#[test]
+fn discovery_keeps_broken_entries_and_probes_once_per_runtime() {
+    use agent_cli_maintenance::{
+        CandidateProbe, HostEnv, LaunchProblem, MaintenanceClient, OperationOptions, providers,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let mut target = providers::CODEX;
+    target.cli.program = "fixture-discover-codex";
+    let bins: Vec<_> = ["dead", "broken", "one", "alias", "other", "slow"]
+        .map(|name| home.join(name))
+        .into();
+    for bin in &bins {
+        fs::create_dir_all(bin).unwrap();
+    }
+    let cmd = |i: usize| bins[i].join(target.cli.program);
+    let script = |path: &Path, body: &str| {
+        fs::write(path, body).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    script(&cmd(0), "#!/bin/sh\necho private-marker >&2\nexit 7\n");
+    symlink(home.join("missing"), cmd(1)).unwrap();
+    let entry = home.join("script");
+    script(&entry, "#!/usr/bin/env node\n");
+    for i in 2..=4 {
+        symlink(&entry, cmd(i)).unwrap();
+    }
+    for (name, version) in [("one", "1.2.3"), ("other", "2.0.0")] {
+        script(
+            &home.join(name).join("node"),
+            &format!(
+                "#!/bin/sh\n[ \"$2\" = --version ] || exit 9\necho run >> \"$HOME/probes\"\necho 'codex-cli {version}'\n"
+            ),
+        );
+    }
+    script(&cmd(5), "#!/bin/sh\nexec /bin/sleep 30\n");
+    let host = HostEnv {
+        home: home.into(),
+        vars: [("PATH".into(), std::env::join_paths(&bins).unwrap())].into(),
+    };
+    let client = MaintenanceClient::new(host);
+    let mut opts = OperationOptions::default();
+    opts.timeouts.probe = std::time::Duration::from_millis(400);
+    let listed = client.discover(target, &opts, false).unwrap().candidates;
+    assert!(!home.join("probes").exists());
+    assert_eq!(listed.len(), 5);
+    assert!(matches!(listed[0].probe, CandidateProbe::NotRequested));
+    assert_eq!(
+        listed[1].launch.problem,
+        Some(LaunchProblem::BrokenLauncher)
+    );
+    let probed = client.discover(target, &opts, true).unwrap().candidates;
+    assert!(
+        !serde_json::to_string(&probed)
+            .unwrap()
+            .contains("private-marker")
+    );
+    assert!(matches!(
+        probed[0].probe,
+        CandidateProbe::Failed {
+            error: agent_cli_maintenance::CliProbeError::VersionExited { .. }
+        }
+    ));
+    assert!(matches!(probed[1].probe, CandidateProbe::Unavailable));
+    assert_eq!(probed[2].aliases, vec![cmd(3)]);
+    assert!(matches!(&probed[2].probe,CandidateProbe::Ok{version} if version.to_string()=="1.2.3"));
+    assert!(matches!(&probed[3].probe,CandidateProbe::Ok{version} if version.to_string()=="2.0.0"));
+    assert!(matches!(
+        probed[4].probe,
+        CandidateProbe::Failed {
+            error: agent_cli_maintenance::CliProbeError::VersionTimeout { .. }
+        }
+    ));
+    assert_eq!(
+        fs::read_to_string(home.join("probes")).unwrap(),
+        "run\nrun\n"
+    );
+}

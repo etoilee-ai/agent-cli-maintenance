@@ -56,7 +56,19 @@ with tempfile.TemporaryDirectory() as directory:
     env["PATH"] = os.pathsep.join([str(other), str(first)])
     changed, _ = invoke(*request, answer="yes\n", code=1)
     assert changed["error"] == "target_changed" and changed["launcher_change"]["reason"] == "mismatch"
-    env["PATH"] = str(first)
+    # An unreadable version in the first directory must not hide a good second copy.
+    shadow = other / "claude"
+    shadow.write_text("#!/bin/sh\nexit 7\n")
+    shadow.chmod(0o755)
+    inventory = json.loads(subprocess.check_output([binary, "discover", "claude-code"], env=env))
+    # Never execute a developer's real CLI found in a built-in system directory.
+    if all(Path(c["launch"]["executable"]).is_relative_to(home) for c in inventory["candidates"]):
+        selected, _ = invoke("claude-code", "--first-working")
+        assert selected["launch"]["executable"] == saved and selected["can_update"]
+    invalid, _ = invoke(*request, "--first-working", code=1)
+    assert invalid["error"] == "usage"
+    shutil.copy2(fixture, shadow)
+    request += ["--search-dir", str(first)]
     invoke(*request, answer="no\n")
     assert not (home / "updated").exists()
     env["AGENT_CLI_CLAUDE_PATH"] = saved

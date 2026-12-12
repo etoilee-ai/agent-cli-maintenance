@@ -16,7 +16,9 @@ pub use authentication::{
     login_interruptible_for,
 };
 mod check;
+mod discovery;
 pub use check::{capabilities, check_interruptible};
+pub use discovery::discover_interruptible;
 mod client;
 mod error_response;
 mod host;
@@ -373,16 +375,27 @@ impl Maintenance<'_> {
             control
                 .check()
                 .map_err(|error| error.at_stage(Stage::Verify))?;
+            // A bound updater may replace the release, but losing the launcher must
+            // never cause verification to execute the next copy on PATH.
+            let after = (|| {
+                let current = plan(host, target);
+                if expected.is_some() && current.executable != installation.executable {
+                    return Err(Error::TargetChanged);
+                }
+                let observed = verification::inspect_selected_controlled(
+                    host,
+                    target,
+                    &current,
+                    interruptible,
+                    Some(control),
+                )?;
+                Ok(verification::assess(observed, requirements))
+            })()
+            .map_err(|e: Error| e.at_stage(Stage::Verify))?;
             Ok(Update {
                 before,
                 before_error,
-                after: verification::verify_controlled(
-                    host,
-                    target,
-                    requirements,
-                    interruptible,
-                    Some(control),
-                )?,
+                after,
             })
         })();
         if !matches!(&result, Err(error) if matches!(error.root(), Error::Shutdown(ShutdownError::Unconfirmed)))

@@ -150,6 +150,7 @@ pub struct UpdatePlan {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Operation {
     Capabilities,
+    Discover,
     Check,
     Resolve,
     Inspect,
@@ -160,6 +161,36 @@ pub enum Operation {
     Install,
     AuthStatus,
     Login,
+}
+
+/// Result of an optional, version-only probe. A failure belongs to one candidate.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum CandidateProbe {
+    NotRequested,
+    Unavailable,
+    Ok { version: Version },
+    Failed { error: crate::CliProbeError },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Candidate {
+    pub launch: LaunchInfo,
+    pub search_dir: Option<PathBuf>,
+    pub sources: Vec<CandidateSource>,
+    /// Same resolved entry, runtime and owner. Only the primary launcher was probed.
+    pub aliases: Vec<PathBuf>,
+    /// A shadowed launcher in the same directory needs a manual override to reproduce.
+    pub requires_pin: bool,
+    pub probe: CandidateProbe,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Discovery {
+    pub candidates: Vec<Candidate>,
 }
 
 /// Static support for this adapter and build. The local check determines availability.
@@ -216,6 +247,8 @@ pub struct TimeoutOptions {
 pub struct CommandRequest {
     pub operation: Operation,
     pub agent: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub probe: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeouts: Option<TimeoutOptions>,
     #[serde(default)]
@@ -346,6 +379,7 @@ pub struct ProgressEvent<P = ProgressPhase> {
 pub enum ProtocolMessage {
     Request(CommandRequest),
     Launch(LaunchInfo),
+    Discovery(Discovery),
     Capabilities(Capabilities),
     Check(Check),
     Inspection(Inspection),

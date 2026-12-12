@@ -10,6 +10,9 @@
       "$ref": "#/$defs/LaunchInfo"
     },
     {
+      "$ref": "#/$defs/Discovery"
+    },
+    {
       "$ref": "#/$defs/Capabilities"
     },
     {
@@ -53,6 +56,128 @@
       },
       "required": [
         "authentication"
+      ]
+    },
+    "Candidate": {
+      "type": "object",
+      "properties": {
+        "aliases": {
+          "description": "Same resolved entry, runtime and owner. Only the primary launcher was probed.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "launch": {
+          "$ref": "#/$defs/LaunchInfo"
+        },
+        "probe": {
+          "$ref": "#/$defs/CandidateProbe"
+        },
+        "requires_pin": {
+          "description": "A shadowed launcher in the same directory needs a manual override to reproduce.",
+          "type": "boolean"
+        },
+        "search_dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CandidateSource"
+          }
+        }
+      },
+      "required": [
+        "launch",
+        "search_dir",
+        "sources",
+        "aliases",
+        "requires_pin",
+        "probe"
+      ]
+    },
+    "CandidateProbe": {
+      "description": "Result of an optional, version-only probe. A failure belongs to one candidate.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "not_requested"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ok"
+            },
+            "version": {
+              "$ref": "#/$defs/SemVer"
+            }
+          },
+          "required": [
+            "status",
+            "version"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "error": {
+              "$ref": "#/$defs/CliProbeError"
+            },
+            "status": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "required": [
+            "status",
+            "error"
+          ]
+        }
+      ]
+    },
+    "CandidateSource": {
+      "type": "string",
+      "enum": [
+        "override",
+        "path",
+        "local_bin",
+        "claude_local",
+        "volta",
+        "bun",
+        "windows_npm",
+        "system",
+        "nvm",
+        "pnpm",
+        "npm_global",
+        "npm_prefix",
+        "npmrc",
+        "standalone"
       ]
     },
     "Capabilities": {
@@ -458,6 +583,9 @@
         "operation": {
           "$ref": "#/$defs/Operation"
         },
+        "probe": {
+          "type": "boolean"
+        },
         "remembered_launcher": {
           "type": [
             "string",
@@ -487,6 +615,20 @@
         "minimum",
         "channel_version",
         "expected_target"
+      ]
+    },
+    "Discovery": {
+      "type": "object",
+      "properties": {
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Candidate"
+          }
+        }
+      },
+      "required": [
+        "candidates"
       ]
     },
     "ErrorCategory": {
@@ -744,6 +886,7 @@
       "type": "string",
       "enum": [
         "capabilities",
+        "discover",
         "check",
         "resolve",
         "inspect",

@@ -181,6 +181,8 @@ Persist the inspected `executable` and pass its absolute path to `client.prepare
 
 ## Candidate paths
 
+Use `client.discover(target, &options, false)` for launch facts or pass `true` to run version probes. Inspect `CandidateProbe` for each result. For a selected unpinned candidate use `cli::with_search_dirs(host, candidate.search_dir.as_slice())` and retain the same environment across checks and maintenance. Pass the selected executable to `check`, `login_for` and `prepare_update_for`. See [choosing among installations](protocol.md#choosing-among-installations).
+
 `cli::candidate_paths(&host, target)` enumerates potential launchers without running them. A pin is exclusive even if invalid. Repeated paths combine their sources. Sources explain where a name was found and provide no permission to update it. Keep the search directory as well as the executable, since a Windows npm binary can be nested below its prefix.
 
 The extra search roots include `PNPM_HOME`, macOS `~/Library/pnpm`, `~/.npm-global`, the npm prefix environment variable and a literal absolute or `~/` prefix from the supplied home's `.npmrc` (up to 64 KiB). npm commands live under `bin` on Unix and directly under the prefix on Windows. No profile or npm command runs. These roots only participate in candidate enumeration unless supplied to normal discovery. nvm fallback directories now sort by semantic version, newest first.

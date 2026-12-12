@@ -41,6 +41,27 @@ Keep the progress indicator indeterminate during the upstream payload transfer. 
 
 `RunOptions<K>` restricts options to the selected operation. `minimum` and `channelVersion` are accepted by `check`, `verify`, `update`, `install` and `install-plan`; `expectedTarget` is accepted only by `update`. Version values must be complete SemVer strings, such as `1.2.3` or `1.2.3-beta.1`. JavaScript callers receive a `TypeError` for unsupported options or malformed versions before any process starts. The library supplies no version floor.
 
+For a [first-use choice](protocol.md#choosing-among-installations), `run('discover', agent, { env })` lists launchers without running them. Only opt into version probes for trusted locations. A host can choose the first working unpinned installation as follows.
+
+```js
+const inventory = await run('discover', agent, {
+  env, probe: true, timeouts: { probeMs: 5000, totalMs: 30000 },
+});
+if (inventory.kind === 'response') {
+  const choice = inventory.value.candidates.find(c => !c.requires_pin && c.probe.status === 'ok');
+  if (choice?.search_dir && choice.launch.executable) {
+    const selected = {
+      searchDirs: [choice.search_dir],
+      rememberedLauncher: choice.launch.executable,
+    };
+    const checked = await run('check', agent, { env, ...selected });
+    // Save selected only after a successful check of that same executable.
+  }
+}
+```
+
+On restart, use the saved options directly. Reuse them for a fresh `plan` and explicitly requested `login`. For an approved update pass `searchDirs` and the plan's fresh `expectedTarget`, then run the guarded check again.
+
 For a desktop status view use `run('capabilities', 'codex')` to check operation support, then `run('check', 'codex', { env, rememberedLauncher: savedExecutable })`. Read [the combined facts](protocol.md#a-read-only-desktop-check) even if the requested version is unmet.
 
 Use `run('resolve', 'codex', { env, searchDirs: ['/opt/tools/bin'] })` for [launch facts](protocol.md#reproducing-a-launch). Supply the same search directories to every operation.
