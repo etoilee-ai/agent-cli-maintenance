@@ -91,8 +91,19 @@ Add this repository as a package dependency and link the `AgentCLIMaintenance` l
 import AgentCLIMaintenance
 
 let client = MaintenanceClient(executable: bundledTool)
-let capabilities = try await client.capabilities(.codex)
+let inventory = try await client.discover(.codex, probe: true)
+if let choice = inventory.value.candidates.first(where: { $0.probe.status == .ok && !$0.requiresPin }) {
+    let selection = try Selection(.codex, candidate: choice)
+    let status = try await client.check(selection)
+    let plan = try await client.loginPlan(selection)
+    if let key = plan.targetKey {
+        let auth = try await client.authStatus(selection, expectedTarget: key)
+        // Use status.value and auth.authentication to decide what to offer.
+    }
+}
 ```
+
+Choose and persist launchers in the app. Use the same environment and search directories throughout. The [Swift example](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/swift) covers confirmed updates, host-owned login, errors and cancellation.
 
 The client checks protocol v2 and decodes extensible wire values. Run `swift test` to test the transport and `node scripts/generate-swift.mjs` after changing the generated protocol schema.
 

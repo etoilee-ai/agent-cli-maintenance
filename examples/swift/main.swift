@@ -1,49 +1,5 @@
 import Foundation
-
-struct Version: Decodable { let protocol_version: Int }
-struct Capabilities: Decodable { let operations: [String] }
-struct Installation: Codable {
-  let executable: String
-  let version: String
-  let method: String?
-}
-struct Verification: Codable {
-  let installation: Installation
-  let meets_minimum: Bool?
-}
-struct Launch: Codable {
-  let executable: String?
-  let resolved: String?
-  let problem: String?
-  let path_prepend: [String]
-  let node: String?
-}
-struct Discovery: Decodable {
-  struct Candidate: Decodable {
-    struct Probe: Decodable { let status: String }
-    let launch: Launch
-    let search_dir: String?
-    let requires_pin: Bool
-    let probe: Probe
-  }
-  let candidates: [Candidate]
-}
-struct Check: Codable {
-  let launch: Launch
-  let verification: Verification?
-  let authentication: String?
-  let action: String
-  let can_update: Bool
-  let manual_reason: String?
-}
-struct Plan: Decodable {
-  struct Decision: Decodable { let automatic: Bool }
-  let plan: Decision
-  let executable: String?
-  let method: String?
-  let target_key: String?
-}
-struct Update: Decodable { let after: Verification }
+import AgentCLIMaintenance
 
 func report<T: Encodable>(_ value: T, code: Int32) -> Never {
   if let data = try? JSONEncoder().encode(value) {
@@ -58,7 +14,7 @@ func reportNative(_ json: Data, code: Int32) -> Never {
   exit(code)
 }
 
-func demo() throws -> Never {
+func demo() async throws -> Never {
   var args = CommandLine.arguments.dropFirst()
   guard let path = args.popFirst(), path.hasPrefix("/"),
     let agent = args.popFirst(), !agent.hasPrefix("-")
@@ -68,8 +24,8 @@ func demo() throws -> Never {
   var update = false
   var firstWorking = false
   var search = [String]()
-  var requirements = [String]()
-  var remembered = [String]()
+  var requirements = Requirements()
+  var remembered: String?
   while let argument = args.popFirst() {
     switch argument {
     case "--external-login" where !externalLogin: externalLogin = true
@@ -85,100 +41,88 @@ func demo() throws -> Never {
         throw Failure(error: "usage")
       }
       if argument == "--minimum" {
-        requirements += [argument, value]
+        guard requirements.minimum == nil else { throw Failure(error: "usage") }
+        requirements.minimum = value
       } else if argument == "--search-dir" {
-        search += [argument, value]
+        search.append(value)
       } else {
-        remembered += [argument, value]
+        guard remembered == nil else { throw Failure(error: "usage") }
+        remembered = value
       }
     default: throw Failure(error: "usage")
     }
   }
-  if externalLogin ? (update || firstWorking || !requirements.isEmpty) : loginTimeout != nil {
+  if externalLogin ? (update || firstWorking || requirements.minimum != nil) : loginTimeout != nil {
     throw Failure(error: "usage")
   }
-  let cancellation = Cancellation()
-  let signals = [SIGINT, SIGTERM].map { number -> DispatchSourceSignal in
-    signal(number, SIG_IGN)
-    let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
-    source.setEventHandler { if !cancellation.cancel() { exit(130) } }
-    source.resume()
-    return source
-  }
-  defer { signals.forEach { $0.cancel() } }
-  let client = Maintenance(
-    cancellation: cancellation, binary: URL(fileURLWithPath: path),
-    environment: ProcessInfo.processInfo.environment)
-  guard try client.run(Version.self, ["--version"]).value.protocol_version == 2 else {
-    throw Failure(error: "incompatible_protocol")
-  }
-  let supported = try client.run(Capabilities.self, ["capabilities", agent]).value.operations
+  guard let provider = Provider(rawValue: agent) else { throw Failure(error: "unsupported") }
+  let client = MaintenanceClient(executable: URL(fileURLWithPath: path))
+  var selection = Selection(provider, searchDirs: search, rememberedLauncher: remembered)
+  let supported = try await client.capabilities(provider).operations
   if externalLogin {
-    guard supported.contains("login-plan"), supported.contains("auth-status") else {
-      throw Failure(error: "unsupported")
-    }
-    try client.externalLogin(agent, search: search, remembered: remembered, timeout: loginTimeout ?? 300000)
+    guard supported.contains(.loginPlan), supported.contains(.authStatus) else { throw Failure(error: "unsupported") }
+    try await client.externalLogin(selection, timeout: loginTimeout ?? 300000)
   }
-  let needed = update ? ["check", "plan", "update"] : ["check"]
-  guard needed.allSatisfy(supported.contains) else { throw Failure(error: "unsupported") }
+  if update && !(supported.contains(.plan) && supported.contains(.update)) { throw Failure(error: "unsupported") }
   if firstWorking {
-    // First use only. Never let a saved selection fall through to a new copy.
-    guard remembered.isEmpty else { throw Failure(error: "usage") }
-    guard supported.contains("discover") else { throw Failure(error: "unsupported") }
-    let inventory = try client.run(
-      Discovery.self, ["discover", agent, "--probe", "--total-timeout-ms", "30000"] + search)
+    guard remembered == nil else { throw Failure(error: "usage") }
+    let inventory = try await client.discover(provider, searchDirs: search, probe: true, timeouts: .init(total: 30000))
     guard let choice = inventory.value.candidates.first(where: {
-      $0.probe.status == "ok" && (!$0.requires_pin || $0.search_dir == nil)
-    }), let path = choice.launch.executable else {
-      reportNative(inventory.json, code: 1)
-    }
-    if let directory = choice.search_dir {
-      search = ["--search-dir", directory] + search
+      $0.probe.status == .ok && (!$0.requiresPin || $0.searchDir == nil)
+    }), let path = choice.launch.executable else { reportNative(inventory.json, code: 1) }
+    selection = try Selection(provider, candidate: choice, searchDirs: search)
+    if let directory = choice.searchDir {
       show("Restore with --search-dir \(directory.debugDescription) --remembered-launcher \(path.debugDescription)")
     }
-    remembered = ["--remembered-launcher", path]
   }
-  let check = ["check", agent] + requirements + search
-  let initial = try client.run(Check.self, check + remembered)
+  let initial = try await client.check(selection, requirements: requirements)
   let status = initial.value
   guard update else { reportNative(initial.json, code: 0) }
-  guard status.can_update, let launcher = status.launch.executable,
+  guard status.canUpdate, let launcher = status.launch.executable,
     let current = status.verification?.installation
   else { reportNative(initial.json, code: 1) }
 
-  let guardArgs = ["--remembered-launcher", launcher]
-  let plan = try client.run(Plan.self, ["plan", agent] + search + guardArgs).value
-  guard plan.executable == launcher, plan.plan.automatic,
-    let key = plan.target_key, !key.isEmpty
+  let bound = Selection(provider, searchDirs: selection.searchDirs, rememberedLauncher: launcher)
+  let plan = try await client.updatePlan(bound)
+  guard plan.executable == launcher, plan.plan.automatic, plan.targetKey?.isEmpty == false
   else { throw Failure(error: "manual_required") }
-  show(
-    "Update \(launcher.debugDescription) (\(current.version)) via \(plan.method ?? "unknown")? Type yes to confirm."
-  )
-  guard readLine() == "yes" else { reportNative(initial.json, code: 0) }
-  let result = try client.run(
-    Update.self, ["update", agent, "--expect-target", key] + requirements + search)
-  guard result.value.after.installation.executable == launcher else {
-    throw Failure(error: "target_changed")
+  show("Update \(launcher.debugDescription) (\(current.version)) via \(plan.method?.rawValue ?? "unknown")? Type yes to confirm.")
+  guard try confirmed() else { reportNative(initial.json, code: 0) }
+  let result = try await client.update(bound, plan: plan, requirements: requirements) { event in
+    show("progress \(event.phase.rawValue.debugDescription)")
   }
-  let next = try client.run(Check.self, check + guardArgs)
-  guard let verified = next.value.verification,
-    verified.installation.version == result.value.after.installation.version
-  else {
-    throw Failure(error: "verification_failed")
-  }
-  reportNative(next.json, code: result.code)
+  guard result.value.after.installation.executable == launcher else { throw Failure(error: "target_changed") }
+  let next = try await client.check(bound, requirements: requirements)
+  guard next.value.verification?.installation.version == result.value.after.installation.version
+  else { throw Failure(error: "verification_failed") }
+  reportNative(next.json, code: result.exitCode)
 }
 
 signal(SIGPIPE, SIG_IGN)
-do {
-  try demo()
-} catch let native as NativeFailure {
-  if native.failure.reason == "unconfirmed" {
-    show("Cleanup could not be confirmed. Do not retry automatically.")
+let worker = Task.detached { () -> Void in
+  do {
+    try await demo()
+  } catch let MaintenanceError.native(error, json) {
+    if error.reason == .unconfirmed { show("Cleanup could not be confirmed. Do not retry automatically.") }
+    reportNative(json, code: 1)
+  } catch let failure as Failure {
+    report(failure, code: 1)
+  } catch MaintenanceError.unsupported {
+    report(Failure(error: "unsupported"), code: 1)
+  } catch MaintenanceError.incompatibleProtocol {
+    report(Failure(error: "incompatible_protocol"), code: 1)
+  } catch is CancellationError {
+    report(Failure(error: "shutdown", reason: "stopping"), code: 1)
+  } catch {
+    report(Failure(error: "transport_error"), code: 2)
   }
-  reportNative(native.json, code: 1)
-} catch let failure as Failure {
-  report(failure, code: 1)
-} catch {
-  report(Failure(error: "transport_error"), code: 2)
 }
+let signals = [SIGINT, SIGTERM].map { number -> DispatchSourceSignal in
+  signal(number, SIG_IGN)
+  let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+  source.setEventHandler { worker.cancel() }
+  source.resume()
+  return source
+}
+await worker.value
+signals.forEach { $0.cancel() }
