@@ -1,10 +1,72 @@
 # Agent CLI Maintenance
 
-A Rust library and JSON executable for hosts that use local Codex CLI or Claude Code installations. A host can plan an update for the executable it selected and independently check which copy it will launch next. Installation, login and update run only when explicitly invoked by the caller. Authorization, user confirmation, version requirements, admission and recovery policies belong to the caller.
+**Update the copy of Codex CLI or Claude Code that your app actually launches.** Find its path and version, review an update plan, then check what your app will run next.
 
-## Node.js
+[crates.io](https://crates.io/crates/agent-cli-maintenance) · [npm](https://www.npmjs.com/package/@etoilee-ai/agent-cli-maintenance) · [Desktop example](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/desktop) · [Releases](https://github.com/etoilee-ai/agent-cli-maintenance/releases) · [MIT](LICENSE)
 
-Install with `npm install @etoilee-ai/agent-cli-maintenance`. The package contains both native executables and has no runtime npm dependencies or install scripts.
+**Supported platforms** — macOS on Apple Silicon and Windows x64. Use Rust 1.97+ to embed the library or Node.js 20+ for the npm client. You can also bundle the native JSON executable without a Node.js runtime.
+
+![Desktop example inspecting a simulated Claude Code installation, setting a minimum version, confirming an update and verifying the same path](https://raw.githubusercontent.com/etoilee-ai/agent-cli-maintenance/main/media/desktop-update.gif)
+
+*The [desktop example](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/desktop) runs against a simulated CLI. It finds 2.1.89, requests 2.1.90 as the minimum and verifies the result after confirmation.*
+
+## Why the selected copy matters
+
+A user can have a standalone CLI and an npm copy on the same machine. An npm upgrade can succeed while your desktop app still launches the older standalone binary.
+
+1. **Inspect** the CLI using the same environment your app uses to launch it.
+2. **Plan** an update for that installation. Show the user the proposed action or manual instructions.
+3. **Confirm** in your app. A prepared Rust update rechecks the target before execution. If it changed, show a fresh plan and ask again.
+4. **Verify** the selected path and version after the update. Your app supplies any minimum or channel version it requires.
+
+Your app decides when to install, update or sign in. It also controls user consent, session conflicts and recovery. The library reports progress, supports cancellation and tracks whether its child processes have exited.
+
+## Platform support
+
+| Platform | Codex CLI | Claude Code |
+| --- | --- | --- |
+| macOS arm64 | Official standalone install and update, npm, Homebrew | Official native install and update (stable/latest), npm in the selected prefix, both Homebrew casks |
+| Windows x64 | Official standalone install and update, npm | Official native install and update (stable/latest), npm, official user-scoped WinGet package |
+
+First installs use the official standalone or native installer. Other listed methods cover existing installations. System-wide WinGet installations require manual action. A custom path, an unidentified installation or a required privilege elevation can also lead to a manual plan.
+
+The npm package bundles only the two platform and architecture pairs above. Intel Macs, Windows arm64 and Linux have no bundled executable. npm checks OS and CPU separately, so installation alone does not prove the pair is supported. `executablePath()` rejects unsupported pairs.
+
+## Try a read-only inspection
+
+With Node.js 20+ and an existing CLI on a supported platform, run either command. `npx` fetches the maintenance package. Inspection runs the selected CLI's version probe without installing, updating or signing in to the provider.
+
+```sh
+npx @etoilee-ai/agent-cli-maintenance inspect codex
+npx @etoilee-ai/agent-cli-maintenance inspect claude-code
+```
+
+The JSON response includes the executable, resolved path and version. Use `AGENT_CLI_CODEX_PATH` or `AGENT_CLI_CLAUDE_PATH` to select a specific copy. If the CLI is missing, use `install-plan` to preview the proposed installation.
+
+### Rust
+
+```sh
+cargo add agent-cli-maintenance
+```
+
+```rust
+use agent_cli_maintenance::{MaintenanceClient, OperationOptions, providers};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = MaintenanceClient::from_process()?;
+    let cli = client.inspect(providers::CODEX, &OperationOptions::default())?;
+    println!("{} at {}", cli.version, cli.executable.display());
+    Ok(())
+}
+```
+
+This example is synchronous. In Tokio, use `client.spawn` for blocking operations. Use `prepare_update` to hold a single-use plan across a confirmation dialog, `with_shutdown` to share a host gate and `shutdown(deadline)` to cancel and drain work. The [Rust guide](docs/rust.md) covers these flows. Cargo includes [agent-cli-contract](https://crates.io/crates/agent-cli-contract) transitively.
+
+### Node.js and TypeScript
+
+```sh
+npm install @etoilee-ai/agent-cli-maintenance
+```
 
 ```js
 import { run } from '@etoilee-ai/agent-cli-maintenance/client';
@@ -17,64 +79,30 @@ if (result.kind === 'error') {
 }
 ```
 
-The typed asynchronous client handles progress, output validation and cooperative cancellation. See the [Node.js integration guide](docs/node.md) for caller-owned requirements and target-bound updates. `executablePath()` from the root export is available for direct process integration.
+The [typed client](docs/node.md) handles progress, output validation and cooperative cancellation. For updates, keep the plan's `target_key` and supply it as `expectedTarget` after confirmation. Keep the same environment and version requirements. The package has no runtime npm dependencies or install scripts.
 
-Desktop hosts can copy the matching executable from `native/darwin-arm64/` or `native/win32-x64/` into application resources at build time. Preserve the Unix executable bit. End users of a bundled native binary do not need Node.js.
+## Native executable and JSON protocol
 
-## Rust
+Desktop apps can copy the matching executable from `native/darwin-arm64/` or `native/win32-x64/` in the npm package into their resources at build time. Preserve the Unix executable bit. The npm root export provides `executablePath()` for direct process integration.
 
-Run `cargo add agent-cli-maintenance`. `MaintenanceClient` owns the environment snapshot and operation lifecycle; `OperationOptions` supplies caller requirements, cancellation and timeouts. `with_shutdown` composes with a host gate; `shutdown(deadline)` cancels and drains owned work. `PlannedUpdate` binds a reviewed update to its environment, requirements and target. In Tokio hosts, `client.spawn` runs blocking work on the blocking pool. Synchronous hosts can call its methods directly. See the [Rust embedding guide](docs/rust.md) for examples and shutdown handling.
+Run `agent-cli-maintenance --help` for commands or `--version` for the package and protocol versions. Each call writes one JSON result to stdout and progress events to stderr. Read stdout even on a nonzero exit for structured errors or unmet version requirements.
 
-Cargo resolves `agent-cli-contract` transitively. Applications that only need shared types can depend on that crate directly.
-
-Only macOS arm64 and Windows x64 are bundled. Intel macOS, Windows arm64 and Linux have no bundled executable, even though npm's separate `os` and `cpu` lists cannot express these paired restrictions. `executablePath()` throws on an unsupported pair. Node.js 20 or later is required only for the npm wrapper.
-
-For complete integrations, see the [Node.js host example](docs/node.md), [Rust embedding guide](docs/rust.md), [JSON protocol and recovery reference](docs/protocol.md), and [process ownership design](docs/design.md). Rust process-running APIs are synchronous; use `client.spawn` or `tokio::task::spawn_blocking` in an async host.
-
-For runnable Rust and Node callers, see [the demo guide](docs/examples.md). Both default to inspection and demonstrate explicit installation/update, caller-owned version requirements, progress, cancellation, shutdown and failure recovery. Their shared acceptance suite uses isolated fake providers on both supported operating systems.
-
-## JSON protocol
-
-The executable is `agent-cli-maintenance`. Each call writes one JSON result to stdout. Progress events go to stderr. Exit zero means success for the requested operation. Read stdout on nonzero exit for structured errors and unmet verification requirements.
-
-`agent-cli-maintenance --help` and `agent-cli-maintenance --version` also return JSON. The version response identifies both the package version and JSON protocol version.
-
-| Operation | Host usage |
+| Command | When to use it |
 | --- | --- |
-| `inspect` | Get the executable, resolved path, owner and version. |
-| `plan` | Read the automatic or manual decision and opaque target key. |
-| `update` | Pass `--expect-target KEY` to bind execution to that plan. |
-| `verify` | Rediscover from the original host environment. Pass `--minimum VERSION` and optionally the known `--channel-version VERSION`. |
-| `install-plan` / `install` | Pass the same optional version requirements to both operations; inspect the first-install plan, then install using the reviewed upstream bootstrap. Recheck authentication. |
-| `auth-status` / `login` | Read the login state or start the provider's official sign-in flow. |
+| `inspect` | Find the selected path, resolved path, update method and version. |
+| `plan` / `update` | Preview the decision, then pass `--expect-target KEY` to bind an authorized update to the reviewed target. |
+| `verify` | Rediscover the CLI using the original environment. Optionally supply `--minimum VERSION` and `--channel-version VERSION`. |
+| `install-plan` / `install` | Preview a first install, then install on explicit request with the same requirements. |
+| `auth-status` / `login` | Check authentication or explicitly start the provider's official sign-in flow. |
 
-Pass `codex` or `claude-code` after the operation. Preserve the host's environment across planning and execution. `AGENT_CLI_CODEX_PATH` and `AGENT_CLI_CLAUDE_PATH` are explicit overrides. A pinned copy, an unidentified installation or one needing elevation can return a manual plan. For interactive sign-in, run `agent-cli-maintenance login <agent-id>` from a terminal. The provider can display its browser fallback URL directly on that terminal. Piped and embedded hosts receive only the authentication result. If the browser asks for a code to be pasted into the CLI, or does not open, cancel and use the provider’s terminal login command (for Codex, `codex login`), then recheck `auth-status`.
+Pass `codex` or `claude-code` after the command. For interactive login, use a terminal so the provider can display its fallback URL. Embedded hosts receive only the authentication result. If login requires a pasted code or the browser fails to open, cancel, use the provider's terminal login command and recheck `auth-status`.
 
-## Supported installations
+Verification checks selection identity before and after the version probe, including known npm payloads. Another application can still change files afterwards. Resolve the CLI again when launching. See the [JSON protocol](docs/protocol.md) and [process ownership and cleanup guide](docs/design.md).
 
-| Platform | Codex | Claude Code |
-| --- | --- | --- |
-| macOS arm64 | Official standalone first install/update, npm, Homebrew | Official native first install/update (stable/latest), npm in the selected prefix, both Homebrew casks |
-| Windows x64 | Official standalone first install/update, npm | Official native first install/update (stable/latest), npm, official user-scoped WinGet package. System-scoped WinGet requires manual action. |
+## Examples and validation
 
-Each adapter declares its owner, updater and first-install trust anchors in `src/providers`. When upstream changes an installer, verify its contents and SHA-256 before updating the pin. Recheck the launcher, update and verification results on the affected native OS. Run `cargo test --workspace --locked` for the host-independent regressions.
+- [Run the Rust, Node.js and desktop examples](docs/examples.md) to try progress, cancellation and recovery.
+- [Release CI](https://github.com/etoilee-ai/agent-cli-maintenance/actions/workflows/release.yml) tests both platforms and checks published packages with independent consumers.
+- [Daily compatibility checks](https://github.com/etoilee-ai/agent-cli-maintenance/actions/workflows/upstream-compatibility.yml) exercise real first installs and native upgrades in disposable environments without provider credentials.
 
-The independent upstream compatibility workflow checks bootstrap drift and real first installation/native upgrades for both providers on both supported OSes. It runs on relevant PR changes and daily, using disposable runner homes and no provider credentials. See [release and compatibility validation](docs/releasing.md).
-
-Verification checks selection identity before and after the version probe, including known npm payloads. It detects changes during that probe; it does not reserve an executable against later changes by another application. Preserve the host environment and resolve again when launching. Unix Ctrl-C and SIGTERM cancel owned work and wait for cleanup; embedded callers should use the explicit shutdown APIs. See [cancellation and recovery](docs/design.md).
-
-## Release
-
-Pull requests run formatting, strict clippy, all-feature tests, demo acceptance and documentation checks on both supported platforms. CI produces one npm tarball, installs it on fresh macOS and Windows runners with Node.js 20 and 24, and verifies the packaged wrapper, client and Node demo. Relevant runtime or packaging changes additionally exercise a guarded real npm upgrade, verification and a shadowing old CLI; main and release runs always include that rehearsal. Documentation, ordinary demo and fixture-only changes avoid real provider downloads while retaining candidate validation. See the [CI trigger matrix](docs/releasing.md). Download the **npm-candidate** artifact for a release rehearsal.
-
-Set up the npm scope and publishing permission before the first release. Configure npm trusted publishing for GitHub repository `etoilee-ai/agent-cli-maintenance`, workflow `release.yml`, environment `npm`. If the new package needs token-based bootstrap, supply a publish-capable granular token as the `NPM_TOKEN` secret of the `npm` environment. Follow your npm account's publishing and 2FA requirements.
-
-For a stable release, update both Rust crate versions, the contract dependency and the npm package version, refresh Cargo.lock, merge the reviewed commit and push a matching `vX.Y.Z` tag. The tag workflow checks the versions and publishes the **same tarball** that passed both installed-host jobs. The release also publishes the Rust workspace to crates.io in dependency order after both installed-host checks pass. Configure the `CARGO_REGISTRY_TOKEN` secret in the `crates-io` environment with publishing rights for both crates, including new-crate permission for first publication.
-
-Release tags must point into merged main history. After both registries are published, macOS and Windows jobs download the public archives, compare their hashes to the tested candidates, install the npm package and compile independent crates.io consumers. The [release guide](docs/releasing.md) explains the main-branch gate, verification reports and failure recovery.
-
-To publish the Rust crates for an existing npm version, run this workflow on `main` with the `publish_crates` input enabled. The default manual run only builds and tests.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks and fixture conventions, [SECURITY.md](SECURITY.md) for vulnerability reporting, and [CHANGELOG.md](CHANGELOG.md) for release details.
-
-MIT licensed. See LICENSE.
+[Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [Changelog](CHANGELOG.md) · [Release and validation guide](docs/releasing.md)
