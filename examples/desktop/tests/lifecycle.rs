@@ -263,3 +263,29 @@ fn an_unconfirmed_worker_never_permits_window_exit() {
     ui.request_close(Duration::from_secs(1));
     settle(&mut ui, State::CloseFailed);
 }
+
+#[test]
+fn unknown_installations_show_alternatives_without_claiming_an_update_method() {
+    let temp = tempfile::tempdir().unwrap();
+    let rt = runtime();
+    let mut host = environment(temp.path(), "");
+    let custom = temp.path().join(if cfg!(windows) {
+        "custom.exe"
+    } else {
+        "custom"
+    });
+    fs::copy(fixture(), &custom).unwrap();
+    host.vars
+        .insert("AGENT_CLI_CLAUDE_PATH".into(), custom.into_os_string());
+    let client = MaintenanceClient::new(host);
+    let mut ui = Controller::new(client, rt.handle().clone(), providers::CLAUDE_CODE);
+    ui.plan_update(Requirements::default()).unwrap();
+    settle(&mut ui, State::Idle);
+    assert!(!ui.can_update());
+    assert!(
+        ui.message.contains("Possible alternative"),
+        "{}",
+        ui.message
+    );
+    assert!(!ui.message.contains("Update method:"));
+}

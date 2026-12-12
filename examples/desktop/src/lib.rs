@@ -58,7 +58,7 @@ fn update_summary(plan: &PlannedUpdate) -> String {
     if let Some(path) = &installation.executable {
         lines.push(format!("Executable: {}", path.display()));
     }
-    if let Some(method) = installation.execution_method() {
+    if let Some(method) = installation.method {
         lines.push(format!("Update method: {method:?}"));
     }
     if let Some(version) = &plan.requirements().minimum {
@@ -68,7 +68,14 @@ fn update_summary(plan: &PlannedUpdate) -> String {
         lines.push(format!("Channel version: {version}"));
     }
     for command in &installation.plan.commands {
-        lines.push(format!("Command: {}", command.command));
+        if installation.method.is_some() {
+            lines.push(format!("Command: {}", command.command));
+        } else {
+            lines.push(format!(
+                "Possible alternative ({:?}): {}",
+                command.method, command.command
+            ));
+        }
     }
     lines.join("\n")
 }
