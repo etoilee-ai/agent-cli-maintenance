@@ -188,3 +188,7 @@ Use `client.discover(target, &options, false)` for launch facts or pass `true` t
 The extra search roots include `PNPM_HOME`, macOS `~/Library/pnpm`, `~/.npm-global`, the npm prefix environment variable and a literal absolute or `~/` prefix from the supplied home's `.npmrc` (up to 64 KiB). npm commands live under `bin` on Unix and directly under the prefix on Windows. No profile or npm command runs. These roots only participate in candidate enumeration unless supplied to normal discovery. nvm fallback directories now sort by semantic version, newest first.
 
 For Unix Node scripts, resolution recognizes absolute Node interpreters and common `env node` shebangs. Version and authentication probes look for Node beside the launcher, then beside its resolved script, then along the remaining search path. Package managers retain their own runtime lookup.
+
+## Host-owned login
+
+Use `client.login_plan(target, &options, remembered)` and inspect `LoginAction`. Only `LoginAction::Login` supplies a command and a login key. Set `OperationOptions.expected_target` to that key for `client.auth_status_for(target, &options, plan.launch.executable.as_deref())` before and after external execution. Use the same client and host. Search directories supplied via `cli::with_search_dirs` already occur in the host PATH. See [host-owned login](protocol.md#host-owned-login) for consent, execution, verification and cleanup.

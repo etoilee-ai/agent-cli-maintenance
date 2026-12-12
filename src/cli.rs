@@ -200,6 +200,14 @@ pub fn search_dirs(host: &HostEnv) -> Vec<PathBuf> {
         .collect()
 }
 
+pub(crate) fn fallback_dirs(host: &HostEnv) -> Vec<PathBuf> {
+    candidates::locations(host)
+        .into_iter()
+        .filter(|(dir, source)| dir.is_absolute() && *source != crate::CandidateSource::Path)
+        .map(|(dir, _)| dir)
+        .collect()
+}
+
 /// Prepend absolute host-supplied directories for discovery and child processes.
 /// Reuse the resulting host for planning, execution and subsequent verification.
 pub fn with_search_dirs(mut host: HostEnv, dirs: &[PathBuf]) -> Result<HostEnv, crate::Error> {

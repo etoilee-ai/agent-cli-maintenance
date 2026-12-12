@@ -67,6 +67,80 @@ impl Selection {
         })
     }
 
+    /// Bind only execution identity. Login may write credentials under the configuration
+    /// directory, and a pinned or manually updated installation can still authenticate.
+    pub(crate) fn login_binding(
+        &self,
+        host: &HostEnv,
+        target: Target<'_>,
+    ) -> Result<(String, crate::LoginCommand), Error> {
+        use crate::identity::{NativePath, identity_key};
+        use sha2::{Digest, Sha256};
+        let recipe = target
+            .recipe
+            .ok_or_else(|| Error::Message("official login is unavailable".into()))?;
+        let config = crate::config_path(
+            host,
+            target.config_variable,
+            target.default_config_directory,
+        );
+        let payloads: Vec<_> = self
+            .payloads
+            .iter()
+            .map(|(path, file)| (NativePath(path), file.as_ref().map(identity_key)))
+            .collect();
+        let command = crate::LoginCommand {
+            program: self.program().to_owned(),
+            args: recipe
+                .authentication
+                .login_args
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+            cwd: host.home.clone(),
+            path_prepend: crate::launch::provider_prefix(self.program()),
+            path_append: crate::cli::fallback_dirs(host),
+        };
+        let dirs: Vec<_> = command
+            .path_prepend
+            .iter()
+            .cloned()
+            .chain(
+                std::env::split_paths(host.var_os("PATH").unwrap_or_default())
+                    .filter(|dir| dir.is_absolute()),
+            )
+            .chain(command.path_append.iter().cloned())
+            .collect();
+        let paths: Vec<_> = dirs.iter().map(|dir| NativePath(dir)).collect();
+        let runtime = crate::launch::node_identity(
+            host,
+            self.program(),
+            self.entry.as_ref().map(|entry| entry.0.as_path()),
+        )?;
+        let binding = (
+            "login-v1",
+            target.cli.program,
+            recipe.authentication.login_args,
+            recipe.authentication.status_args,
+            NativePath(&self.launcher),
+            identity_key(&self.identity),
+            self.entry.as_ref().map(identity_key),
+            NativePath(self.program()),
+            self.node
+                .as_ref()
+                .map(|(p, id)| (NativePath(p), identity_key(id))),
+            runtime
+                .as_ref()
+                .map(|(p, id)| (NativePath(p), identity_key(id))),
+            payloads,
+            NativePath(&host.home),
+            NativePath(&config),
+            paths,
+        );
+        let bytes = serde_json::to_vec(&binding).map_err(|_| Error::TargetChanged)?;
+        Ok((format!("login-v1-{:x}", Sha256::digest(bytes)), command))
+    }
+
     pub(crate) fn resolved(&self) -> &Path {
         &self.identity.0
     }

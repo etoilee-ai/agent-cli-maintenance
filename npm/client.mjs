@@ -2,15 +2,15 @@ import { isAbsolute } from 'node:path';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 const schema = JSON.parse(readFileSync(new URL('./protocol.schema.json', import.meta.url)));
-const shapes = { discover: 'Discovery', check: 'Check', capabilities: 'Capabilities', resolve: 'LaunchInfo', inspect: 'Inspection', verify: 'Verification', plan: 'UpdatePlan', 'install-plan': 'CliInstallPlan', install: 'Install', update: 'Update', 'auth-status': 'Authentication', login: 'Authentication' };
+const shapes = { discover: 'Discovery', check: 'Check', capabilities: 'Capabilities', resolve: 'LaunchInfo', inspect: 'Inspection', verify: 'Verification', plan: 'UpdatePlan', 'install-plan': 'CliInstallPlan', install: 'Install', update: 'Update', 'login-plan': 'LoginPlan', 'auth-status': 'Authentication', login: 'Authentication' };
 const timeoutOperations = {
   probeMs: ['discover', 'check', 'verify', 'inspect', 'install-plan', 'install', 'update'],
-  authenticationMs: ['check', 'auth-status', 'login', 'install'],
+  authenticationMs: ['check', 'auth-status', 'login-plan', 'login', 'install'],
   updateMs: ['update'],
   installMs: ['install'],
   loginMs: ['login'],
-  cleanupMs: ['discover', 'check', 'verify', 'inspect', 'install-plan', 'install', 'update', 'auth-status', 'login'],
-  totalMs: ['discover', 'check', 'verify', 'inspect', 'install-plan', 'install', 'update', 'auth-status', 'login'],
+  cleanupMs: ['discover', 'check', 'verify', 'inspect', 'install-plan', 'install', 'update', 'auth-status', 'login-plan', 'login'],
+  totalMs: ['discover', 'check', 'verify', 'inspect', 'install-plan', 'install', 'update', 'auth-status', 'login-plan', 'login'],
 };
 function matches(value, shape) {
   if (Object.hasOwn(shape, 'const')) return value === shape.const;
@@ -45,7 +45,7 @@ export function run(operation, agent, options = {}) {
   const args = [operation, agent, '--cancel-stdin'];
   for (const [key, flag] of [['minimum', '--minimum'], ['channelVersion', '--channel-version'], ['expectedTarget', '--expect-target']]) {
     if (options[key] !== undefined) {
-      const supported = key === 'expectedTarget' ? operation === 'update' : ['check', 'verify', 'update', 'install', 'install-plan'].includes(operation);
+      const supported = key === 'expectedTarget' ? ['update', 'auth-status'].includes(operation) : ['check', 'verify', 'update', 'install', 'install-plan'].includes(operation);
       if (!supported) return Promise.reject(new TypeError(`${key} is not supported for ${operation}`));
       if (typeof options[key] !== 'string' || !options[key]) return Promise.reject(new TypeError(`Invalid ${key}`));
       if (key !== 'expectedTarget' && !validVersion(options[key])) return Promise.reject(new TypeError(`Invalid ${key} version`));
@@ -65,7 +65,7 @@ export function run(operation, agent, options = {}) {
   }
   if (options.rememberedLauncher !== undefined) {
     const path = options.rememberedLauncher;
-    if (!['check', 'resolve', 'plan', 'login'].includes(operation) || typeof path !== 'string' || !isAbsolute(path) || path.includes('\0')) return Promise.reject(new TypeError('Invalid rememberedLauncher'));
+    if (!['check', 'resolve', 'plan', 'login', 'login-plan', 'auth-status'].includes(operation) || typeof path !== 'string' || !isAbsolute(path) || path.includes('\0')) return Promise.reject(new TypeError('Invalid rememberedLauncher'));
     args.push('--remembered-launcher', path);
   }
   if (options.timeouts !== undefined) {

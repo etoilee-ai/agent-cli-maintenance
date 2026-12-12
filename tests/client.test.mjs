@@ -202,3 +202,24 @@ test('version probing requires explicit discover options', async () => {
   }
   await assert.rejects(run('check', 'codex', {probe: true}), TypeError);
 });
+
+test('login-plan exposes only the official command and auth-status checks its key', { skip }, async t => {
+  const options = fixture(t);
+  const rememberedLauncher = options.env.AGENT_CLI_CODEX_PATH;
+  writeFileSync(rememberedLauncher, process.platform === 'win32'
+    ? '@echo off\r\necho Not logged in\r\nexit /b 1\r\n'
+    : '#!/bin/sh\necho "Not logged in"\nexit 1\n');
+  options.env.PRIVATE_TEST = 'private-marker';
+  const plan = await run('login-plan', 'codex', { ...options, rememberedLauncher, timeouts: { authenticationMs: 10000 } });
+  assert.equal(plan.kind, 'response');
+  assert.equal(plan.value.action, 'login');
+  assert.equal(plan.value.command.program, rememberedLauncher);
+  assert.deepEqual(plan.value.command.args, ['login']);
+  assert.ok(plan.value.target_key);
+  assert.ok(!JSON.stringify(plan.value).includes('private-marker'));
+  const status = await run('auth-status', 'codex', { ...options, rememberedLauncher, expectedTarget: plan.value.target_key });
+  assert.equal(status.value.authentication, 'required');
+  const changed = await run('auth-status', 'codex', { ...options, expectedTarget: 'stale' });
+  assert.equal(changed.error.error, 'target_changed');
+  await assert.rejects(run('login-plan', 'codex', { ...options, timeouts: { loginMs: 1 } }), TypeError);
+});

@@ -969,3 +969,34 @@ fn discovery_keeps_broken_entries_and_probes_once_per_runtime() {
         "run\nrun\n"
     );
 }
+
+#[test]
+fn stale_login_binding_rejects_runtime_or_launcher_changes_before_probing() {
+    for file in ["node", "codex"] {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        let bin = home.join(".local/bin");
+        fs::create_dir_all(&bin).unwrap();
+        for (name, script) in [
+            ("codex", "#!/usr/bin/env node\n"),
+            (
+                "node",
+                "#!/bin/sh\necho probe >> \"$HOME/probes\"\necho 'Not logged in'\nexit 1\n",
+            ),
+        ] {
+            fs::write(bin.join(name), script).unwrap();
+            fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let plan = invoke(home, &["login-plan", "codex"], true);
+        let key = plan["target_key"].as_str().unwrap();
+        fs::copy(bin.join(file), bin.join("replacement")).unwrap();
+        fs::rename(bin.join("replacement"), bin.join(file)).unwrap();
+        let result = invoke(
+            home,
+            &["auth-status", "codex", "--expect-target", key],
+            false,
+        );
+        assert_eq!(result["error"], "target_changed");
+        assert_eq!(fs::read_to_string(home.join("probes")).unwrap(), "probe\n");
+    }
+}

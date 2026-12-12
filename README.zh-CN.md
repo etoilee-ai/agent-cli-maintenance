@@ -99,6 +99,7 @@ if (result.kind === 'error') {
 | `plan` / `update` | 预览更新计划。用户授权后，通过 `--expect-target KEY` 将更新绑定到已确认的目标。 |
 | `verify` | 使用原始环境重新查找并验证 CLI。可按需传入 `--minimum VERSION` 和 `--channel-version VERSION`。 |
 | `install-plan` / `install` | 预览首次安装计划，收到明确安装请求后，使用相同的版本要求执行安装。 |
+| `login-plan` | 为[宿主自行执行登录](docs/protocol.md#host-owned-login)提供启动信息，配合 `auth-status` 复核同一份 CLI。 |
 | `auth-status` / `login` | 查询登录状态，或显式启动官方登录流程。 |
 
 在命令后加上 `codex` 或 `claude-code`。交互式登录请使用终端，以便查看服务商提供的备用登录链接。嵌入式宿主只能收到认证结果。如果需要粘贴验证码，或浏览器未能打开，请取消当前操作，改用服务商提供的终端登录命令，再运行 `auth-status` 复查。

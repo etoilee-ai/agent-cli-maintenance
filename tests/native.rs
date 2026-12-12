@@ -310,6 +310,7 @@ fn sigterm_cleans_up_the_owned_update_tree_before_releasing_the_lock() {
         ("install", "hold-probe", None, "shutdown"),
         ("install", "hold-status", None, "shutdown"),
         ("auth-status", "hold-status", None, "shutdown"),
+        ("login-plan", "hold-status", None, "shutdown"),
         ("login", "hold-login", None, "shutdown"),
         (
             "auth-status",
@@ -645,6 +646,7 @@ fn install_planning_distinguishes_lock_contention_from_io_failure() {
     );
     {
         let _guard = Maintenance::acquire(&host).unwrap();
+        assert_eq!(invoke(&host, "login-plan", "codex", false)["error"], "busy");
         assert_eq!(
             install_plan(&host, providers::CODEX, &requirements)
                 .unwrap()
@@ -1817,4 +1819,117 @@ fn a_top_level_exe_cannot_hide_or_authorize_a_nested_native_npm_copy() {
         .insert(target.cli.override_variable.into(), nested.into());
     let plan = agent_cli_maintenance::plan_update(&host, target);
     assert!(!plan.installation.plan.automatic && plan.target_key.is_none());
+}
+
+#[test]
+fn host_owned_login_plan_binds_authentication_without_signing_in() {
+    for (agent, id, args) in [
+        ("codex", "codex", serde_json::json!(["login"])),
+        (
+            "claude",
+            "claude-code",
+            serde_json::json!(["auth", "login"]),
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let host = host(temp.path(), agent);
+        let plan = invoke(&host, "login-plan", id, true);
+        assert_eq!(plan["provider"], id);
+        assert_eq!(plan["action"], "login", "{plan}");
+        assert_eq!(plan["authentication"], "required");
+        let cmd = &plan["command"];
+        assert_eq!(cmd["args"], args);
+        assert_eq!(cmd["cwd"], serde_json::json!(temp.path()));
+        assert_eq!(cmd["path_prepend"][0], cmd["cwd"]);
+        assert_eq!(
+            cmd["path_append"][0],
+            serde_json::json!(temp.path().join(".local/bin"))
+        );
+        let launcher = plan["launch"]["executable"].as_str().unwrap();
+        assert_eq!(cmd["program"], launcher);
+        let key = plan["target_key"].as_str().unwrap();
+        let mut status = command(&host);
+        status.args([
+            "auth-status",
+            id,
+            "--remembered-launcher",
+            launcher,
+            "--expect-target",
+            key,
+        ]);
+        for auth in ["required", "authenticated"] {
+            if auth == "authenticated" {
+                fs::write(temp.path().join("authorized"), "fixture").unwrap();
+            }
+            let output = status.output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(
+                serde_json::from_slice::<Value>(&output.stdout).unwrap()["authentication"],
+                auth
+            );
+        }
+        let done = invoke(&host, "login-plan", id, true);
+        assert_eq!(done["action"], "authenticated");
+        assert!(done["command"].is_null() && done["target_key"].is_null());
+        assert!(!temp.path().join("logins").exists());
+        let changed = status
+            .env(
+                if agent == "codex" {
+                    "CODEX_HOME"
+                } else {
+                    "CLAUDE_CONFIG_DIR"
+                },
+                temp.path().join("other"),
+            )
+            .output()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&changed.stdout).unwrap()["error"],
+            "target_changed"
+        );
+    }
+}
+
+#[test]
+fn login_keys_are_distinct_from_update_keys_even_for_the_same_native_copy() {
+    let temp = tempfile::tempdir().unwrap();
+    let host = native_claude(temp.path());
+    let login = invoke(&host, "login-plan", "claude-code", true);
+    let update = invoke(&host, "plan", "claude-code", true);
+    assert_eq!(login["command"]["program"], login["launch"]["resolved"]);
+    for (operation, other) in [("auth-status", update), ("update", login)] {
+        let result = command(&host)
+            .args([
+                operation,
+                "claude-code",
+                "--expect-target",
+                other["target_key"].as_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&result.stdout).unwrap()["error"],
+            "target_changed"
+        );
+    }
+    assert!(!temp.path().join("updated").exists());
+}
+
+#[test]
+fn ambiguous_and_unavailable_login_plans_withhold_execution() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut host = host(temp.path(), "claude");
+    host.vars
+        .insert("MAINTENANCE_FIXTURE_MODE".into(), "unknown".into());
+    for action in ["manual", "unavailable"] {
+        if action == "unavailable" {
+            host.vars.insert(
+                "AGENT_CLI_CLAUDE_PATH".into(),
+                temp.path().join("missing").into_os_string(),
+            );
+        }
+        let plan = invoke(&host, "login-plan", "claude-code", true);
+        assert_eq!(plan["action"], action);
+        assert!(plan["command"].is_null() && plan["target_key"].is_null());
+    }
 }

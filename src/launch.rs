@@ -70,30 +70,39 @@ fn interpreter(launcher: &Path, _entry: Option<&Path>) -> Option<Interpreter> {
 /// For env-based scripts prefer the launcher neighbor, then a Node beside its real entry.
 /// Restrict the extra PATH directory to provider commands, never an unrelated installer.
 pub(crate) fn provider_dirs(host: &HostEnv, launcher: &Path) -> Vec<PathBuf> {
-    #[cfg(unix)]
-    if matches!(interpreter(launcher, None), Some(Interpreter::Search)) {
-        return node_dirs(host, launcher);
-    }
-    child_dirs(host, launcher, None)
+    provider_prefix(launcher)
+        .into_iter()
+        .chain(
+            cli::search_dirs(host)
+                .into_iter()
+                .filter(|path| path.is_absolute()),
+        )
+        .collect()
 }
 
-fn node_dirs(host: &HostEnv, launcher: &Path) -> Vec<PathBuf> {
-    let mut dirs = child_dirs(host, launcher, None);
+pub(crate) fn provider_prefix(launcher: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<_> = launcher
+        .parent()
+        .filter(|dir| dir.is_absolute())
+        .map(Path::to_owned)
+        .into_iter()
+        .collect();
     if cfg!(unix)
+        && matches!(interpreter(launcher, None), Some(Interpreter::Search))
         && let Ok(real) = launcher.canonicalize()
         && let Some(dir) = real.parent()
         && Some(dir) != launcher.parent()
         && cli::runnable(&dir.join("node"))
         && !dirs.is_empty()
     {
-        dirs.insert(1, dir.to_owned());
+        dirs.push(dir.to_owned());
     }
     dirs
 }
 
 fn runtime(host: &HostEnv, launcher: &Path, interpreter: Interpreter) -> Option<PathBuf> {
     match interpreter {
-        Interpreter::Search => find_node(&node_dirs(host, launcher)),
+        Interpreter::Search => find_node(&provider_dirs(host, launcher)),
         #[cfg(unix)]
         Interpreter::Absolute(path) => cli::runnable(&path).then_some(path),
     }
