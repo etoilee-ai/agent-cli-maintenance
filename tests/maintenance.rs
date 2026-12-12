@@ -811,3 +811,46 @@ esac
     assert!(result.get("verification").is_none());
     assert_eq!(fs::read_to_string(home.join("reads")).unwrap(), "v\n");
 }
+
+#[test]
+fn script_interpreters_are_consistent_across_resolution_and_probes() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let bin = home.join(".local/bin");
+    let real = home.join("scripts");
+    for folder in [&bin, &real] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    let script = real.join("codex.js");
+    let node = real.join("node");
+    let write = |path: &Path, body: &str| {
+        fs::write(path, body).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    write(&script, "#!/usr/bin/env node\n");
+    let shell = "#!/bin/sh\ncase \"$2\" in --version) echo 'codex-cli 1.2.3';; login) echo 'Not logged in' >&2; exit 1;; esac\n";
+    write(&node, shell);
+    symlink(&script, bin.join("codex")).unwrap();
+    let checked = invoke(home, &["check", "codex"], true);
+    assert_eq!(
+        checked["launch"]["node"],
+        node.canonicalize().unwrap().to_str().unwrap()
+    );
+    assert_eq!(checked["verification"]["installation"]["version"], "1.2.3");
+    assert_eq!(checked["authentication"], "required");
+    write(&bin.join("node"), "#!/bin/sh\nexit 9\n");
+    assert_eq!(
+        invoke(home, &["resolve", "codex"], true)["node"],
+        bin.join("node").to_str().unwrap()
+    );
+    write(&script, &format!("#!{}\n", node.display()));
+    assert_eq!(
+        invoke(home, &["resolve", "codex"], true)["node"],
+        node.to_str().unwrap()
+    );
+    fs::remove_file(node).unwrap();
+    assert_eq!(
+        invoke(home, &["resolve", "codex"], true)["problem"],
+        "missing_runtime"
+    );
+}

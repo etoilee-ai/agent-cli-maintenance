@@ -178,3 +178,11 @@ Use `agent_cli_maintenance::cli::with_search_dirs(host, &dirs)?` to prepend abso
 ## Remember a launcher
 
 Persist the inspected `executable` and pass its absolute path to `client.prepare_update_for(target, &options, Some(&saved))`. Review the returned plan before consuming it. The same guard is available through `client.login_for(target, &options, Some(&saved))`. A different selection returns `Error::LauncherChanged` through `error.root()`. See [the protocol](protocol.md#remembering-a-discovery) for recovery and the lifetime of a plan.
+
+## Candidate paths
+
+`cli::candidate_paths(&host, target)` enumerates potential launchers without running them. A pin is exclusive even if invalid. Repeated paths combine their sources. Sources explain where a name was found and provide no permission to update it. Keep the search directory as well as the executable, since a Windows npm binary can be nested below its prefix.
+
+The extra search roots include `PNPM_HOME`, macOS `~/Library/pnpm`, `~/.npm-global`, the npm prefix environment variable and a literal absolute or `~/` prefix from the supplied home's `.npmrc` (up to 64 KiB). npm commands live under `bin` on Unix and directly under the prefix on Windows. No profile or npm command runs. These roots only participate in candidate enumeration unless supplied to normal discovery. nvm fallback directories now sort by semantic version, newest first.
+
+For Unix Node scripts, resolution recognizes absolute Node interpreters and common `env node` shebangs. Version and authentication probes look for Node beside the launcher, then beside its resolved script, then along the remaining search path. Package managers retain their own runtime lookup.

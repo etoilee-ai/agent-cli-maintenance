@@ -6,6 +6,26 @@ use std::path::PathBuf;
 
 #[derive(Debug, Serialize, Clone, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CandidateSource {
+    Override,
+    Path,
+    LocalBin,
+    ClaudeLocal,
+    Volta,
+    Bun,
+    WindowsNpm,
+    System,
+    Nvm,
+    Pnpm,
+    NpmGlobal,
+    NpmPrefix,
+    Npmrc,
+    Standalone,
+}
+
+#[derive(Debug, Serialize, Clone, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct LaunchInfo {
     pub executable: Option<PathBuf>,
     pub resolved: Option<PathBuf>,
