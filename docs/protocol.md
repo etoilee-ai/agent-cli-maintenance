@@ -168,7 +168,20 @@ Example failure:
 | `manual_login` | Offer the official terminal login command in `detail`, then recheck `auth-status`. |
 | `failed` | Argument, environment, I/O, version-format or other failure. Display `detail`; correct the cause before retrying. |
 
-Shutdown responses include a stable machine-readable reason:
+### First-install diagnostics
+
+A failed `install` can include `install_diagnostic`. Branch on the existing error, stage and shutdown reason first. A host can then use the facts to choose localized recovery guidance.
+
+```json
+{"error":"installer_failed","category":"execution","stage":"install","detail":"installer failed: command exited with code 1","install_diagnostic":{"step":"download_payload","tool":"curl","exit_code":60,"installer_exit_code":1,"transfer_id":2}}
+```
+
+- `step` identifies `download_bootstrap`, `verify_bootstrap`, `run_installer`, `download_payload`, `verify_installation` or `check_authentication`. Unknown facts may be absent.
+- Interpret `exit_code` only together with `tool` (`curl`, `sh`, `bash` or `powershell`). A PowerShell status cannot identify an HTTP failure. Native timeouts and signal termination have no tool exit code. Only a confirmed nested failure includes the outer `installer_exit_code`. The JSON executable has its own separate exit status.
+- For measured transfers, `transfer.exit_code` belongs to a single curl attempt. A failed attempt may be recovered. The final diagnostic identifies a downloader failure only when a reviewed final source fails with the expected script exit, or a monitored attempt stalls. Otherwise the script failure stays at `run_installer`. Correlate by `transfer_id` within one operation.
+- Raw first-install command output, URLs, headers and proxy settings are excluded from these diagnostics. Do not parse `detail`. A timeout, integrity failure or uncertain cleanup retains its existing error code.
+
+### Shutdown responses
 
 ```json
 {"error":"shutdown","reason":"unconfirmed","detail":"WORK_EXIT_UNCONFIRMED: could not confirm that owned work exited"}

@@ -9,7 +9,9 @@ use tokio::sync::watch;
 
 use crate::{Error, Install, Installation, Maintenance, ProgressEvent, Requirements, Target};
 
+use crate::{InstallDiagnostic, InstallStep, InstallTool};
 pub(crate) mod commands;
+mod diagnostic;
 #[cfg(any(target_os = "macos", all(test, unix)))]
 mod transfer;
 
@@ -171,25 +173,31 @@ impl Maintenance<'_> {
             transfer: None,
             bootstrap_bytes: None,
         });
-        control
-            .check()
-            .map_err(|error| error.at_stage(crate::Stage::Verify))?;
-        let selection = crate::selection::Selection::discover(self.host, target)
-            .map_err(|error| error.at_stage(crate::Stage::Verify))?;
-        let after = verify().map_err(|error| error.at_stage(crate::Stage::Verify))?;
+        let verification_error = |error: Error| {
+            error
+                .at_stage(crate::Stage::Verify)
+                .install_step(InstallStep::VerifyInstallation)
+        };
+        control.check().map_err(verification_error)?;
+        let selection =
+            crate::selection::Selection::discover(self.host, target).map_err(verification_error)?;
+        let after = verify().map_err(verification_error)?;
         if !after.satisfies_requirements() {
-            return Err(
-                Error::Verification("the CLI does not meet the required version".into())
-                    .at_stage(crate::Stage::Verify),
-            );
+            return Err(verification_error(Error::Verification(
+                "the CLI does not meet the required version".into(),
+            )));
         }
         selection
             .confirm_version_target(self.host, target, &after.installation.executable)
-            .map_err(|error| error.at_stage(crate::Stage::Verify))?;
+            .map_err(verification_error)?;
         let authentication =
             match selection.status_blocking(self.host, target, shutdown, stopping, interruptible) {
                 Err(Error::TimedOut) => CliAuthentication::Unknown,
-                result => result.map_err(|error| error.at_stage(crate::Stage::Authentication))?,
+                result => result.map_err(|error| {
+                    error
+                        .at_stage(crate::Stage::Authentication)
+                        .install_step(InstallStep::CheckAuthentication)
+                })?,
             };
         Ok(Install {
             after,
@@ -218,8 +226,10 @@ async fn run(
         bootstrap_bytes: None,
     });
     command(
+        InstallStep::DownloadBootstrap,
         host,
-        download(host, recipe, &script)?,
+        download(host, recipe, &script)
+            .map_err(|e| e.install_step(InstallStep::DownloadBootstrap))?,
         shutdown,
         stopping.clone(),
         deadline.saturating_duration_since(tokio::time::Instant::now()),
@@ -241,13 +251,15 @@ async fn install_verified(
     deadline: tokio::time::Instant,
     progress: &mut impl FnMut(ProgressEvent<CliInstallPhase>),
 ) -> Result<(), Error> {
-    let length = verify_script(script, recipe.sha256)?;
+    let length = verify_script(script, recipe.sha256)
+        .map_err(|e| e.install_step(InstallStep::VerifyBootstrap))?;
     progress(ProgressEvent {
         phase: CliInstallPhase::Installing,
         transfer: None,
         bootstrap_bytes: Some(length),
     });
-    let installer = commands::installer(host, recipe, script)?;
+    let installer = commands::installer(host, recipe, script)
+        .map_err(|e| e.install_step(InstallStep::RunInstaller))?;
     #[cfg(any(target_os = "macos", all(test, unix)))]
     if observable(recipe)
         && let Some(observer) = transfer::Observer::prepare(host)
@@ -257,6 +269,7 @@ async fn install_verified(
             .await;
     }
     command(
+        InstallStep::RunInstaller,
         host,
         installer,
         shutdown,
@@ -280,19 +293,28 @@ fn verify_script(script: &Path, expected: &str) -> Result<u64, Error> {
 }
 
 async fn command(
+    step: InstallStep,
     host: &HostEnv,
     command: Installation,
     shutdown: &Arc<Shutdown>,
     stopping: watch::Receiver<bool>,
     timeout: impl Into<Option<Duration>>,
 ) -> Result<crate::Outcome, Error> {
-    let result =
-        crate::cli_update_process::execute(&command, host, shutdown, stopping, timeout).await?;
+    let mut diagnostic = diagnostic::command(step, &command);
+    let result = crate::cli_update_process::execute(&command, host, shutdown, stopping, timeout)
+        .await
+        .map_err(|e| e.with_install_diagnostic(diagnostic))?;
     if result.timed_out {
-        return Err(Error::TimedOut);
+        return Err(Error::TimedOut.with_install_diagnostic(diagnostic));
     }
     if !result.success {
-        return Err(Error::Installer(result.detail));
+        // Installer output may contain signed URLs, credentials or proxy configuration.
+        diagnostic.exit_code = result.exit_code;
+        let detail = result.exit_code.map_or_else(
+            || "command terminated".into(),
+            |code| format!("command exited with code {code}"),
+        );
+        return Err(Error::Installer(detail).with_install_diagnostic(diagnostic));
     }
     Ok(result)
 }

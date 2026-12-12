@@ -20,6 +20,8 @@ const TAIL_LIMIT: usize = 16 * 1024;
 type Tail = Arc<Mutex<VecDeque<u8>>>;
 
 pub struct Outcome {
+    /// Owned command's exit code. Absent on signal termination or timeout.
+    pub exit_code: Option<i32>,
     pub success: bool,
     pub timed_out: bool,
     pub detail: String,
@@ -101,6 +103,7 @@ async fn run_steps(
                         )));
                     }
                     return Ok(Outcome {
+                        exit_code: None,
                         success: false,
                         timed_out: false,
                         detail: format!("{error}\n{detail}"),
@@ -334,6 +337,7 @@ async fn execute_command(
         .collect();
     let diagnostic = String::from_utf8_lossy(&bytes);
     Ok(Outcome {
+        exit_code: status.and_then(|s| s.code()),
         success: status
             .is_some_and(|status| update_succeeded(installation.execution_method(), status.code())),
         timed_out: status.is_none(),
@@ -354,6 +358,7 @@ fn update_succeeded(method: Option<crate::CliUpdateMethod>, code: Option<i32>) -
 
 fn deadline_reached() -> Outcome {
     Outcome {
+        exit_code: None,
         success: false,
         timed_out: true,
         detail: "update deadline reached before starting command".into(),

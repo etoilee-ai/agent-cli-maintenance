@@ -10,6 +10,7 @@ impl Error {
             return Some(Stage::Cleanup);
         }
         match self {
+            Self::InstallContext { source, .. } => source.stage().or(Some(Stage::Install)),
             Self::Context { stage, source } => source.stage().or(Some(*stage)),
             _ => None,
         }
@@ -26,10 +27,18 @@ impl Error {
     }
     pub fn root(&self) -> &Self {
         match self {
-            Self::Context { source, .. } => source.root(),
+            Self::Context { source, .. } | Self::InstallContext { source, .. } => source.root(),
             other => other,
         }
     }
+    pub fn install_diagnostic(&self) -> Option<InstallDiagnostic> {
+        match self {
+            Self::Context { source, .. } => source.install_diagnostic(),
+            Self::InstallContext { diagnostic, .. } => Some(*diagnostic),
+            _ => None,
+        }
+    }
+
     pub fn response(&self) -> ErrorResponse {
         let stage = self.stage();
         let error = self.root();
@@ -66,6 +75,7 @@ impl Error {
         };
         ErrorResponse {
             error: code,
+            install_diagnostic: self.install_diagnostic(),
             launch_problem: matches!(error, Self::BrokenLauncher { .. })
                 .then_some(LaunchProblem::BrokenLauncher),
             launcher_change: match error {

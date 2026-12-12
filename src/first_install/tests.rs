@@ -55,7 +55,7 @@ async fn corrupted_installer_never_executes_and_valid_bytes_do() {
             &mut |_| {}
         )
         .await,
-        Err(Error::Integrity)
+        Err(ref error) if matches!(error.root(), Error::Integrity) && error.install_diagnostic().unwrap().step == InstallStep::VerifyBootstrap
     ));
     assert!(!temp.path().join("marker").exists());
     let mut trusted = recipe();
@@ -185,11 +185,11 @@ echo 'codex-cli 0.174.0'
             std::fs::write(program.with_extension("verify"), "").unwrap();
         }
     });
-    assert!(
-        result
-            .unwrap_err()
-            .to_string()
-            .contains("selection changed")
+    let error = result.unwrap_err();
+    assert!(error.to_string().contains("selection changed"));
+    assert_eq!(
+        error.install_diagnostic().unwrap().step,
+        InstallStep::VerifyInstallation
     );
 }
 
@@ -211,6 +211,10 @@ echo 'codex-cli 0.174.0'
     std::fs::copy(&program, program.with_extension("next")).unwrap();
     let error = install(&host, target, &Requirements::default(), false, |_| {}).unwrap_err();
     assert!(error.to_string().contains("selection changed"));
+    assert_eq!(
+        error.install_diagnostic().unwrap().step,
+        InstallStep::CheckAuthentication
+    );
 }
 
 #[test]
@@ -421,8 +425,51 @@ fn delayed_bootstrap_and_payload_share_one_budget_and_only_report_verified_bytes
                 serde_json::json!({"phase":"installing","bootstrap_bytes":bytes.len()})
             );
         } else {
-            assert!(matches!(result, Err(Error::TimedOut)));
+            let err = result.unwrap_err();
+            assert!(matches!(err.root(), Error::TimedOut));
+            assert_eq!(
+                err.install_diagnostic().unwrap().step,
+                InstallStep::DownloadBootstrap
+            );
             assert_eq!(events.len(), 1);
         }
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn failed_bootstrap_reports_tool_status_without_private_output() {
+    let (_temp, host) = host();
+    let (_stop, stopping) = watch::channel(false);
+    let installer = commands::local(
+        Path::new("/bin/sh"),
+        &["-c", "echo private-marker >&2; exit 6"],
+    );
+    let err = run(
+        &host,
+        recipe(),
+        &Arc::default(),
+        stopping,
+        &mut |_| {},
+        |_, _, _| Ok(installer),
+    )
+    .await
+    .unwrap_err();
+    let response = serde_json::to_value(err.response()).unwrap();
+    assert_eq!(response["stage"], "install");
+    assert_eq!(
+        response["install_diagnostic"],
+        serde_json::json!({"step":"download_bootstrap","tool":"sh","exit_code":6})
+    );
+    assert!(!response.to_string().contains("private-marker"));
+}
+
+#[test]
+fn cleanup_precedes_install_diagnostics() {
+    let error = Error::Shutdown(crate::shutdown::ShutdownError::Unconfirmed)
+        .install_step(InstallStep::RunInstaller)
+        .at_stage(crate::Stage::Install);
+    let response = serde_json::to_value(error.response()).unwrap();
+    assert_eq!(response["stage"], "cleanup");
+    assert_eq!(response["reason"], "unconfirmed");
+    assert!(response.get("install_diagnostic").is_none());
 }

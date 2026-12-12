@@ -157,7 +157,7 @@ echo '{"phase":"downloading"}' >&2
 echo '{"phase":"installing","bootstrap_bytes":123}' >&2
 echo '{"phase":"installing","transfer":{"id":1,"state":"active","received_bytes":9,"total_bytes":7}}' >&2
 echo '{"phase":"installing","transfer":{"id":1,"state":"active","received_bytes":4,"total_bytes":7}}' >&2
-echo '{"phase":"installing","transfer":{"id":1,"state":"failed","received_bytes":4}}' >&2
+echo '{"phase":"installing","transfer":{"id":1,"state":"failed","exit_code":28,"received_bytes":4}}' >&2
 echo '{"phase":"installing","transfer":{"id":2,"state":"completed","received_bytes":13}}' >&2
 echo '{"phase":"verifying"}' >&2
 echo '{"error":"shutdown","category":"cancellation","stage":"cleanup","reason":"unconfirmed","detail":"fixture"}'
@@ -170,10 +170,16 @@ exit 1
   });
   assert.deepEqual(events, [{ phase: 'downloading' }, { phase: 'installing', bootstrap_bytes: 123 },
     { phase: 'installing', transfer: { id: 1, state: 'active', received_bytes: 4, total_bytes: 7 } },
-    { phase: 'installing', transfer: { id: 1, state: 'failed', received_bytes: 4 } },
+    { phase: 'installing', transfer: { id: 1, state: 'failed', exit_code: 28, received_bytes: 4 } },
     { phase: 'installing', transfer: { id: 2, state: 'completed', received_bytes: 13 } },
     { phase: 'verifying' }]);
   assert.equal(result.error.reason, 'unconfirmed');
+  assert.equal(result.error.install_diagnostic, undefined);
+  const diagnostic = { step: 'download_payload', tool: 'curl', exit_code: 60, transfer_id: 2, installer_exit_code: 1 };
+  const response = { error: 'installer_failed', category: 'execution', detail: 'fixture', stage: 'install', install_diagnostic: diagnostic };
+  writeFileSync(executable, `#!/bin/sh\necho '${JSON.stringify(response)}'\nexit 1\n`);
+  const failed = await run('install', 'codex', { executable });
+  assert.deepEqual(failed.error.install_diagnostic, diagnostic);
 });
 
 test('discover keeps pins exclusive and probes versions only on request', { skip }, async t => {

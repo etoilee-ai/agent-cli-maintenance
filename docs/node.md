@@ -43,6 +43,8 @@ const installed = await run('install', 'codex', {
 });
 ```
 
+For structured failures, consult `result.error.install_diagnostic` when `result.kind === 'error'`. A transfer's optional `exit_code` belongs to that attempt. See [first-install diagnostics](protocol.md#first-install-diagnostics) for retry and attribution rules.
+
 Use [payload events](protocol.md#progress-and-cancellation) when available. Display a percentage only for the current attempt when it has a known length. Keep unobserved work indeterminate. Check the final result even after receiving `verifying`.
 
 `RunOptions<K>` restricts options to the selected operation. `minimum` and `channelVersion` are accepted by `check`, `verify`, `update`, `install` and `install-plan`; `expectedTarget` accepts an update key for `update` or a login key for `auth-status`. Version values must be complete SemVer strings, such as `1.2.3` or `1.2.3-beta.1`. JavaScript callers receive a `TypeError` for unsupported options or malformed versions before any process starts. The library supplies no version floor.

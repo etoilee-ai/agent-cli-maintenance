@@ -13,6 +13,7 @@ function type(s) {
   if (s.type === 'array') return '[' + type(s.items) + ']';
   if (s.type === 'string') return 'String';
   if (s.type === 'boolean') return 'Bool';
+  if (s.type === 'integer' && s.format === 'int32') return 'Int32';
   if (s.type === 'integer' && s.format === 'uint64') return 'UInt64';
   if (s.type === 'integer' && s.format === 'uint32') return 'UInt32';
   throw new Error('Unsupported Swift field ' + JSON.stringify(s));

@@ -683,6 +683,17 @@
         "error": {
           "$ref": "#/$defs/ErrorCode"
         },
+        "install_diagnostic": {
+          "description": "Facts from first installation. Never infer a cause by parsing detail.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InstallDiagnostic"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "launch_problem": {
           "anyOf": [
             {
@@ -794,6 +805,71 @@
       "required": [
         "after",
         "authentication"
+      ]
+    },
+    "InstallDiagnostic": {
+      "type": "object",
+      "properties": {
+        "exit_code": {
+          "description": "Exit status of the named tool, absent on cancellation or timeout.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "installer_exit_code": {
+          "description": "Outer script status when reporting a nested downloader failure.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "step": {
+          "$ref": "#/$defs/InstallStep"
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InstallTool"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "transfer_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "step"
+      ]
+    },
+    "InstallStep": {
+      "type": "string",
+      "enum": [
+        "download_bootstrap",
+        "verify_bootstrap",
+        "run_installer",
+        "download_payload",
+        "verify_installation",
+        "check_authentication"
+      ]
+    },
+    "InstallTool": {
+      "type": "string",
+      "enum": [
+        "curl",
+        "sh",
+        "bash",
+        "powershell"
       ]
     },
     "LaunchInfo": {
@@ -1009,6 +1085,14 @@
     "PayloadTransfer": {
       "type": "object",
       "properties": {
+        "exit_code": {
+          "description": "System curl's status for this attempt, when known. A retry may succeed.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
         "id": {
           "description": "One-based, scoped to this installation. Never sum attempts.",
           "type": "integer",
