@@ -106,7 +106,7 @@ if (result.kind === 'error') {
 
 ## 示例与验证
 
-- [运行 Rust、Node.js 和桌面示例](docs/examples.md)，体验进度通知、取消与失败恢复。
+- [运行 Swift、Rust、Node.js 和桌面示例](docs/examples.md)，体验进度通知、取消与失败恢复。
 - [发布 CI](https://github.com/etoilee-ai/agent-cli-maintenance/actions/workflows/release.yml) 在两个平台上执行测试，并用独立调用方验证已发布的软件包。
 - [每日兼容性检查](https://github.com/etoilee-ai/agent-cli-maintenance/actions/workflows/upstream-compatibility.yml) 在临时环境中实际执行两种 CLI 的首次安装和原生版升级，无需登录凭据。
 

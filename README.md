@@ -106,7 +106,7 @@ Verification checks selection identity before and after the version probe, inclu
 
 ## Examples and validation
 
-- [Run the Rust, Node.js and desktop examples](docs/examples.md) to try progress, cancellation and recovery.
+- [Run the Swift, Rust, Node.js and desktop examples](docs/examples.md) to try progress, cancellation and recovery.
 - [Release CI](https://github.com/etoilee-ai/agent-cli-maintenance/actions/workflows/release.yml) tests both platforms and checks published packages with independent consumers.
 - [Daily compatibility checks](https://github.com/etoilee-ai/agent-cli-maintenance/actions/workflows/upstream-compatibility.yml) exercise real first installs and native upgrades in disposable environments without provider credentials.
 

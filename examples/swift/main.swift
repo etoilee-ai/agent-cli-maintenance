@@ -1,0 +1,124 @@
+import Foundation
+
+struct Version: Decodable { let protocol_version: Int }
+struct Capabilities: Decodable { let operations: [String] }
+struct Installation: Codable {
+  let executable: String
+  let version: String
+  let method: String?
+}
+struct Verification: Codable {
+  let installation: Installation
+  let meets_minimum: Bool?
+}
+struct Launch: Codable {
+  let executable: String?
+  let resolved: String?
+  let problem: String?
+  let path_prepend: [String]
+  let node: String?
+}
+struct Check: Codable {
+  let launch: Launch
+  let verification: Verification?
+  let authentication: String?
+  let action: String
+  let can_update: Bool
+  let manual_reason: String?
+}
+struct Plan: Decodable {
+  struct Decision: Decodable { let automatic: Bool }
+  let plan: Decision
+  let executable: String?
+  let method: String?
+  let target_key: String?
+}
+struct Update: Decodable { let after: Verification }
+
+func report<T: Encodable>(_ value: T, code: Int32) -> Never {
+  if let data = try? JSONEncoder().encode(value) {
+    FileHandle.standardOutput.write(data + Data([10]))
+    exit(code)
+  }
+  exit(2)
+}
+
+func demo() throws -> Never {
+  var args = CommandLine.arguments.dropFirst()
+  guard let path = args.popFirst(), path.hasPrefix("/"),
+    let agent = args.popFirst(), !agent.hasPrefix("-")
+  else { throw Failure(error: "usage") }
+  var update = false
+  var requirements = [String]()
+  var remembered = [String]()
+  while let argument = args.popFirst() {
+    switch argument {
+    case "--update" where !update: update = true
+    case "--minimum", "--remembered-launcher":
+      guard let value = args.popFirst(), !value.hasPrefix("-") else {
+        throw Failure(error: "usage")
+      }
+      if argument == "--minimum" {
+        requirements += [argument, value]
+      } else {
+        remembered += [argument, value]
+      }
+    default: throw Failure(error: "usage")
+    }
+  }
+  let cancellation = Cancellation()
+  let signals = [SIGINT, SIGTERM].map { number -> DispatchSourceSignal in
+    signal(number, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+    source.setEventHandler { if !cancellation.cancel() { exit(130) } }
+    source.resume()
+    return source
+  }
+  defer { signals.forEach { $0.cancel() } }
+  let client = Maintenance(
+    cancellation: cancellation, binary: URL(fileURLWithPath: path),
+    environment: ProcessInfo.processInfo.environment)
+  guard try client.run(Version.self, ["--version"]).value.protocol_version == 2 else {
+    throw Failure(error: "incompatible_protocol")
+  }
+  let supported = try client.run(Capabilities.self, ["capabilities", agent]).value.operations
+  let needed = update ? ["check", "plan", "update"] : ["check"]
+  guard needed.allSatisfy(supported.contains) else { throw Failure(error: "unsupported") }
+  let check = ["check", agent] + requirements
+  let status = try client.run(Check.self, check + remembered).value
+  guard update else { report(status, code: 0) }
+  guard status.can_update, let launcher = status.launch.executable,
+    let current = status.verification?.installation
+  else { report(status, code: 1) }
+
+  let guardArgs = ["--remembered-launcher", launcher]
+  let plan = try client.run(Plan.self, ["plan", agent] + guardArgs).value
+  guard plan.executable == launcher, plan.plan.automatic,
+    let key = plan.target_key, !key.isEmpty
+  else { throw Failure(error: "manual_required") }
+  show(
+    "Update \(launcher.debugDescription) (\(current.version)) via \(plan.method ?? "unknown")? Type yes to confirm."
+  )
+  guard readLine() == "yes" else { report(status, code: 0) }
+  let result = try client.run(
+    Update.self, ["update", agent, "--expect-target", key] + requirements)
+  guard result.value.after.installation.executable == launcher else {
+    throw Failure(error: "target_changed")
+  }
+  let next = try client.run(Check.self, check + guardArgs).value
+  guard let verified = next.verification,
+    verified.installation.version == result.value.after.installation.version
+  else {
+    throw Failure(error: "verification_failed")
+  }
+  report(next, code: result.code)
+}
+
+signal(SIGPIPE, SIG_IGN)
+do {
+  try demo()
+} catch let failure as Failure {
+  report(failure, code: 1)
+} catch {
+  report(Failure(error: "transport_error"), code: 2)
+}

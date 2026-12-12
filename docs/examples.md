@@ -4,10 +4,11 @@ The [independent desktop host](https://github.com/etoilee-ai/agent-cli-maintenan
 
 These command-line hosts demonstrate integration through the public APIs:
 
+- [Swift caller](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/swift) uses Foundation and the bundled executable. It checks a remembered launcher, confirms a bound update, reports progress, supports cooperative cancellation and reinspects the next launch. See its own build instructions for macOS.
 - [Rust caller](https://github.com/etoilee-ai/agent-cli-maintenance/blob/main/examples/maintenance.rs): `MaintenanceClient`, blocking-pool work, typed requirements, target binding, cancellation and application shutdown.
 - [Node caller](https://github.com/etoilee-ai/agent-cli-maintenance/blob/main/npm/examples/maintenance.mjs): the asynchronous `/client` API, progress, `AbortController`, structured native results and transport failures.
 
-The examples own argument parsing, version policy, signal handlers and presentation. The library does not depend on them. Neither example retries, signs in, installs or updates automatically. With no action argument, the example only inspects Codex. Inspection runs the selected CLI's version command; it does not invoke maintenance or login.
+The examples own argument parsing, version policy, signal handlers and presentation. The library does not depend on them. These examples leave retries, sign-in, installation and updates to the caller. The Rust and Node examples default to inspecting Codex. Inspection runs the selected CLI's version command; it does not invoke maintenance or login.
 
 ## Run from a checkout
 
