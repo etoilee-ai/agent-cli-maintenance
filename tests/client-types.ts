@@ -12,6 +12,16 @@ async function consume() {
   await run('check', 'codex', { probe: true });
   // @ts-expect-error a filesystem-only inventory does not run probes
   await run('discover', 'codex', { timeouts: { probeMs: 10 } });
+  const plan = await run('login-plan', 'codex', { rememberedLauncher: '/bin/codex', timeouts: { authenticationMs: 10000 } });
+  if (plan.kind === 'response' && plan.value.command && plan.value.target_key) {
+    const args: string[] = plan.value.command.args;
+    void args;
+    await run('auth-status', 'codex', { expectedTarget: plan.value.target_key, rememberedLauncher: '/bin/codex' });
+  }
+  // @ts-expect-error plans never execute login
+  await run('login-plan', 'codex', { timeouts: { loginMs: 100 } });
+  // @ts-expect-error external login keys are checked by status
+  await run('login', 'codex', { expectedTarget: 'key' });
   const result = await run('inspect', 'codex');
   if (result.kind === 'response') {
     const inspection: Inspection = result.value;
@@ -43,7 +53,7 @@ async function consume() {
   await run('upgrade-all', 'codex');
   // @ts-expect-error identity planning does not accept version requirements
   await run('plan', 'codex', { minimum: '1.0.0' });
-  // @ts-expect-error only updates accept a target binding
+  // @ts-expect-error inspection does not accept a target binding
   await run('inspect', 'codex', { expectedTarget: 'key' });
   // @ts-expect-error authentication does not accept channel versions
   await run('login', 'codex', { channelVersion: '1.0.0' });

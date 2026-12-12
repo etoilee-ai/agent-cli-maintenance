@@ -165,7 +165,26 @@ export type LauncherChange = {
 
 export type LauncherChangeReason = "missing" | "mismatch";
 
-export type Operation = "capabilities" | "discover" | "check" | "resolve" | "inspect" | "plan" | "update" | "verify" | "install-plan" | "install" | "auth-status" | "login";
+export type LoginAction = "login" | "authenticated" | "manual" | "unavailable";
+
+export type LoginCommand = {
+  "args": Array<string>;
+  "cwd": string;
+  "path_append": Array<string>;
+  "path_prepend": Array<string>;
+  "program": string;
+};
+
+export type LoginPlan = {
+  "action": LoginAction;
+  "authentication": (CliAuthentication | null);
+  "command": (LoginCommand | null);
+  "launch": LaunchInfo;
+  "provider": string;
+  "target_key": string | null;
+};
+
+export type Operation = "capabilities" | "discover" | "check" | "resolve" | "inspect" | "plan" | "update" | "verify" | "install-plan" | "install" | "auth-status" | "login-plan" | "login";
 
 export type Phase = "inspect" | "update" | "verify";
 

@@ -99,6 +99,7 @@ Run `agent-cli-maintenance --help` for commands or `--version` for the package a
 | `plan` / `update` | Preview the decision, then pass `--expect-target KEY` to bind an authorized update to the reviewed target. |
 | `verify` | Rediscover the CLI using the original environment. Optionally supply `--minimum VERSION` and `--channel-version VERSION`. |
 | `install-plan` / `install` | Preview a first install, then install on explicit request with the same requirements. |
+| `login-plan` | Prepare an [optional host-owned sign-in](docs/protocol.md#host-owned-login) and verify the same installation with `auth-status`. |
 | `auth-status` / `login` | Check authentication or explicitly start the provider's official sign-in flow. |
 
 Pass `codex` or `claude-code` after the command. For interactive login, use a terminal so the provider can display its fallback URL. Embedded hosts receive only the authentication result. If login requires a pasted code or the browser fails to open, cancel, use the provider's terminal login command and recheck `auth-status`.

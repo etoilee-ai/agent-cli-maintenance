@@ -22,7 +22,8 @@ Operations that run children also accept [native timeouts](#native-timeouts).
 | `verify` | `--minimum VERSION`, `--channel-version VERSION` | A verification object. |
 | `install-plan` | `--minimum VERSION`, `--channel-version VERSION` | `action`, `publisher`, `source`, `location`, `detail`. |
 | `install` | `--minimum VERSION`, `--channel-version VERSION` | `after` verification and `authentication`. |
-| `auth-status`, `login` | `--remembered-launcher PATH` for login only | `authentication`: `authenticated`, `required` or `unknown`. |
+| `login-plan` | `--remembered-launcher PATH` | [Host-owned login](#host-owned-login) decision, launch facts and optional command and key. |
+| `auth-status`, `login` | `--remembered-launcher PATH`, also `--expect-target KEY` for auth-status | `authentication`: `authenticated`, `required` or `unknown`. |
 
 Versions use SemVer. `executable` is the selected launcher; `resolved` is its canonical target at inspection. `method` is `npm`, `homebrew`, `native`, `winget`, or null if no updater was identified. Version probes recheck the selected launcher, file identity and known provider payloads before reporting success.
 
@@ -91,6 +92,30 @@ Save the absolute `executable` returned by inspection. Keep the same environment
 On exit 1 with `target_changed`, check the optional `launcher_change` object. It includes `remembered`, the currently `selected` path (possibly null) and a `reason` of `missing` if the saved entry disappeared or `mismatch` otherwise. Ask the user to review the selection. Never fall through to first installation. `login` accepts the same guard and checks under the maintenance lock before probing authentication.
 
 A successful comparison only identifies the launcher path. Its resolved release may have changed. For every update obtain a fresh automatic plan with a non-null `target_key`, confirm it, and call `update --expect-target KEY`. Discard the key afterwards. Compare `after.installation.executable` to the remembered launcher before accepting the next launch. Both `install` and `update` reject `--remembered-launcher` as an execution argument.
+
+## Host-owned login
+
+Use `login` for library-managed execution, locking, cancellation and verification. Hosts that need their own interaction can check for `login-plan` in `capabilities.operations`. The existing `interactive_login` flag stays false. Neither operation exposes a stream of authentication output through JSON.
+
+Run `login-plan AGENT` with the same search directories, environment and saved launcher as `check`. Planning can run the official status probe. It never starts login. The result includes the provider ID, `launch` facts and this decision:
+
+| `action` | `authentication` | Host behavior |
+| --- | --- | --- |
+| `login` | `required` | Review the supplied `command` and request consent. |
+| `authenticated` | `authenticated` | Skip login. |
+| `manual` | `unknown` | Offer manual recovery. |
+| `unavailable` | null | Inspect `launch.problem` and restore the selection. |
+
+Only `login` supplies a non-null `command` and `target_key`. Keep this short-lived result in memory. For example, a host that selects a second copy of Claude Code should:
+
+1. Retain `launch.executable` as the saved launcher. Immediately after consent, run `auth-status claude-code --remembered-launcher PATH --expect-target KEY` with the original search options. Proceed only on a successful `required` response.
+2. Spawn the absolute `command.program` with the literal `command.args` array. A native program can point to the specific release behind the saved launcher. Use a platform-appropriate launcher for Windows command scripts. Never interpolate values into shell source.
+3. For that child, set the working directory, HOME and USERPROFILE to `command.cwd`. Preserve the planning environment and form PATH in order from `command.path_prepend`, the repeated `--search-dir` inputs, absolute entries of the original PATH, then `command.path_append`. Use the platform path separator. These adjustments already account for the program, so omit `launch.path_prepend`.
+4. After child cleanup repeat the guarded status call. Only `authenticated` confirms sign-in. Use `check` or `resolve` with the saved launcher for additional facts. Discard the plan after use or on any error. On `target_changed`, review the selection and request a fresh plan.
+
+The login key checks provider, command, launcher and known payload identities, runtime, home, configuration path and search order. It permits credentials to change and also works for explicit pins. Update keys and login keys are independent. The key proves neither user consent nor trust in a binary. Preserve all other environment inputs yourself.
+
+Planning and guarded status report `busy` on observed lock contention. No lock spans these calls or the external process. The host must serialize its operations and handle consent, sensitive I/O, cancellation, timeout and process-tree cleanup. Never log raw output, authorization URLs, codes or credentials. A change after the last check can still race process creation. Use managed `login` when cross-process maintenance exclusion is required.
 
 ## Migrating to protocol 2
 
@@ -162,7 +187,7 @@ Check `capabilities.native_timeouts` before using these optional protocol 2 flag
 | Flag | Node `timeouts` key | Applies to | Default |
 | --- | --- | --- | --- |
 | `--probe-timeout-ms` | `probeMs` | Each version probe in discover with --probe, inspect, verify, check, install-plan, install and update | 3000, or 10000 for Windows .cmd and Windows stdin-controlled operations |
-| `--authentication-timeout-ms` | `authenticationMs` | Status in auth-status, check, install and login | 10000 |
+| `--authentication-timeout-ms` | `authenticationMs` | Status in auth-status, login-plan, check, install and login | 10000 |
 | `--install-timeout-ms` | `installMs` | Bootstrap download and upstream installer together | 300000 |
 | `--update-timeout-ms` | `updateMs` | Update steps together | 180000 |
 | `--login-timeout-ms` | `loginMs` | Login command | 300000 |

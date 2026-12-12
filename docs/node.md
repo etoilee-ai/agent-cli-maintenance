@@ -39,7 +39,7 @@ const installed = await run('install', 'codex', {
 
 Keep the progress indicator indeterminate during the upstream payload transfer. Only the verified script length is available. Check the final result even after receiving `verifying`.
 
-`RunOptions<K>` restricts options to the selected operation. `minimum` and `channelVersion` are accepted by `check`, `verify`, `update`, `install` and `install-plan`; `expectedTarget` is accepted only by `update`. Version values must be complete SemVer strings, such as `1.2.3` or `1.2.3-beta.1`. JavaScript callers receive a `TypeError` for unsupported options or malformed versions before any process starts. The library supplies no version floor.
+`RunOptions<K>` restricts options to the selected operation. `minimum` and `channelVersion` are accepted by `check`, `verify`, `update`, `install` and `install-plan`; `expectedTarget` accepts an update key for `update` or a login key for `auth-status`. Version values must be complete SemVer strings, such as `1.2.3` or `1.2.3-beta.1`. JavaScript callers receive a `TypeError` for unsupported options or malformed versions before any process starts. The library supplies no version floor.
 
 For a [first-use choice](protocol.md#choosing-among-installations), `run('discover', agent, { env })` lists launchers without running them. Only opt into version probes for trusted locations. A host can choose the first working unpinned installation as follows.
 
@@ -122,3 +122,7 @@ A nonzero exit may contain a full verification result rather than an `error` obj
 For first installation, inspect `install-plan` with the same `--minimum` / `--channel-version` arguments you will supply to `install`, apply the caller's authorization policy, then invoke `install`. After success, inspect `authentication`; `required` indicates that a separate `login` operation is needed if the caller wants an authenticated installation. User confirmation and login timing belong to the caller. For browser/code entry that requires interactive stdin, direct the user to the provider's terminal command. Never log raw provider authentication output.
 
 An asynchronous host must keep draining stdout and stderr while awaiting exit. On Unix, send SIGINT or SIGTERM to the maintenance process and wait for its JSON response and exit. An additional hard timeout may terminate it forcibly, but cannot promise graceful cleanup or rollback. Windows Ctrl-C from an attached console is graceful; Node's Windows signal emulation forcibly terminates processes. See [process ownership](design.md).
+
+## Host-owned login
+
+Call `run('login-plan', agent, options)` with the saved selection. Only a successful response with `action === 'login'`, a command and a key can be offered for approval. Before and after your child process, call `run('auth-status', agent, { ...options, rememberedLauncher: plan.launch.executable, expectedTarget: plan.target_key })` with the same environment and search directories. See [execution and cleanup responsibilities](protocol.md#host-owned-login). An AbortSignal passed to the client applies only to that client's operation.

@@ -294,14 +294,36 @@ impl MaintenanceClient {
         target: Target<'_>,
         options: &OperationOptions,
     ) -> Result<CliAuthentication, Error> {
+        self.auth_status_for(target, options, None)
+    }
+    /// Check the saved launcher and optional login target key before probing authentication.
+    pub fn auth_status_for(
+        &self,
+        target: Target<'_>,
+        options: &OperationOptions,
+        remembered: Option<&std::path::Path>,
+    ) -> Result<CliAuthentication, Error> {
         self.run(options, Stage::Authentication, |c| {
-            selection::Selection::discover(&self.host, target)?.status_blocking(
+            login_plan::status(
                 &self.host,
                 target,
-                &c.shutdown,
-                c.stopping.clone(),
+                remembered,
+                options.expected_target.as_deref(),
                 false,
+                c,
             )
+        })
+    }
+
+    /// Read current status and prepare an optional command for a host-owned login.
+    pub fn login_plan(
+        &self,
+        target: Target<'_>,
+        options: &OperationOptions,
+        remembered: Option<&std::path::Path>,
+    ) -> Result<LoginPlan, Error> {
+        self.run(options, Stage::Authentication, |c| {
+            login_plan::prepare(&self.host, target, remembered, false, c)
         })
     }
     pub fn login(

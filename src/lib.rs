@@ -25,6 +25,8 @@ mod host;
 mod identity;
 mod interrupt;
 mod launch;
+mod login_plan;
+pub use login_plan::{auth_status_interruptible_for, login_plan_interruptible};
 mod operation;
 mod options;
 mod process;

@@ -160,7 +160,42 @@ pub enum Operation {
     InstallPlan,
     Install,
     AuthStatus,
+    LoginPlan,
     Login,
+}
+
+/// A provider-owned login command. Never contains interactive input or authentication output.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct LoginCommand {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    pub path_prepend: Vec<PathBuf>,
+    pub path_append: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum LoginAction {
+    Login,
+    Authenticated,
+    Manual,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct LoginPlan {
+    pub provider: String,
+    pub action: LoginAction,
+    pub launch: LaunchInfo,
+    pub authentication: Option<CliAuthentication>,
+    /// Only present for an actionable login.
+    pub command: Option<LoginCommand>,
+    /// Temporary equality check for auth-status. Never authorizes an update.
+    pub target_key: Option<String>,
 }
 
 /// Result of an optional, version-only probe. A failure belongs to one candidate.
@@ -388,6 +423,7 @@ pub enum ProtocolMessage {
     Install(Install),
     UpdatePlan(UpdatePlan),
     InstallPlan(crate::CliInstallPlan),
+    LoginPlan(LoginPlan),
     Authentication(Authentication),
     Error(ErrorResponse),
     Progress(ProgressEvent),

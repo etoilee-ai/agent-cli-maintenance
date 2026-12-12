@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = concat!(
     env!("CARGO_BIN_NAME"),
-    " <capabilities|discover|check|resolve|inspect|plan|update|verify|install-plan|install|auth-status|login> <agent-id> [--minimum VERSION] [--channel-version VERSION] [--expect-target KEY] [--remembered-launcher PATH] [--search-dir DIR]... [--probe] [--<probe|authentication|update|install|login|cleanup|total>-timeout-ms MS]..."
+    " <capabilities|discover|check|resolve|inspect|plan|update|verify|install-plan|install|auth-status|login-plan|login> <agent-id> [--minimum VERSION] [--channel-version VERSION] [--expect-target KEY] [--remembered-launcher PATH] [--search-dir DIR]... [--probe] [--<probe|authentication|update|install|login|cleanup|total>-timeout-ms MS]..."
 );
 
 fn main() -> ExitCode {
@@ -86,9 +86,10 @@ fn run() -> Result<(Value, bool), Error> {
                     "check" | "verify" | "inspect" | "install-plan" | "install" | "update",
                     "probe",
                 ) => &mut limits.probe_ms,
-                ("check" | "auth-status" | "login" | "install", "authentication") => {
-                    &mut limits.authentication_ms
-                }
+                (
+                    "check" | "auth-status" | "login-plan" | "login" | "install",
+                    "authentication",
+                ) => &mut limits.authentication_ms,
                 ("discover", "probe") => &mut limits.probe_ms,
                 ("install", "install") => &mut limits.install_ms,
                 ("update", "update") => &mut limits.update_ms,
@@ -108,8 +109,10 @@ fn run() -> Result<(Value, bool), Error> {
             search_dirs.push(std::path::PathBuf::from(value));
             continue;
         }
-        if matches!(operation.as_str(), "check" | "resolve" | "plan" | "login")
-            && option == "--remembered-launcher"
+        if matches!(
+            operation.as_str(),
+            "check" | "resolve" | "plan" | "login" | "auth-status" | "login-plan"
+        ) && option == "--remembered-launcher"
         {
             let path = std::path::Path::new(value);
             if !path.is_absolute() || remembered.replace(path).is_some() {
@@ -117,7 +120,7 @@ fn run() -> Result<(Value, bool), Error> {
             }
             continue;
         }
-        if operation == "update" && option == "--expect-target" {
+        if matches!(operation.as_str(), "update" | "auth-status") && option == "--expect-target" {
             if value.is_empty() || expected.replace(value.as_str()).is_some() {
                 return Err(usage());
             }
@@ -156,7 +159,7 @@ fn run() -> Result<(Value, bool), Error> {
         "discover" | "check" | "resolve" | "plan" | "install-plan" => {
             agent_cli_maintenance::Stage::Discovery
         }
-        "auth-status" => agent_cli_maintenance::Stage::Authentication,
+        "auth-status" | "login-plan" => agent_cli_maintenance::Stage::Authentication,
         "login" => agent_cli_maintenance::Stage::Login,
         _ => agent_cli_maintenance::Stage::Request,
     };
@@ -211,11 +214,19 @@ fn run() -> Result<(Value, bool), Error> {
             )?)?,
             true,
         )),
+        "login-plan" => Ok((
+            encode(&agent_cli_maintenance::login_plan_interruptible(
+                &host, target, remembered,
+            )?)?,
+            true,
+        )),
         "auth-status" | "login" => {
             let status = if operation == "login" {
                 agent_cli_maintenance::login_interruptible_for(&host, target, remembered)?
             } else {
-                agent_cli_maintenance::auth_status_interruptible(&host, target)?
+                agent_cli_maintenance::auth_status_interruptible_for(
+                    &host, target, remembered, expected,
+                )?
             };
             Ok((
                 json!({"authentication": status}),
@@ -331,11 +342,15 @@ fn client_run(
             encode(&(client.install_with_progress(target, options, install_progress)?))?,
             true,
         )),
+        "login-plan" => Ok((
+            encode(&client.login_plan(target, options, remembered)?)?,
+            true,
+        )),
         "auth-status" | "login" => {
             let result = if operation == "login" {
                 client.login_for(target, options, remembered)?
             } else {
-                client.auth_status(target, options)?
+                client.auth_status_for(target, options, remembered)?
             };
             Ok((
                 json!({"authentication": result}),

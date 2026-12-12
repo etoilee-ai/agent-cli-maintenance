@@ -37,6 +37,9 @@
       "$ref": "#/$defs/CliInstallPlan"
     },
     {
+      "$ref": "#/$defs/LoginPlan"
+    },
+    {
       "$ref": "#/$defs/Authentication"
     },
     {
@@ -882,6 +885,102 @@
         "mismatch"
       ]
     },
+    "LoginAction": {
+      "type": "string",
+      "enum": [
+        "login",
+        "authenticated",
+        "manual",
+        "unavailable"
+      ]
+    },
+    "LoginCommand": {
+      "description": "A provider-owned login command. Never contains interactive input or authentication output.",
+      "type": "object",
+      "properties": {
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "path_append": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "path_prepend": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "program": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "program",
+        "args",
+        "cwd",
+        "path_prepend",
+        "path_append"
+      ]
+    },
+    "LoginPlan": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/LoginAction"
+        },
+        "authentication": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliAuthentication"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "command": {
+          "description": "Only present for an actionable login.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LoginCommand"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "launch": {
+          "$ref": "#/$defs/LaunchInfo"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "target_key": {
+          "description": "Temporary equality check for auth-status. Never authorizes an update.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "provider",
+        "action",
+        "launch",
+        "authentication",
+        "command",
+        "target_key"
+      ]
+    },
     "Operation": {
       "type": "string",
       "enum": [
@@ -896,6 +995,7 @@
         "install-plan",
         "install",
         "auth-status",
+        "login-plan",
         "login"
       ]
     },
