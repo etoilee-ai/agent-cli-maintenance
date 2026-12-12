@@ -87,31 +87,35 @@ fn brew_aliases_must_pass_through_the_moving_launcher() {
 #[cfg(unix)]
 #[test]
 fn npm_native_optional_dependency_is_identified_through_the_packages_bin_entry() {
-    let (_temp, mut host, adapter) = setup();
-    let prefix = host.home.join("node");
-    let package = prefix.join("lib/node_modules/@anthropic-ai/claude-code");
-    let optional = prefix.join("lib/node_modules/@anthropic-ai/claude-code-darwin-arm64");
-    std::fs::create_dir_all(&package).unwrap();
-    std::fs::create_dir_all(&optional).unwrap();
-    std::fs::create_dir_all(prefix.join("bin")).unwrap();
-    std::fs::write(
-        package.join("package.json"),
-        r#"{"name":"@anthropic-ai/claude-code","bin":{"claude":"claude"}}"#,
-    )
-    .unwrap();
-    write_fixture_executable(optional.join("claude"), "test CLI");
-    std::os::unix::fs::symlink(optional.join("claude"), package.join("claude")).unwrap();
-    std::os::unix::fs::symlink(package.join("claude"), prefix.join("bin/claude")).unwrap();
-    write_fixture_executable(prefix.join("bin/npm"), "test npm");
-    host.vars.insert(
-        "PATH".into(),
-        prefix.join("bin").to_string_lossy().into_owned().into(),
-    );
-    let found = discover(&host, &adapter);
-    assert!(found.plan.automatic);
-    assert_eq!(found.plan.commands[0].method, CliUpdateMethod::Npm);
-    assert_eq!(found.args[3], prefix.to_string_lossy());
-    assert_eq!(found.args[4], "@anthropic-ai/claude-code@latest");
+    for arch in ["arm64", "x64"] {
+        let (_temp, mut host, adapter) = setup();
+        let prefix = host.home.join("node");
+        let package = prefix.join("lib/node_modules/@anthropic-ai/claude-code");
+        let optional = prefix.join(format!(
+            "lib/node_modules/@anthropic-ai/claude-code-darwin-{arch}"
+        ));
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::create_dir_all(&optional).unwrap();
+        std::fs::create_dir_all(prefix.join("bin")).unwrap();
+        std::fs::write(
+            package.join("package.json"),
+            r#"{"name":"@anthropic-ai/claude-code","bin":{"claude":"claude"}}"#,
+        )
+        .unwrap();
+        write_fixture_executable(optional.join("claude"), "test CLI");
+        std::os::unix::fs::symlink(optional.join("claude"), package.join("claude")).unwrap();
+        std::os::unix::fs::symlink(package.join("claude"), prefix.join("bin/claude")).unwrap();
+        write_fixture_executable(prefix.join("bin/npm"), "test npm");
+        host.vars.insert(
+            "PATH".into(),
+            prefix.join("bin").to_string_lossy().into_owned().into(),
+        );
+        let found = discover(&host, &adapter);
+        assert!(found.plan.automatic);
+        assert_eq!(found.plan.commands[0].method, CliUpdateMethod::Npm);
+        assert_eq!(found.args[3], prefix.to_string_lossy());
+        assert_eq!(found.args[4], "@anthropic-ai/claude-code@latest");
+    }
 }
 
 #[test]
