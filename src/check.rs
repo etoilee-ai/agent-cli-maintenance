@@ -19,10 +19,7 @@ pub fn capabilities(target: Target<'_>) -> Capabilities {
         provider: target.name.to_owned(),
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
-        bundled: cfg!(any(
-            all(target_os = "macos", target_arch = "aarch64"),
-            all(windows, target_arch = "x86_64")
-        )),
+        bundled: crate::providers::SUPPORTED_TARGET,
         operations,
         interactive_login: false,
         native_timeouts: true,

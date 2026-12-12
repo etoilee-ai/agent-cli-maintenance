@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { run, TransportError } from '@etoilee-ai/agent-cli-maintenance/client';
 import { executablePath } from '@etoilee-ai/agent-cli-maintenance';
-const supported = (process.platform === 'darwin' && process.arch === 'arm64') || (process.platform === 'win32' && process.arch === 'x64');
+const supported = (process.platform === 'darwin' && ['arm64', 'x64'].includes(process.arch)) || (process.platform === 'win32' && process.arch === 'x64');
 const bundled = supported ? executablePath() : '';
 const binary = process.env.MAINTENANCE_TEST_BINARY ?? (existsSync(bundled) ? bundled : resolve('target/debug/agent-cli-maintenance' + (process.platform === 'win32' ? '.exe' : '')));
 const skip = !existsSync(binary);

@@ -1,6 +1,6 @@
 # Node.js host integration
 
-Install with `npm install @etoilee-ai/agent-cli-maintenance`. The package has no runtime dependencies or install scripts.
+Install with `npm install @etoilee-ai/agent-cli-maintenance`. The package has no runtime dependencies or install scripts. On macOS, `executablePath()` follows the Node process architecture, including x64 Node running under Rosetta. When packaging a desktop app for a different architecture, copy the file for the target app from `native/darwin-arm64/` or `native/darwin-x64/`.
 
 ## Typed asynchronous client
 

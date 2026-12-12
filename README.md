@@ -6,7 +6,7 @@
 
 [crates.io](https://crates.io/crates/agent-cli-maintenance) · [npm](https://www.npmjs.com/package/@etoilee-ai/agent-cli-maintenance) · [Desktop example](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/desktop) · [Releases](https://github.com/etoilee-ai/agent-cli-maintenance/releases) · [MIT](LICENSE)
 
-**Supported platforms** — macOS on Apple Silicon and Windows x64. Use Rust 1.97+ to embed the library or Node.js 20+ for the npm client. You can also bundle the native JSON executable without a Node.js runtime.
+**Supported platforms** — macOS on Apple silicon or Intel, and Windows x64. Use Rust 1.97+ to embed the library or Node.js 20+ for the npm client. You can also bundle the native JSON executable without a Node.js runtime.
 
 ![Desktop example inspecting a simulated Claude Code installation, setting a minimum version, confirming an update and verifying the same path](https://raw.githubusercontent.com/etoilee-ai/agent-cli-maintenance/main/media/desktop-update.gif)
 
@@ -27,12 +27,12 @@ Your app decides when to install, update or sign in. It also controls user conse
 
 | Platform | Codex CLI | Claude Code |
 | --- | --- | --- |
-| macOS arm64 | Official standalone install and update, npm, Homebrew | Official native install and update (stable/latest), npm in the selected prefix, both Homebrew casks |
+| macOS arm64 / x64 | Official standalone install and update, npm, Homebrew | Official native install and update (stable/latest), npm in the selected prefix, both Homebrew casks |
 | Windows x64 | Official standalone install and update, npm | Official native install and update (stable/latest), npm, official user-scoped WinGet package |
 
 First installs use the official standalone or native installer. Other listed methods cover existing installations. System-wide WinGet installations require manual action. A custom path, an unidentified installation or a required privilege elevation can also lead to a manual plan.
 
-The npm package bundles only the two platform and architecture pairs above. Intel Macs, Windows arm64 and Linux have no bundled executable. npm checks OS and CPU separately, so installation alone does not prove the pair is supported. `executablePath()` rejects unsupported pairs.
+Packages built from this revision include three native executables. The published 0.3.0 package lacks the Intel Mac binary. Windows arm64 and Linux have no bundled executable. npm checks OS and CPU separately, so installation alone does not prove the pair is supported. `executablePath()` rejects unsupported pairs.
 
 ## Try a read-only inspection
 
@@ -85,7 +85,7 @@ The [typed client](docs/node.md) handles progress, output validation and coopera
 
 ## Native executable and JSON protocol
 
-Desktop apps can copy the matching executable from `native/darwin-arm64/` or `native/win32-x64/` in the npm package into their resources at build time. Preserve the Unix executable bit. The npm root export provides `executablePath()` for direct process integration.
+Desktop apps can copy the matching executable from `native/darwin-arm64/`, `native/darwin-x64/` or `native/win32-x64/` in the npm package into their resources at build time. Preserve the Unix executable bit. The npm root export provides `executablePath()` for direct process integration.
 
 Run `agent-cli-maintenance --help` for commands or `--version` for the package and protocol versions. Each call writes one JSON result to stdout and progress events to stderr. Read stdout even on a nonzero exit for structured errors or unmet version requirements.
 
@@ -109,7 +109,7 @@ Verification checks selection identity before and after the version probe, inclu
 ## Examples and validation
 
 - [Run the Swift, Rust, Node.js and desktop examples](docs/examples.md) to try progress, cancellation and recovery.
-- [Release CI](https://github.com/etoilee-ai/agent-cli-maintenance/actions/workflows/release.yml) tests both platforms and checks published packages with independent consumers.
+- [Release CI](https://github.com/etoilee-ai/agent-cli-maintenance/actions/workflows/release.yml) tests all three targets and checks published packages with independent consumers.
 - [Daily compatibility checks](https://github.com/etoilee-ai/agent-cli-maintenance/actions/workflows/upstream-compatibility.yml) exercise real first installs and native upgrades in disposable environments without provider credentials.
 
 [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [Changelog](CHANGELOG.md) · [Release and validation guide](docs/releasing.md)

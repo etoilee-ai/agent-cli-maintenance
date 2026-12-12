@@ -4,7 +4,7 @@
 
 Update the npm package, both Rust crate versions, the maintenance crate's contract dependency, Cargo.lock and CHANGELOG.md together. Versions must agree. Prepare these changes in a PR and wait for candidate validation before merging.
 
-`required-checks` is the stable candidate-validation gate. It succeeds only when change detection, native builds/tests, independent desktop-controller/window tests, Rust/npm packaging and all four macOS/Windows × Node.js 20/24 installed-candidate jobs succeed. A failed, skipped or cancelled prerequisite fails the gate. Every PR retains these checks, including the runnable demos and their isolated provider fixtures. The optional networked upgrade step is selected by the change detector; a missing or invalid detector output fails the gate.
+`required-checks` is the stable candidate-validation gate. It succeeds only when change detection, native builds/tests, independent desktop-controller/window tests, Rust/npm packaging and all six installed-candidate jobs (macOS arm64, macOS x64 and Windows x64 with Node.js 20 and 24) succeed. A failed, skipped or cancelled prerequisite fails the gate. Every PR retains these checks, including the runnable demos and their isolated provider fixtures. The optional networked upgrade step is selected by the change detector; a missing or invalid detector output fails the gate.
 
 `upstream-checks` is the second main-branch gate: relevant source/installer changes must pass all real native compatibility jobs. Documentation, ordinary demo and fixture-only PRs skip those installations and still report a successful gate. Failed change detection never permits a skip. Both workflows still start on every PR, so required checks are never left pending by workflow-level path filters.
 
@@ -17,7 +17,7 @@ Update the npm package, both Rust crate versions, the maintenance crate's contra
 
 The detector uses the PR's merge base, so unrelated updates to main do not trigger networked work. Renames and deletions out of a relevant directory are included. Main pushes, release tags and manual release-workflow runs always perform the real npm upgrade; scheduled/manual upstream runs always perform both providers' real native checks. Changing the detector itself runs both suites before merge.
 
-The macOS Node.js 24 job also builds the Foundation-only Swift example and tests the installed native executable with both isolated providers. The installed-host jobs run the same Node client and TypeScript consumers used after publication. On Node.js 24, both operating systems also compile and run `examples/registry_consumer.rs` in a fresh project against extracted candidate crates. Only candidate verification uses local crate patches; published verification resolves exact versions from crates.io. These workflows use standard GitHub-hosted runners, read-only default permissions and credential-free checkout. PR work runs under `pull_request`, never `pull_request_target`; publication secrets are confined to publication jobs. GitHub's fork-contributor approval policy controls whether an external contribution needs maintainer approval before its jobs start.
+The pack job checks each Mac binary's Mach-O CPU type and executable permissions and verifies the Windows PE machine type. Both macOS Node.js 24 jobs compile the Swift example and exercise the installed executable selected by `executablePath()` with both isolated providers. The installed-host jobs run the same Node client and TypeScript consumers used after publication. On Node.js 24, all three targets also compile and run `examples/registry_consumer.rs` in a fresh project against extracted candidate crates. Only candidate verification uses local crate patches; published verification resolves exact versions from crates.io. These workflows use standard GitHub-hosted runners, read-only default permissions and credential-free checkout. PR work runs under `pull_request`, never `pull_request_target`; publication secrets are confined to publication jobs. GitHub's fork-contributor approval policy controls whether an external contribution needs maintainer approval before its jobs start.
 
 The main protection policy is recorded in `.github/main-protection.json`: PRs, an up-to-date branch, both GitHub Actions gates, resolved conversations, no force pushes or deletion, and enforcement for administrators. It does not require a fixed approval count. An administrator can apply and then read back the policy using GitHub's branch-protection API; changing this JSON alone does not change GitHub settings.
 
@@ -33,13 +33,13 @@ For a rehearsal, run the release workflow manually with the default inputs and d
 
 After the version PR is merged and its checks pass, create `vX.Y.Z` at the reviewed merge commit on main. Do not create a release tag on the unmerged feature branch. The tag workflow verifies both the version and ancestry in main before any publication job can run.
 
-The tag pipeline builds one candidate set, exercises it on both supported systems, publishes the exact npm tarball, and publishes the verified Rust archives in dependency order. Publish credentials are restricted to their publication jobs. Public registry verification runs afterwards without those credentials.
+The tag pipeline builds one candidate set, exercises it on all three targets, publishes the exact npm tarball, and publishes the verified Rust archives in dependency order. Publish credentials are restricted to their publication jobs. Public registry verification runs afterwards without those credentials.
 
 Restrict the `npm` and `crates-io` environments to tags matching `v*`. To enable the optional manual Rust publication mode, also allow the `main` branch in `crates-io`.
 
 ## Verify what users receive
 
-For each supported OS, `verify-published`:
+For each supported OS and architecture pair, `verify-published`:
 
 1. Waits up to three minutes for public registry metadata to propagate. Only missing metadata and transient transport errors are retried.
 2. Checks npm's SHA-512 integrity and both crates.io SHA-256 records against the tested candidate archives, then downloads all three published archives and checks their bytes too. A changed checksum or a yanked release fails immediately.
@@ -47,7 +47,7 @@ For each supported OS, `verify-published`:
 4. Resolves both exact Rust versions from crates.io into a fresh Cargo home, then compiles and runs the independent consumer without Git/path dependencies or workspace patches. The consumer exercises `MaintenanceClient`, caller requirements, cancellation, close/wait and shared contract types.
 5. Uploads `release-verification-PLATFORM-ARCH.json`, recording versions, public artifact hashes and the consumers that passed.
 
-The release is verified only after both OS jobs succeed. Use the version's CHANGELOG.md section for its GitHub Release notes. If registry propagation or networking failed, retry only failed verification jobs; do not republish successful jobs. Published npm/crates.io versions are immutable. A real published-code defect needs a new patch version instead of replacing the old version or moving its tag.
+The release is verified only after all three verification jobs succeed. Use the version's CHANGELOG.md section for its GitHub Release notes. If registry propagation or networking failed, retry only failed verification jobs; do not republish successful jobs. Published npm/crates.io versions are immutable. A real published-code defect needs a new patch version instead of replacing the old version or moving its tag.
 
 ## Track upstream compatibility
 

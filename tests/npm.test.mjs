@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { executablePath } from '@etoilee-ai/agent-cli-maintenance';
 
-const supported = (process.platform === 'darwin' && process.arch === 'arm64') ||
+const supported = (process.platform === 'darwin' && ['arm64', 'x64'].includes(process.arch)) ||
   (process.platform === 'win32' && process.arch === 'x64');
 const root = supported ? resolve(dirname(executablePath()), '../..') : process.cwd();
 const index = join(root, 'npm/index.mjs');
@@ -71,10 +71,10 @@ test('shipped Node demo resolves the client and inspects without maintenance', t
   assert.equal(JSON.parse(result.stdout).value.version, '0.1.0');
 });
 
-test('platform mapping accepts exactly the two release targets', () => {
+test('platform mapping accepts exactly the three release targets', () => {
   for (const [platform, arch, valid] of [
-    ['darwin', 'arm64', true], ['win32', 'x64', true],
-    ['darwin', 'x64', false], ['win32', 'arm64', false], ['linux', 'x64', false],
+    ['darwin', 'arm64', true], ['darwin', 'x64', true], ['win32', 'x64', true],
+    ['darwin', 'ia32', false], ['win32', 'arm64', false], ['linux', 'x64', false],
   ]) {
     const code = `Object.defineProperty(process, 'platform', {value:${JSON.stringify(platform)}});
       Object.defineProperty(process, 'arch', {value:${JSON.stringify(arch)}});

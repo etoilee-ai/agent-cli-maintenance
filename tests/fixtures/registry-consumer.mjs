@@ -14,6 +14,15 @@ const metadata = JSON.parse(version.stdout);
 assert.equal(metadata.name, 'agent-cli-maintenance');
 assert.equal(metadata.version, process.argv[2]);
 assert.equal(metadata.protocol_version, 2);
+// Run through the public selector to catch a mislabeled or translated executable.
+for (const agent of ['codex', 'claude-code']) {
+  const caps = await run('capabilities', agent);
+  assert.equal(caps.ok, true);
+  assert.equal(caps.value.bundled, true);
+  assert.equal(caps.value.os, process.platform === 'darwin' ? 'macos' : 'windows');
+  assert.equal(caps.value.arch, process.arch === 'arm64' ? 'aarch64' : 'x86_64');
+  assert.ok(caps.value.operations.includes('install'));
+}
 const home = mkdtempSync(join(tmpdir(), 'maintenance-consumer-'));
 try {
   const cli = join(home, process.platform === 'win32' ? 'codex.cmd' : 'codex');

@@ -1,9 +1,10 @@
 use crate::{Target, cli::AgentCli, recipe::*};
 mod codex;
 
+// The npm distribution and official first installers cover the same targets.
 // Both reviewed macOS bootstraps select the native payload at runtime, including
 // when launched by a translated process on Apple silicon.
-pub(crate) const NATIVE_INSTALL_SUPPORTED: bool = cfg!(any(
+pub(crate) const SUPPORTED_TARGET: bool = cfg!(any(
     all(
         target_os = "macos",
         any(target_arch = "aarch64", target_arch = "x86_64")

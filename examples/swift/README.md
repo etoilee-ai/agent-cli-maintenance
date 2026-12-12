@@ -1,6 +1,6 @@
 # Swift desktop host
 
-This UI-free example uses Foundation and the public JSON executable. It runs on Apple silicon macOS. The host and maintenance executable require no Node runtime. A selected npm CLI may have its own Node dependency.
+This UI-free example uses Foundation and the public JSON executable. It runs on Apple silicon and Intel Macs. The host and maintenance executable require no Node runtime. A selected npm CLI may have its own Node dependency.
 
 ## Build and run
 
@@ -8,12 +8,17 @@ From the repository root, compile with the Swift compiler included in Xcode. Poi
 
 ```sh
 swiftc examples/swift/*.swift -o /tmp/maintenance-demo
-tool="$PWD/node_modules/@etoilee-ai/agent-cli-maintenance/native/darwin-arm64/agent-cli-maintenance"
+case "$(uname -m)" in
+  arm64) target=darwin-arm64 ;;
+  x86_64) target=darwin-x64 ;;
+  *) exit 1 ;;
+esac
+tool="$PWD/node_modules/@etoilee-ai/agent-cli-maintenance/native/$target/agent-cli-maintenance"
 /tmp/maintenance-demo "$tool" codex
 /tmp/maintenance-demo "$tool" claude-code --minimum 2.1.90 --update
 ```
 
-The first call is read-only. The second asks for `yes` before updating. The version is an example of caller policy. To use a source checkout, run `cargo build --locked` and set `tool="$PWD/target/debug/agent-cli-maintenance"`. The example requires protocol 2 with `capabilities` and `check`. The original 0.3.0 executable lacks these extensions. Treat a missing capability or incompatible protocol as a reason to replace the bundled tool.
+This example chooses a binary for the current shell. For cross-builds, select the app's target architecture explicitly. The first call is read-only. The second asks for `yes` before updating. The version is an example of caller policy. To use a source checkout, run `cargo build --locked` and set `tool="$PWD/target/debug/agent-cli-maintenance"`. The example requires protocol 2 with `capabilities` and `check`. The published 0.3.0 package lacks these extensions and an Intel executable. Use a source build until a package with Intel support is available. Treat a missing capability or incompatible protocol as a reason to replace the bundled tool.
 
 ## Multiple installations
 
