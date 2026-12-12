@@ -94,6 +94,7 @@ with tempfile.TemporaryDirectory() as directory:
                 time.sleep(0.02)
             child.send_signal(signal.SIGINT)
             out, err = child.communicate(timeout=15)
+            assert child.returncode == 1 and out, (child.returncode, out, err)
             cancelled = json.loads(out)
             assert child.returncode == 1 and cancelled["error"] == "shutdown", (out, err)
             assert cancelled["reason"] == "stopping" and cancelled["category"] == "cancellation"

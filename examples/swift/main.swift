@@ -120,7 +120,8 @@ let worker = Task.detached { () -> Void in
 let signals = [SIGINT, SIGTERM].map { number -> DispatchSourceSignal in
   signal(number, SIG_IGN)
   let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
-  source.setEventHandler { worker.cancel() }
+  // The global dispatch queue cannot inherit the top-level main actor.
+  source.setEventHandler { @Sendable [worker] in worker.cancel() }
   source.resume()
   return source
 }
