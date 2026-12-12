@@ -16,36 +16,86 @@ pub(crate) fn child_dirs(host: &HostEnv, program: &Path, launcher: Option<&Path>
         .collect()
 }
 
-fn needs_node(launcher: &Path, entry: Option<&Path>) -> bool {
-    #[cfg(windows)]
-    {
-        launcher
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("cmd"))
-            && entry.and_then(Path::extension).is_some_and(|e| {
-                ["js", "mjs", "cjs"]
-                    .iter()
-                    .any(|ext| e.eq_ignore_ascii_case(ext))
-            })
-    }
+enum Interpreter {
+    Search,
     #[cfg(unix)]
-    {
-        use std::{io::Read, os::unix::fs::OpenOptionsExt};
-        let _ = entry;
-        // Read only a bounded shebang, even if the entry changes during discovery.
-        let Ok(file) = std::fs::File::options()
-            .read(true)
-            .custom_flags(nix::libc::O_NONBLOCK)
-            .open(launcher)
-        else {
-            return false;
+    Absolute(PathBuf),
+}
+
+#[cfg(windows)]
+fn interpreter(launcher: &Path, entry: Option<&Path>) -> Option<Interpreter> {
+    (launcher
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd"))
+        && entry.and_then(Path::extension).is_some_and(|e| {
+            ["js", "mjs", "cjs"]
+                .iter()
+                .any(|ext| e.eq_ignore_ascii_case(ext))
+        }))
+    .then_some(Interpreter::Search)
+}
+
+#[cfg(unix)]
+fn interpreter(launcher: &Path, _entry: Option<&Path>) -> Option<Interpreter> {
+    use std::{
+        io::Read,
+        os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+    };
+    let file = std::fs::File::options()
+        .read(true)
+        .custom_flags(nix::libc::O_NONBLOCK)
+        .open(launcher)
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut prefix = Vec::new();
+    file.take(256).read_to_end(&mut prefix).ok()?;
+    let line = prefix.strip_prefix(b"#!")?.split(|b| *b == b'\n').next()?;
+    let mut words = line
+        .split(u8::is_ascii_whitespace)
+        .filter(|w| !w.is_empty());
+    let program = Path::new(std::ffi::OsStr::from_bytes(words.next()?));
+    if program == Path::new("/usr/bin/env") || program == Path::new("/bin/env") {
+        let name = match words.next()? {
+            b"-S" => words.next()?,
+            other => other,
         };
-        let mut prefix = Vec::new();
-        if file.take(256).read_to_end(&mut prefix).is_err() {
-            return false;
-        }
-        let line = prefix.split(|b| *b == b'\n').next().unwrap_or_default();
-        matches!(line, b"#!/usr/bin/env node" | b"#!/usr/bin/env node\r")
+        return (name == b"node").then_some(Interpreter::Search);
+    }
+    (program.is_absolute() && program.file_name()? == "node")
+        .then(|| Interpreter::Absolute(program.to_owned()))
+}
+
+/// For env-based scripts prefer the launcher neighbor, then a Node beside its real entry.
+/// Restrict the extra PATH directory to provider commands, never an unrelated installer.
+pub(crate) fn provider_dirs(host: &HostEnv, launcher: &Path) -> Vec<PathBuf> {
+    #[cfg(unix)]
+    if matches!(interpreter(launcher, None), Some(Interpreter::Search)) {
+        return node_dirs(host, launcher);
+    }
+    child_dirs(host, launcher, None)
+}
+
+fn node_dirs(host: &HostEnv, launcher: &Path) -> Vec<PathBuf> {
+    let mut dirs = child_dirs(host, launcher, None);
+    if cfg!(unix)
+        && let Ok(real) = launcher.canonicalize()
+        && let Some(dir) = real.parent()
+        && Some(dir) != launcher.parent()
+        && cli::runnable(&dir.join("node"))
+        && !dirs.is_empty()
+    {
+        dirs.insert(1, dir.to_owned());
+    }
+    dirs
+}
+
+fn runtime(host: &HostEnv, launcher: &Path, interpreter: Interpreter) -> Option<PathBuf> {
+    match interpreter {
+        Interpreter::Search => find_node(&node_dirs(host, launcher)),
+        #[cfg(unix)]
+        Interpreter::Absolute(path) => cli::runnable(&path).then_some(path),
     }
 }
 
@@ -61,10 +111,8 @@ pub(crate) fn node_identity(
     launcher: &Path,
     entry: Option<&Path>,
 ) -> Result<Option<(PathBuf, FileIdentity)>, Error> {
-    if !needs_node(launcher, entry) {
-        return Ok(None);
-    }
-    find_node(&child_dirs(host, launcher, None))
+    interpreter(launcher, entry)
+        .and_then(|kind| runtime(host, launcher, kind))
         .map(|path| Ok((path.clone(), file_identity(&path)?)))
         .transpose()
 }
@@ -151,8 +199,8 @@ pub(crate) fn resolve(
     facts
         .path_prepend
         .extend(launcher.parent().map(Path::to_owned));
-    if needs_node(&launcher, entry.as_deref()) {
-        facts.node = find_node(&child_dirs(host, &launcher, None));
+    if let Some(kind) = interpreter(&launcher, entry.as_deref()) {
+        facts.node = runtime(host, &launcher, kind);
         if let Some(dir) = facts.node.as_deref().and_then(Path::parent) {
             if Some(dir) != launcher.parent() {
                 facts.path_prepend.push(dir.to_owned());

@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 
 use crate::HostEnv;
 
+mod candidates;
+pub use candidates::{CandidatePath, candidate_paths};
+
 /// An agent's own command-line program, as its adapter describes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentCli {
@@ -188,25 +191,10 @@ pub(crate) fn broken_launcher(host: &HostEnv, target: crate::Target<'_>) -> Opti
 
 /// The directories searched for an agent's CLI: `PATH`, then where the usual installers put it.
 pub fn search_dirs(host: &HostEnv) -> Vec<PathBuf> {
-    let mut dirs: Vec<_> = std::env::split_paths(host.var_os("PATH").unwrap_or_default()).collect();
-    dirs.extend([
-        host.home.join(".local/bin"),
-        host.home.join(".claude/local"),
-        host.home.join(".volta/bin"),
-        host.home.join(".bun/bin"),
-        host.home.join("AppData/Roaming/npm"),
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-        PathBuf::from("/usr/bin"),
-        PathBuf::from("/bin"),
-    ]);
-    if let Ok(versions) = std::fs::read_dir(host.home.join(".nvm/versions/node")) {
-        let mut versions: Vec<_> = versions.flatten().map(|v| v.path().join("bin")).collect();
-        versions.sort();
-        versions.reverse();
-        dirs.extend(versions);
-    }
-    dirs
+    candidates::locations(host)
+        .into_iter()
+        .map(|(dir, _)| dir)
+        .collect()
 }
 
 /// Prepend absolute host-supplied directories for discovery and child processes.

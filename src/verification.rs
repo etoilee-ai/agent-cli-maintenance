@@ -84,7 +84,7 @@ pub(crate) fn inspect_snapshot(
         .recipe
         .ok_or_else(|| Error::Message("adapter has no maintenance recipe".into()))?;
     let resolved = selection.resolved().to_owned();
-    let dirs = crate::launch::child_dirs(host, &executable, None);
+    let dirs = crate::launch::provider_dirs(host, &executable);
     let output = crate::probe::for_host(
         target.name,
         &executable,
