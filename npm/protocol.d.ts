@@ -29,6 +29,7 @@ export type CandidateSource = "override" | "path" | "local_bin" | "claude_local"
 export type Capabilities = {
   "arch": string;
   "bundled": boolean;
+  "download_stall_timeout"?: boolean;
   "interactive_login": boolean;
   "native_timeouts"?: boolean;
   "operations": Array<Operation>;
@@ -215,6 +216,7 @@ export type Stage = "request" | "environment" | "discovery" | "inspect" | "updat
 export type TimeoutOptions = {
   "authentication_ms"?: number | null;
   "cleanup_ms"?: number | null;
+  "download_stall_ms"?: number | null;
   "install_ms"?: number | null;
   "login_ms"?: number | null;
   "probe_ms"?: number | null;

@@ -17,6 +17,9 @@ pub(super) struct Observer {
     last: Option<PayloadTransfer>,
 }
 
+mod budget;
+use budget::Budget;
+
 impl Observer {
     pub(super) fn prepare(host: &HostEnv) -> Option<Self> {
         let root = tempfile::Builder::new()
@@ -46,16 +49,14 @@ impl Observer {
     ) -> Result<(), Error> {
         let (stop, receiver) = watch::channel(*stopping.borrow());
         let host = self.host.clone();
-        let work = command(
-            &host,
-            installer,
-            shutdown,
-            receiver,
-            deadline.saturating_duration_since(Instant::now()),
-        );
+        let now = Instant::now();
+        if deadline <= now && !*stopping.borrow() {
+            return Err(Error::TimedOut);
+        }
+        let (stall, pause) = crate::options::download_policy();
+        let mut budget = Budget::new(now, deadline, stall, pause);
+        let work = command(&host, installer, shutdown, receiver, budget.fixed_timeout());
         tokio::pin!(work);
-        let mut interval = tokio::time::interval(Duration::from_millis(100));
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
                 biased;
@@ -69,7 +70,7 @@ impl Observer {
                     }
                     return result.map(|_| ());
                 }
-                _ = interval.tick() => {
+                _ = tokio::time::sleep_until(budget.next_sample()) => {
                     // Never drop a running command (including on callback unwind).
                     if let Err(panic) = catch_unwind(AssertUnwindSafe(||self.sample(progress,false))) {
                         stop.send_replace(true);
@@ -78,6 +79,14 @@ impl Observer {
                             return result.map(|_| ());
                         }
                         resume_unwind(panic);
+                    }
+                    if budget.expired(Instant::now(), self.last) {
+                        stop.send_replace(true);
+                        return match work.await {
+                            Err(Error::Shutdown(crate::shutdown::ShutdownError::Stopping))
+                                if !*stopping.borrow() => Err(Error::TimedOut),
+                            result => result.map(|_| ()),
+                        };
                     }
                 }
             }
@@ -89,6 +98,7 @@ impl Observer {
         progress: &mut impl FnMut(ProgressEvent<CliInstallPhase>),
         finished: bool,
     ) {
+        let prior = self.last.take();
         while self.id <= 16 {
             let dir = self.root.path().join(self.id.to_string());
             if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
@@ -119,8 +129,8 @@ impl Observer {
                     received_bytes,
                     total_bytes,
                 };
-                if self.last != Some(transfer) {
-                    self.last = Some(transfer);
+                self.last = Some(transfer);
+                if prior != Some(transfer) {
                     progress(ProgressEvent {
                         phase: CliInstallPhase::Installing,
                         bootstrap_bytes: None,
@@ -292,5 +302,110 @@ mod tests {
                 total_bytes: None
             }
         );
+    }
+}
+
+#[cfg(test)]
+mod network_tests {
+    use super::*;
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        thread,
+    };
+
+    fn serve(listener: TcpListener, stall: bool) {
+        listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut connection = loop {
+            if let Ok((stream, _)) = listener.accept() {
+                break stream;
+            }
+            assert!(Instant::now() < deadline, "curl did not connect");
+            thread::sleep(Duration::from_millis(5));
+        };
+        connection.set_nonblocking(false).unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        for line in BufReader::new(&connection).lines() {
+            if line.unwrap().is_empty() {
+                break;
+            }
+        }
+        connection
+            .write_all(b"HTTP/1.0 200 OK\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        for _ in 0..15 {
+            if connection.write_all(&[0; 8192]).is_err() {
+                break;
+            }
+            if stall {
+                // A stalled transfer can end only when the installer is stopped.
+                assert_eq!(connection.read(&mut [0]).unwrap(), 0);
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    #[test]
+    fn slow_loopback_transfers_obey_stall_explicit_phase_and_total_limits() {
+        let runtime = crate::runtime::blocking().unwrap();
+        for (stall, pause, total, success) in [
+            (false, true, None, true),
+            (true, true, None, false),
+            (false, false, None, false),
+            (false, true, Some(Duration::from_millis(750)), false),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/claude", listener.local_addr().unwrap());
+            let server = thread::spawn(move || serve(listener, stall));
+            let (_home, mut host) = super::super::tests::host();
+            host.vars.insert("NO_PROXY".into(), "*".into());
+            let observer = Observer::prepare(&host).unwrap();
+            let command = commands::local(
+                &observer.root.path().join("curl"),
+                &[
+                    "-fsSL",
+                    "-o",
+                    host.home.join("package").to_str().unwrap(),
+                    &url,
+                ],
+            );
+            let shutdown = Arc::default();
+            let (_stop, stopping) = watch::channel(false);
+            let mut active = 0;
+            let timeouts = crate::Timeouts {
+                total,
+                install: Duration::from_millis(750),
+                download_stall: Some(Duration::from_millis(600)),
+                pause_install_during_download: pause,
+                ..Default::default()
+            };
+            let result = crate::options::scope(&timeouts, || {
+                runtime.block_on(observer.run(
+                    command,
+                    &shutdown,
+                    stopping,
+                    Instant::now() + timeouts.install,
+                    &mut |event| {
+                        let transfer = event.transfer.unwrap();
+                        assert_eq!(transfer.total_bytes, None);
+                        if transfer.state == TransferState::Active && transfer.received_bytes > 0 {
+                            active += 1;
+                        }
+                    },
+                ))
+            });
+            server.join().unwrap();
+            assert!(active > 0);
+            if success {
+                result.unwrap();
+                assert!(active > 1);
+            } else {
+                assert!(matches!(result, Err(Error::TimedOut)));
+            }
+        }
     }
 }

@@ -89,6 +89,8 @@ A plan is consumed on execution, including on failure. Planning budgets and canc
 
 Use `MaintenanceClient::install_with_progress` for phase events with an optional verified `bootstrap_bytes` value. The existing `install` callback receives just the phase. When `capabilities(target).payload_progress` is true, an event can also include a `transfer` with observed body bytes, an optional length, an attempt ID and a state. Follow the [progress rules](protocol.md#progress-and-cancellation) when handling retries or unknown lengths. The install budget covers both the bootstrap download and installer execution.
 
+To opt into [stall detection](protocol.md#slow-networks) on supported first installers, set `options.timeouts.download_stall = Some(Duration::from_secs(60))`. Set `options.timeouts.pause_install_during_download = true` to exclude reliably observed downloads from the install budget. The total always applies.
+
 `Timeouts` supplies probe, authentication, update, installation, login and cleanup budgets. An optional `total` limits the whole operation, including time spent in synchronous progress callbacks. Callbacks must return cooperatively. Cleanup has a separate allowance, and failure to confirm exit remains `shutdown/unconfirmed`. Timeout budgets are scoped to the calling thread and its internal current-thread runtime, restored on return or panic, and never stored as global defaults. The blocking methods still require `spawn_blocking` when used inside Tokio; `client.spawn` handles that boundary.
 
 ## Synchronous hosts

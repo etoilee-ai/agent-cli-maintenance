@@ -38,17 +38,19 @@ public struct Timeouts: Sendable {
     public var probe: UInt32?
     public var authentication: UInt32?
     public var install: UInt32?
+    public var downloadStall: UInt32?
     public var update: UInt32?
     public var login: UInt32?
 
     public init(total: UInt32? = nil, cleanup: UInt32? = nil, probe: UInt32? = nil,
                 authentication: UInt32? = nil, install: UInt32? = nil,
-                update: UInt32? = nil, login: UInt32? = nil) {
+                downloadStall: UInt32? = nil, update: UInt32? = nil, login: UInt32? = nil) {
         self.total = total
         self.cleanup = cleanup
         self.probe = probe
         self.authentication = authentication
         self.install = install
+        self.downloadStall = downloadStall
         self.update = update
         self.login = login
     }
@@ -58,7 +60,8 @@ public struct Timeouts: Sendable {
             ("total", total, true), ("cleanup", cleanup, op != .discover || probing),
             ("probe", probe, probing || [.check, .inspect, .verify, .installPlan, .install, .update].contains(op)),
             ("authentication", authentication, [.check, .authStatus, .loginPlan, .login, .install].contains(op)),
-            ("install", install, op == .install), ("update", update, op == .update), ("login", login, op == .login)
+            ("install", install, op == .install), ("download-stall", downloadStall, op == .install),
+            ("update", update, op == .update), ("login", login, op == .login)
         ]
         var arguments = [String]()
         for (name, value, applicable) in limits {
@@ -98,7 +101,8 @@ extension MaintenanceClient {
         if let channel = requirements.channelVersion { args += ["--channel-version", channel] }
         let budgets = try timeouts.arguments(for: op, probing: probe)
         let caps = try await capabilities(selection.provider)
-        guard caps.operations.contains(op), budgets.isEmpty || caps.nativeTimeouts == true
+        guard caps.operations.contains(op), budgets.isEmpty || caps.nativeTimeouts == true,
+              timeouts.downloadStall == nil || caps.downloadStallTimeout == true
         else { throw MaintenanceError.unsupported(op) }
         return try await request(T.self, args + budgets, progress: progress)
     }

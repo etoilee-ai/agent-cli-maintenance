@@ -14,6 +14,10 @@ pub fn capabilities(target: Target<'_>) -> Capabilities {
             operations.push(Install);
         }
     }
+    let observable = target
+        .recipe
+        .and_then(|r| r.first_install)
+        .is_some_and(crate::first_install::observable);
     crate::Capabilities {
         protocol_version: crate::PROTOCOL_VERSION,
         provider: target.name.to_owned(),
@@ -23,10 +27,8 @@ pub fn capabilities(target: Target<'_>) -> Capabilities {
         operations,
         interactive_login: false,
         native_timeouts: true,
-        payload_progress: target
-            .recipe
-            .and_then(|r| r.first_install)
-            .is_some_and(crate::first_install::observable),
+        payload_progress: observable,
+        download_stall_timeout: observable,
     }
 }
 

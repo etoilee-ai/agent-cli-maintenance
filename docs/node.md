@@ -25,6 +25,8 @@ A nonzero verification result can contain complete verification facts: check bot
 
 `timeoutMs` and `AbortSignal` send a cooperative `cancel` message over stdin on macOS and Windows. The promise waits for the native process to complete cleanup; the timeout is not a hard promise deadline. A pre-aborted signal prevents launch. An `executable` override must support the bundled executable’s stdin cancellation protocol. Native cleanup failure remains a structured `shutdown` error with `reason: unconfirmed`. Killing the Node host or forcibly terminating the native executable bypasses this handshake.
 
+When `capabilities` reports `download_stall_timeout`, pass `timeouts: { downloadStallMs: 60_000 }` to allow a progressing payload transfer to continue. Explicit install and total budgets still cap it. See [slow networks](protocol.md#slow-networks) for unobservable work and upstream limits.
+
 Use `timeouts` to extend the [native phase budgets](protocol.md#native-timeouts). The separate wrapper timer `timeoutMs` can cancel earlier. For example, after the user confirms a first installation on a slow connection, the host can allow 30 minutes for the bootstrap and installer.
 
 ```js

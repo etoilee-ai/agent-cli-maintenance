@@ -11,6 +11,11 @@ pub struct Timeouts {
     pub authentication: Duration,
     pub update: Duration,
     pub install: Duration,
+    /// Maximum time without growth during a reliably observed payload transfer.
+    pub download_stall: Option<Duration>,
+    /// With a stall budget, charge only unobserved work against the install budget.
+    /// The absolute total deadline always applies.
+    pub pause_install_during_download: bool,
     pub login: Duration,
     pub cleanup: Duration,
     /// Optional total budget, including callbacks. Callbacks must return cooperatively.
@@ -23,6 +28,8 @@ impl Default for Timeouts {
             authentication: Duration::from_secs(10),
             update: Duration::from_secs(180),
             install: Duration::from_secs(300),
+            download_stall: None,
+            pause_install_during_download: false,
             login: Duration::from_secs(300),
             cleanup: Duration::from_secs(5),
             total: None,
@@ -40,6 +47,9 @@ impl From<crate::TimeoutOptions> for Timeouts {
                 .map_or(defaults.authentication, millis),
             update: options.update_ms.map_or(defaults.update, millis),
             install: options.install_ms.map_or(defaults.install, millis),
+            download_stall: options.download_stall_ms.map(millis),
+            pause_install_during_download: options.download_stall_ms.is_some()
+                && options.install_ms.is_none(),
             login: options.login_ms.map_or(defaults.login, millis),
             cleanup: options.cleanup_ms.map_or(defaults.cleanup, millis),
             total: options.total_ms.map(millis),
@@ -85,6 +95,14 @@ fn scoped<T>(
     use_launcher_probe_default: bool,
     run: impl FnOnce() -> Result<T, crate::Error>,
 ) -> Result<T, crate::Error> {
+    if timeouts
+        .download_stall
+        .is_some_and(|t| t.is_zero() || Instant::now().checked_add(t).is_none())
+    {
+        return Err(crate::Error::Message(
+            "download stall timeout is out of range".into(),
+        ));
+    }
     for duration in [
         timeouts.probe,
         timeouts.authentication,
@@ -157,6 +175,32 @@ pub(crate) fn probe(default: Duration) -> Duration {
         budget(default, |t| t.probe)
     }
 }
+#[cfg(any(target_os = "macos", all(test, unix)))]
+pub(crate) fn download_policy() -> (Option<Duration>, bool) {
+    CURRENT.with(|slot| {
+        slot.borrow().as_ref().map_or((None, false), |c| {
+            (
+                c.timeouts.download_stall,
+                c.timeouts.pause_install_during_download,
+            )
+        })
+    })
+}
+
+// A supervised installer may own a sliding phase deadline. The command
+// supervisor still applies any absolute operation deadline independently.
+pub(crate) fn command_timeout(phase: Option<Duration>) -> Option<Duration> {
+    match phase {
+        Some(duration) => Some(remaining(duration)),
+        None => CURRENT.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .and_then(|c| c.deadline)
+                .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+        }),
+    }
+}
+
 pub(crate) fn remaining(default: Duration) -> Duration {
     budget(default, |_| default)
 }
@@ -222,4 +266,19 @@ mod completion_tests {
         });
         assert!(matches!(unfinished, Err(crate::Error::TimedOut)));
     }
+}
+
+#[test]
+fn only_stall_without_an_explicit_install_limit_pauses_the_default() {
+    use std::num::NonZeroU32;
+    let mut options = crate::TimeoutOptions {
+        download_stall_ms: NonZeroU32::new(5000),
+        ..Default::default()
+    };
+    let elastic = Timeouts::from(options.clone());
+    assert!(elastic.pause_install_during_download);
+    options.install_ms = NonZeroU32::new(300_000);
+    let fixed = Timeouts::from(options);
+    assert_eq!(elastic.install, fixed.install);
+    assert!(!fixed.pause_install_during_download);
 }

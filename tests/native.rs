@@ -1676,6 +1676,13 @@ fn unsupported_or_malformed_budgets_are_request_errors() {
     let temp = tempfile::tempdir().unwrap();
     let host = host(temp.path(), "codex");
     for args in [
+        vec!["--download-stall-timeout-ms", "0"],
+        vec![
+            "--download-stall-timeout-ms",
+            "1",
+            "--download-stall-timeout-ms",
+            "1",
+        ],
         vec!["--install-timeout-ms", "0"],
         vec!["--install-timeout-ms", "-1"],
         vec!["--total-timeout-ms", "4294967296"],

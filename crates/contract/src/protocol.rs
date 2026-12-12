@@ -244,6 +244,8 @@ pub struct Capabilities {
     /// The adapter can observe some first-install payload transfers.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub payload_progress: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub download_stall_timeout: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -271,6 +273,8 @@ pub struct TimeoutOptions {
     pub update_ms: Option<std::num::NonZeroU32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub install_ms: Option<std::num::NonZeroU32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download_stall_ms: Option<std::num::NonZeroU32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub login_ms: Option<std::num::NonZeroU32>,
     #[serde(skip_serializing_if = "Option::is_none")]

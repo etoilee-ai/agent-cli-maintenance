@@ -188,6 +188,7 @@ Check `capabilities.native_timeouts` before using these optional protocol 2 flag
 | --- | --- | --- | --- |
 | `--probe-timeout-ms` | `probeMs` | Each version probe in discover with --probe, inspect, verify, check, install-plan, install and update | 3000, or 10000 for Windows .cmd and Windows stdin-controlled operations |
 | `--authentication-timeout-ms` | `authenticationMs` | Status in auth-status, login-plan, check, install and login | 10000 |
+| `--download-stall-timeout-ms` | `downloadStallMs` | No output growth during an observed macOS payload attempt | off |
 | `--install-timeout-ms` | `installMs` | Bootstrap download and upstream installer together | 300000 |
 | `--update-timeout-ms` | `updateMs` | Update steps together | 180000 |
 | `--login-timeout-ms` | `loginMs` | Login command | 300000 |
@@ -197,6 +198,12 @@ Check `capabilities.native_timeouts` before using these optional protocol 2 flag
 After consent, a slow connection might call for `agent-cli-maintenance install codex --install-timeout-ms 1800000 --total-timeout-ms 1860000`. This allows up to 30 minutes for the download and installer, with a 31-minute ceiling on cooperative work including verification. The native deadline now also controls curl in place of its separate 120-second cap. The upstream installer may impose its own limits.
 
 Discovery accepts a total budget even without probes. The probe and cleanup flags require `--probe` for discovery. A total budget caps each remaining phase. Increasing it alone leaves phase limits unchanged. Synchronous callbacks must return cooperatively. Cleanup has an independent allowance even after timeout or cancellation. Wait for the final response, and handle `shutdown` with `reason: "unconfirmed"` before allowing conflicting work.
+
+### Slow networks
+
+If `capabilities.download_stall_timeout` is true, an install may opt into `--download-stall-timeout-ms 60000` (Swift `Timeouts(downloadStall: 60_000)`). Only a reliably observed, active payload attempt starts a stall clock. Growth resets it and a retry starts a separate clock. Allow for buffering, scheduling and callback latency. Silence from an opaque installer or metadata request is never a stall signal.
+
+With a stall budget alone, the default 300-second install allowance covers the bootstrap and unobserved work, pausing for observed transfers. An explicit `--install-timeout-ms` keeps a fixed deadline, even if equal to the default. An explicit total always caps the operation. Rust callers setting `Timeouts.download_stall` directly can also set `pause_install_during_download` to opt into pausing. Unsupported CLI adapters reject the flag. If observation becomes unavailable, normal install limits apply. Official upstream limits, including Codex's primary asset timeout and mirror fallback, remain in force. A timeout requests tree cleanup and never bypasses verification or the maintenance lock.
 
 ## Progress and cancellation
 

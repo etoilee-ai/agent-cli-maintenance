@@ -8,6 +8,7 @@ const timeoutOperations = {
   authenticationMs: ['check', 'auth-status', 'login-plan', 'login', 'install'],
   updateMs: ['update'],
   installMs: ['install'],
+  downloadStallMs: ['install'],
   loginMs: ['login'],
   cleanupMs: ['discover', 'check', 'verify', 'inspect', 'install-plan', 'install', 'update', 'auth-status', 'login-plan', 'login'],
   totalMs: ['discover', 'check', 'verify', 'inspect', 'install-plan', 'install', 'update', 'auth-status', 'login-plan', 'login'],
@@ -75,7 +76,8 @@ export function run(operation, agent, options = {}) {
       if (operation === 'discover' && !options.probe && key !== 'totalMs') return Promise.reject(new TypeError('Phase timeouts require probe'));
       if (!Object.hasOwn(timeoutOperations, key) || !timeoutOperations[key].includes(operation)) return Promise.reject(new TypeError(`Unsupported timeout ${key} for ${operation}`));
       if (!Number.isInteger(ms) || ms < 1 || ms > 0xffffffff) return Promise.reject(new TypeError(`Invalid timeout ${key}`));
-      args.push(`--${key.slice(0, -2)}-timeout-ms`, String(ms));
+      const phase = key === 'downloadStallMs' ? 'download-stall' : key.slice(0, -2);
+      args.push(`--${phase}-timeout-ms`, String(ms));
     }
   }
   if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs < 0 || options.timeoutMs > 2 ** 31 - 1)) return Promise.reject(new TypeError('Invalid timeoutMs'));
