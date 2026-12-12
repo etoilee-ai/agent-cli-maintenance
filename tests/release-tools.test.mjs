@@ -26,6 +26,8 @@ test('real-provider gates keep core coverage and exclude ordinary demo, docs and
     assert.equal(needsUpstream(['README.md', path]), true, path);
     assert.equal(needsInstalledUpgrade([path]), true, path);
   }
+  assert.equal(needsUpstream(['tests/transfer_probe.py']), true);
+  assert.equal(needsInstalledUpgrade(['tests/transfer_probe.py']), false);
   const demoOnly = ['README.md', 'docs/protocol.md', 'docs/examples.md', 'SECURITY.md', 'examples/maintenance.rs',
     'examples/registry_consumer.rs', 'npm/examples/maintenance.mjs', 'tests/demo.test.mjs', 'tests/release-tools.test.mjs', 'tests/fixtures/cli.rs'];
   assert.equal(needsUpstream(demoOnly), false);

@@ -50,6 +50,9 @@ jobs:
           restore-keys: |
             rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.job }}-
       - run: cargo build --release --locked --bin agent-cli-maintenance --example upstream_manifest
+      - name: Exercise slow and interrupted payloads on loopback
+        if: runner.os == 'macOS'
+        run: python3 tests/transfer_probe.py
       - name: Verify Intel build architecture and installer capabilities
         if: matrix.os == 'macos-15-intel'
         run: |
