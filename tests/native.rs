@@ -1774,3 +1774,47 @@ fn discovery_explains_shadowed_shims_and_never_probes_orphaned_native_shims() {
     assert!(matches!(orphan[0].probe, CandidateProbe::Unavailable));
     assert!(!home.join("orphan-ran").exists());
 }
+
+#[cfg(windows)]
+#[test]
+fn a_top_level_exe_cannot_hide_or_authorize_a_nested_native_npm_copy() {
+    use agent_cli_maintenance::{CandidateProbe, MaintenanceClient, OperationOptions};
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let mut target = providers::CLAUDE_CODE;
+    target.cli.program = "isolated-claude";
+    let package = home.join("node_modules/@anthropic-ai/claude-code");
+    fs::create_dir_all(package.join("bin")).unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"name":"@anthropic-ai/claude-code","bin":{"isolated-claude":"bin/claude.exe"}}"#,
+    )
+    .unwrap();
+    let outer = home.join("isolated-claude.exe");
+    let nested = package.join("bin/claude.exe");
+    fs::copy(common::fixture_binary(), &outer).unwrap();
+    fs::copy(common::fixture_binary(), &nested).unwrap();
+    let mut host = HostEnv {
+        home: home.into(),
+        vars: [("PATH".into(), home.into())].into(),
+    };
+    let client = MaintenanceClient::new(host.clone());
+    let options = OperationOptions::default();
+    for probe in [false, true] {
+        let entries = client.discover(target, &options, probe).unwrap().candidates;
+        assert_eq!(entries[0].launch.executable.as_ref(), Some(&outer));
+        assert_eq!(entries[1].launch.executable.as_ref(), Some(&nested));
+        assert!(!entries[0].requires_pin && entries[1].requires_pin);
+        if probe {
+            assert!(matches!(entries[1].probe, CandidateProbe::Ok { .. }));
+        }
+    }
+    assert_eq!(
+        client.resolve(target, &options, None).unwrap().executable,
+        Some(outer)
+    );
+    host.vars
+        .insert(target.cli.override_variable.into(), nested.into());
+    let plan = agent_cli_maintenance::plan_update(&host, target);
+    assert!(!plan.installation.plan.automatic && plan.target_key.is_none());
+}

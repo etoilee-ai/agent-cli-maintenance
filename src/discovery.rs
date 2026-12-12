@@ -80,10 +80,10 @@ fn candidate_context(
 ) -> Result<(HostEnv, LaunchInfo, bool), Error> {
     let mut context = cli::with_search_dirs(host.clone(), candidate.search_dir.as_slice())?;
     let path = &candidate.executable;
-    if candidate.search_dir.is_none() {
+    let Some(root) = &candidate.search_dir else {
         let pinned = launch::resolve(&context, target, None)?;
         return Ok((context, pinned, true));
-    }
+    };
     let cmd = cfg!(windows)
         && path
             .extension()
@@ -111,10 +111,16 @@ fn candidate_context(
     }
     match launch::resolve(&context, target, Some(path)) {
         Ok(launch) => Ok((context, launch, false)),
-        // A Windows directory can contain both an .exe and a .cmd. Selecting the
-        // shadowed script needs an explicit pin, which can never authorize an update.
+        // A top-level .exe wins over both a sibling .cmd and a nested native npm
+        // entry. Only this same-root collision can be reproduced by pinning the
+        // other candidate. A different search root still means the target changed.
         Err(Error::LauncherChanged(change))
-            if cmd && change.selected.as_deref() == Some(path.with_extension("exe").as_path()) =>
+            if cfg!(windows)
+                && change.selected == Some(root.join(cli::executable_name(target.cli.program)))
+                && (cmd
+                    || target.cli.native_npm_package.is_some_and(|package| {
+                        path.starts_with(root.join("node_modules").join(package))
+                    })) =>
         {
             context
                 .vars
