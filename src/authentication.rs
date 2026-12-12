@@ -135,11 +135,26 @@ pub fn login(host: &HostEnv, target: Target<'_>) -> Result<CliAuthentication, Er
 /// Tokio signal dispositions are not restored on return, including errors; see crate-level
 /// Signal ownership documentation before using this API in a long-lived process.
 pub fn login_interruptible(host: &HostEnv, target: Target<'_>) -> Result<CliAuthentication, Error> {
+    login_interruptible_for(host, target, None)
+}
+
+/// Check the remembered launcher under the maintenance lock before any login probe.
+pub fn login_interruptible_for(
+    host: &HostEnv,
+    target: Target<'_>,
+    remembered: Option<&Path>,
+) -> Result<CliAuthentication, Error> {
     crate::interrupt::scope(true, || {
         let guard = Maintenance::acquire(host)?;
         let shutdown = Arc::default();
         interruptible(|stopping| {
-            guard.login_selected(target, &shutdown, stopping, std::io::stderr().is_terminal())
+            guard.login_selected(
+                target,
+                &shutdown,
+                stopping,
+                std::io::stderr().is_terminal(),
+                remembered,
+            )
         })
     })
 }
@@ -171,7 +186,18 @@ impl Maintenance<'_> {
         shutdown: &Arc<Shutdown>,
         stopping: watch::Receiver<bool>,
     ) -> Result<CliAuthentication, Error> {
-        crate::runtime::blocking()?.block_on(self.login_selected(target, shutdown, stopping, false))
+        self.sign_in_for(target, shutdown, stopping, None)
+    }
+
+    pub(crate) fn sign_in_for(
+        &mut self,
+        target: Target<'_>,
+        shutdown: &Arc<Shutdown>,
+        stopping: watch::Receiver<bool>,
+        remembered: Option<&Path>,
+    ) -> Result<CliAuthentication, Error> {
+        crate::runtime::blocking()?
+            .block_on(self.login_selected(target, shutdown, stopping, false, remembered))
     }
 
     async fn login_selected(
@@ -180,8 +206,9 @@ impl Maintenance<'_> {
         shutdown: &Arc<Shutdown>,
         stopping: watch::Receiver<bool>,
         terminal: bool,
+        remembered: Option<&Path>,
     ) -> Result<CliAuthentication, Error> {
-        let selected = Selection::discover(self.host, target)?;
+        let selected = Selection::discover_for(self.host, target, remembered)?;
         let recipe = target
             .recipe
             .ok_or_else(|| Error::Message("official login is unavailable".into()))?

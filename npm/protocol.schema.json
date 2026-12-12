@@ -341,6 +341,12 @@
         },
         "operation": {
           "$ref": "#/$defs/Operation"
+        },
+        "remembered_launcher": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -392,6 +398,16 @@
         },
         "error": {
           "$ref": "#/$defs/ErrorCode"
+        },
+        "launcher_change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LauncherChange"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "plan": {
           "anyOf": [
@@ -484,6 +500,35 @@
       "required": [
         "after",
         "authentication"
+      ]
+    },
+    "LauncherChange": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/LauncherChangeReason"
+        },
+        "remembered": {
+          "type": "string"
+        },
+        "selected": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "remembered",
+        "selected",
+        "reason"
+      ]
+    },
+    "LauncherChangeReason": {
+      "type": "string",
+      "enum": [
+        "missing",
+        "mismatch"
       ]
     },
     "Operation": {

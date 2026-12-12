@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 const schema = JSON.parse(readFileSync(new URL('./protocol.schema.json', import.meta.url)));
@@ -42,6 +43,11 @@ export function run(operation, agent, options = {}) {
       if (key !== 'expectedTarget' && !validVersion(options[key])) return Promise.reject(new TypeError(`Invalid ${key} version`));
       args.push(flag, options[key]);
     }
+  }
+  if (options.rememberedLauncher !== undefined) {
+    const path = options.rememberedLauncher;
+    if (!['plan', 'login'].includes(operation) || typeof path !== 'string' || !isAbsolute(path) || path.includes('\0')) return Promise.reject(new TypeError('Invalid rememberedLauncher'));
+    args.push('--remembered-launcher', path);
   }
   if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs < 0 || options.timeoutMs > 2 ** 31 - 1)) return Promise.reject(new TypeError('Invalid timeoutMs'));
   if (options.signal?.aborted) return Promise.reject(new TransportError('Operation cancelled before launch'));

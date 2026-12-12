@@ -11,12 +11,12 @@ Every normal return writes one JSON object and newline to stdout. Exit 0 means t
 | Operation | Options | Result |
 | --- | --- | --- |
 | `inspect` | None | An inspection: `executable`, `resolved`, `version`, `method`. |
-| `plan` | None | `plan`, `program`, `args`, `executable`, `remove_env`, `target_key`, optional execution `method`. |
+| `plan` | `--remembered-launcher PATH` | `plan`, `program`, `args`, `executable`, `remove_env`, `target_key`, optional execution `method`. |
 | `update` | `--expect-target KEY`, `--minimum VERSION`, `--channel-version VERSION` | `before` inspection or null, optional `before_error`, and `after` verification. |
 | `verify` | `--minimum VERSION`, `--channel-version VERSION` | A verification object. |
 | `install-plan` | `--minimum VERSION`, `--channel-version VERSION` | `action`, `publisher`, `source`, `location`, `detail`. |
 | `install` | `--minimum VERSION`, `--channel-version VERSION` | `after` verification and `authentication`. |
-| `auth-status`, `login` | None | `authentication`: `authenticated`, `required` or `unknown`. |
+| `auth-status`, `login` | `--remembered-launcher PATH` for login only | `authentication`: `authenticated`, `required` or `unknown`. |
 
 Versions use SemVer. `executable` is the selected launcher; `resolved` is its canonical target at inspection. `method` is `npm`, `homebrew`, `native`, `winget`, or null if no updater was identified. Version probes recheck the selected launcher, file identity and known provider payloads before reporting success.
 
@@ -25,6 +25,14 @@ An automatic plan has `plan.automatic: true`, normally `plan.reason: null`, and 
 Manual reasons are `unknown_installation`, `custom_path`, `missing_manager`, `unsupported` and `requires_elevation`. A successful `plan` command means a decision was produced, including manual decisions.
 
 First-install actions are `install`, `ready`, `update`, `repair`, `unsupported` and `busy`. A plan does not perform installation. Pass the same explicit version requirements to `install-plan` and `install`; omitting them imposes no version floor or channel requirement. `ready` means the selected installation meets those requirements. A real lock conflict produces `busy`; a lock inspection I/O failure returns a nonzero error, not a busy plan. Installer phases are `downloading`, `installing` and `verifying`, reported through the progress callback or stderr events rather than installation-plan fields. The library does not encode application-specific admission rules or operation identifiers.
+
+## Remembering a discovery
+
+Save the absolute `executable` returned by inspection. Keep the same environment when planning, confirming and executing. For example, run `agent-cli-maintenance plan claude-code --remembered-launcher /Users/me/.local/bin/claude`. The path constrains the discovery result without changing search order. A matching explicit override still produces a manual `custom_path` plan.
+
+On exit 1 with `target_changed`, check the optional `launcher_change` object. It includes `remembered`, the currently `selected` path (possibly null) and a `reason` of `missing` if the saved entry disappeared or `mismatch` otherwise. Ask the user to review the selection. Never fall through to first installation. `login` accepts the same guard and checks under the maintenance lock before probing authentication.
+
+A successful comparison only identifies the launcher path. Its resolved release may have changed. For every update obtain a fresh automatic plan with a non-null `target_key`, confirm it, and call `update --expect-target KEY`. Discard the key afterwards. Compare `after.installation.executable` to the remembered launcher before accepting the next launch. Both `install` and `update` reject `--remembered-launcher` as an execution argument.
 
 ## Migrating to protocol 2
 

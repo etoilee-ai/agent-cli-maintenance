@@ -7,6 +7,7 @@
 mod authentication;
 pub use authentication::{
     auth_status, auth_status_interruptible, auth_status_with_shutdown, login, login_interruptible,
+    login_interruptible_for,
 };
 mod client;
 mod error_response;
@@ -77,6 +78,8 @@ pub enum Error {
     Message(String),
     #[error("CLI selection changed; request a new plan or verification")]
     TargetChanged,
+    #[error("normal discovery no longer selects the remembered launcher")]
+    LauncherChanged(LauncherChange),
     #[error("another CLI update is in progress")]
     Busy,
     #[error("this installation requires a manual update")]

@@ -56,11 +56,24 @@ impl MaintenanceClient {
         target: Target<'_>,
         options: &OperationOptions,
     ) -> Result<PlannedUpdate, Error> {
+        self.prepare_update_for(target, options, None)
+    }
+
+    /// The remembered launcher only constrains discovery. Always review the new plan.
+    pub fn prepare_update_for(
+        &self,
+        target: Target<'_>,
+        options: &OperationOptions,
+        remembered: Option<&std::path::Path>,
+    ) -> Result<PlannedUpdate, Error> {
+        let plan = self.plan_update(target, options)?;
+        crate::selection::require_launcher(remembered, plan.installation.executable.as_deref())
+            .map_err(|e| e.at_stage(crate::Stage::Discovery))?;
         Ok(PlannedUpdate {
             client: self.clone(),
             target: target.into(),
             requirements: options.requirements.clone(),
-            plan: self.plan_update(target, options)?,
+            plan,
         })
     }
 }

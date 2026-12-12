@@ -129,6 +129,8 @@ pub struct CommandRequest {
     pub channel_version: Option<Version>,
     #[serde(default)]
     pub expected_target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remembered_launcher: Option<PathBuf>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -189,7 +191,25 @@ pub enum RecoveryPlan {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct LauncherChange {
+    pub remembered: PathBuf,
+    pub selected: Option<PathBuf>,
+    pub reason: LauncherChangeReason,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum LauncherChangeReason {
+    Missing,
+    Mismatch,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ErrorResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launcher_change: Option<LauncherChange>,
     pub error: ErrorCode,
     pub detail: String,
     pub category: ErrorCategory,

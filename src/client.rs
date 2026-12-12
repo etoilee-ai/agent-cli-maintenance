@@ -256,8 +256,22 @@ impl MaintenanceClient {
         target: Target<'_>,
         options: &OperationOptions,
     ) -> Result<CliAuthentication, Error> {
+        self.login_for(target, options, None)
+    }
+    /// Sign in only if discovery still selects the remembered launcher.
+    pub fn login_for(
+        &self,
+        target: Target<'_>,
+        options: &OperationOptions,
+        remembered: Option<&std::path::Path>,
+    ) -> Result<CliAuthentication, Error> {
         self.run(options, Stage::Login, |c| {
-            Maintenance::acquire(&self.host)?.sign_in(target, &c.shutdown, c.stopping.clone())
+            Maintenance::acquire(&self.host)?.sign_in_for(
+                target,
+                &c.shutdown,
+                c.stopping.clone(),
+                remembered,
+            )
         })
     }
     /// Start on Tokio's blocking pool. Keep and await the handle through cancellation and cleanup.
