@@ -20,6 +20,8 @@ public enum RecoveryPlan: Decodable, Sendable {
 
 public enum MaintenanceError: Error, Sendable {
     case invalidRequest
+    /// This operation cannot enforce a saved launcher. Use check for guarded verification.
+    case unsupportedRememberedLauncher(MaintenanceOperation)
     case incompatibleProtocol
     case unsupported(MaintenanceOperation)
     case native(ErrorResponse, json: Data)

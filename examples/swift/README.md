@@ -32,6 +32,54 @@ On first use only, pass `--first-working` to opt into probing all discovered ins
 
 The second line uses example paths. The demo forwards the search order through planning, the confirmed bound update and reinspection. A missing saved launcher stops the operation.
 
+### Save a choice and check it after restart
+
+For an ordinary unpinned candidate, store the provider, the entire ordered search list and
+the absolute launcher together. Keep the original environment policy. Here the host has
+already shown the inventory and the user picked a usable Codex candidate.
+
+```swift
+import Foundation
+import AgentCLIMaintenance
+
+struct SavedCodex: Codable {
+    let directories: [String]
+    let launcher: String
+
+    static func save(_ choice: Candidate, searchDirs: [String], to file: URL) throws {
+        guard !choice.requiresPin, choice.launch.problem == nil else {
+            throw MaintenanceError.invalidRequest
+        }
+        let selected = try Selection(.codex, candidate: choice, searchDirs: searchDirs)
+        guard let path = selected.rememberedLauncher else { throw MaintenanceError.invalidRequest }
+        let record = SavedCodex(directories: selected.searchDirs, launcher: path)
+        try JSONEncoder().encode(record).write(to: file, options: .atomic)
+    }
+
+    static func restore(from file: URL, client: MaintenanceClient,
+                        minimum: String) async throws -> (Selection, Check) {
+        let record = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
+        let selected = Selection(.codex, searchDirs: record.directories,
+                                 rememberedLauncher: record.launcher)
+        let result = try await client.check(selected, requirements: .init(minimum: minimum))
+        return (selected, result.value)
+    }
+}
+```
+
+Use a private, provider-specific file. On restart call `SavedCodex.restore` with a fresh
+client. Check `launch.problem`, `verification?.meetsMinimum` and `action` even on exit 0.
+A missing verification is inconclusive. Check authentication separately and call
+`resolve` with that selection immediately before launching. On
+`MaintenanceError.native` with `error.error == .targetChanged`, show the available
+`launcherChange?.reason` (missing or mismatch) and ask the user to choose again.
+Never retry without the guard. A pin also needs its original explicit override.
+
+Passing a saved selection to `inspect`, `verify`, `installPlan` or `install` throws
+`MaintenanceError.unsupportedRememberedLauncher` with the operation before starting
+the tool. Use `check` for guarded version checks. Use `updatePlan` and a fresh
+approved automatic plan for updates. Never save a target key.
+
 ## Host-owned login
 
 Use the library's managed `login` when its built-in interaction works for the app. To try an external browser-based flow with a trusted CLI and a tool advertising `login-plan` and `auth-status`, run one of these commands:
