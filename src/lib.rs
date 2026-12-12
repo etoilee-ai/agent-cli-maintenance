@@ -15,6 +15,8 @@ pub use authentication::{
     auth_status, auth_status_interruptible, auth_status_with_shutdown, login, login_interruptible,
     login_interruptible_for,
 };
+mod check;
+pub use check::{capabilities, check_interruptible};
 mod client;
 mod error_response;
 mod host;

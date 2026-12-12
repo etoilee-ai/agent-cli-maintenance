@@ -1543,3 +1543,58 @@ fn resolve_uses_host_directories_without_leaking_the_environment_or_running_the_
         );
     }
 }
+
+#[test]
+fn check_reports_independent_facts_without_launching_maintenance() {
+    for (agent, id) in [("codex", "codex"), ("claude", "claude-code")] {
+        let temp = tempfile::tempdir().unwrap();
+        let host = host(temp.path(), agent);
+        let caps = invoke(&host, "capabilities", id, true);
+        assert_eq!(caps["protocol_version"], 2);
+        assert_eq!(caps["interactive_login"], false);
+        let operations = caps["operations"].as_array().unwrap();
+        assert!(operations.iter().any(|op| op == "check"));
+        assert_eq!(
+            operations.iter().any(|op| op == "install"),
+            providers::get(id)
+                .unwrap()
+                .recipe
+                .unwrap()
+                .first_install
+                .is_some()
+        );
+        let result = invoke(&host, "check", id, true);
+        assert_eq!(result["action"], "ready");
+        assert_eq!(result["manual_reason"], "custom_path");
+        assert_eq!(result["can_update"], false);
+        assert_eq!(result["authentication"], "required");
+        assert_eq!(
+            result["launch"]["executable"],
+            result["verification"]["installation"]["executable"]
+        );
+        assert!(result.get("target_key").is_none());
+        let output = command(&host)
+            .args(["check", id, "--cancel-stdin", "--minimum", "99.0.0"])
+            .output()
+            .unwrap();
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(output.status.success(), "{result}");
+        assert_eq!(result["action"], "update");
+        assert_eq!(result["verification"]["meets_minimum"], false);
+        assert_eq!(result["authentication"], "required");
+        let output = command(&host)
+            .args(["check", id])
+            .env("MAINTENANCE_FIXTURE_MODE", "invalid-version")
+            .output()
+            .unwrap();
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["action"], "repair");
+        assert_eq!(result["probe"]["kind"], "version_invalid");
+        assert!(result["authentication"].is_null());
+        let _guard = agent_cli_maintenance::Maintenance::acquire(&host).unwrap();
+        assert_eq!(invoke(&host, "check", id, false)["error"], "busy");
+        for marker in ["updated", "logins", "authorized"] {
+            assert!(!temp.path().join(marker).exists());
+        }
+    }
+}

@@ -27,6 +27,8 @@ A nonzero verification result can contain complete verification facts: check bot
 
 `RunOptions<K>` restricts options to the selected operation. `minimum` and `channelVersion` are accepted by `verify`, `update`, `install` and `install-plan`; `expectedTarget` is accepted only by `update`. Version values must be complete SemVer strings, such as `1.2.3` or `1.2.3-beta.1`. JavaScript callers receive a `TypeError` for unsupported options or malformed versions before any process starts. The library supplies no version floor.
 
+For a desktop status view use `run('capabilities', 'codex')` to check operation support, then `run('check', 'codex', { env, rememberedLauncher: savedExecutable })`. Read [the combined facts](protocol.md#a-read-only-desktop-check) even if the requested version is unmet.
+
 Use `run('resolve', 'codex', { env, searchDirs: ['/opt/tools/bin'] })` for [launch facts](protocol.md#reproducing-a-launch). Supply the same search directories to every operation.
 
 Pass `{ rememberedLauncher: savedExecutable }` to `run('plan', agent, options)` or `run('login', agent, options)` to check a previous discovery. Handle `result.error.launcher_change` on a selection failure as described in [the protocol](protocol.md#remembering-a-discovery). After confirmation pass only the fresh key as `expectedTarget` for the update, preserving requirements and the host environment.

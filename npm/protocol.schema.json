@@ -10,6 +10,12 @@
       "$ref": "#/$defs/LaunchInfo"
     },
     {
+      "$ref": "#/$defs/Capabilities"
+    },
+    {
+      "$ref": "#/$defs/Check"
+    },
+    {
       "$ref": "#/$defs/Inspection"
     },
     {
@@ -49,6 +55,47 @@
         "authentication"
       ]
     },
+    "Capabilities": {
+      "description": "Static support for this adapter and build. The local check determines availability.",
+      "type": "object",
+      "properties": {
+        "arch": {
+          "type": "string"
+        },
+        "bundled": {
+          "type": "boolean"
+        },
+        "interactive_login": {
+          "type": "boolean"
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Operation"
+          }
+        },
+        "os": {
+          "type": "string"
+        },
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocol_version",
+        "provider",
+        "os",
+        "arch",
+        "bundled",
+        "operations",
+        "interactive_login"
+      ]
+    },
     "ChannelStatus": {
       "type": "string",
       "enum": [
@@ -56,6 +103,69 @@
         "current",
         "behind",
         "ahead"
+      ]
+    },
+    "Check": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/CliInstallAction"
+        },
+        "authentication": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliAuthentication"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "can_update": {
+          "type": "boolean"
+        },
+        "launch": {
+          "$ref": "#/$defs/LaunchInfo"
+        },
+        "manual_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliUpdateReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "probe": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliProbeError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "verification": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Verification"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "launch",
+        "verification",
+        "authentication",
+        "action",
+        "can_update",
+        "manual_reason",
+        "probe"
       ]
     },
     "CliAuthentication": {
@@ -620,6 +730,8 @@
     "Operation": {
       "type": "string",
       "enum": [
+        "capabilities",
+        "check",
         "resolve",
         "inspect",
         "plan",

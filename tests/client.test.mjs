@@ -119,3 +119,17 @@ test('resolve honors ordered search directories and reports broken pins', { skip
   assert.equal(broken.value.problem, 'invalid_override');
   await assert.rejects(run('resolve', 'codex', { ...options, searchDirs: ['relative'] }), TypeError);
 });
+
+test('check and capabilities validate independently of the selected version', { skip }, async t => {
+  const options = fixture(t);
+  const caps = await run('capabilities', 'codex', options);
+  assert.ok(caps.value.operations.includes('check'));
+  assert.equal(caps.value.protocol_version, 2);
+  const checked = await run('check', 'codex', { ...options, minimum: '9.0.0', rememberedLauncher: options.env.AGENT_CLI_CODEX_PATH });
+  assert.equal(checked.ok, true);
+  assert.equal(checked.value.action, 'update');
+  assert.equal(checked.value.verification.meets_minimum, false);
+  assert.equal(checked.value.manual_reason, 'custom_path');
+  const mismatch = await run('check', 'codex', { ...options, rememberedLauncher: join(options.env.HOME, 'other') });
+  assert.equal(mismatch.error.error, 'target_changed');
+});

@@ -52,9 +52,6 @@ pub(crate) fn inspect_selected_controlled(
     interruptible: bool,
     control: Option<&crate::operation::Control>,
 ) -> Result<Inspection, Error> {
-    let recipe = target
-        .recipe
-        .ok_or_else(|| Error::Message("adapter has no maintenance recipe".into()))?;
     let executable =
         install
             .executable
@@ -67,6 +64,25 @@ pub(crate) fn inspect_selected_controlled(
     if selection.launcher != executable {
         return Err(Error::TargetChanged);
     }
+    let method = install
+        .program
+        .as_ref()
+        .and_then(|_| install.execution_method());
+    inspect_snapshot(host, target, &selection, method, interruptible, control)
+}
+
+pub(crate) fn inspect_snapshot(
+    host: &HostEnv,
+    target: Target<'_>,
+    selection: &Selection,
+    method: Option<crate::CliUpdateMethod>,
+    interruptible: bool,
+    control: Option<&crate::operation::Control>,
+) -> Result<Inspection, Error> {
+    let executable = selection.launcher.clone();
+    let recipe = target
+        .recipe
+        .ok_or_else(|| Error::Message("adapter has no maintenance recipe".into()))?;
     let resolved = selection.resolved().to_owned();
     let dirs = crate::launch::child_dirs(host, &executable, None);
     let output = crate::probe::for_host(
@@ -83,10 +99,6 @@ pub(crate) fn inspect_selected_controlled(
             agent: target.name.into(),
         }
     })?;
-    let method = install
-        .program
-        .as_ref()
-        .and_then(|_| install.execution_method());
     Ok(Inspection {
         executable,
         resolved,
@@ -131,32 +143,36 @@ pub(crate) fn verify_controlled(
     control: Option<&crate::operation::Control>,
 ) -> Result<Verification, Error> {
     crate::interrupt::scope(interruptible, || {
-        use std::cmp::Ordering;
         let installation =
             inspect_selected_controlled(host, target, &plan(host, target), interruptible, control)?;
-        let minimum = requirements.minimum.clone();
-        let meets_minimum = minimum
-            .as_ref()
-            .map(|min| installation.version.cmp_precedence(min).is_ge());
-        let channel_status = match requirements
-            .channel_version
-            .as_ref()
-            .map(|tip| installation.version.cmp_precedence(tip))
-        {
-            None => ChannelStatus::Unknown,
-            Some(Ordering::Equal) => ChannelStatus::Current,
-            Some(Ordering::Less) => ChannelStatus::Behind,
-            Some(Ordering::Greater) => ChannelStatus::Ahead,
-        };
-        Ok(Verification {
-            installation,
-            minimum,
-            meets_minimum,
-            channel_version: requirements.channel_version.clone(),
-            channel_status,
-        })
+        Ok(assess(installation, requirements))
     })
     .map_err(|error| error.at_stage(crate::Stage::Verify))
+}
+
+pub(crate) fn assess(installation: Inspection, requirements: &Requirements) -> Verification {
+    use std::cmp::Ordering;
+    let minimum = requirements.minimum.clone();
+    let meets_minimum = minimum
+        .as_ref()
+        .map(|min| installation.version.cmp_precedence(min).is_ge());
+    let channel_status = match requirements
+        .channel_version
+        .as_ref()
+        .map(|tip| installation.version.cmp_precedence(tip))
+    {
+        None => ChannelStatus::Unknown,
+        Some(Ordering::Equal) => ChannelStatus::Current,
+        Some(Ordering::Less) => ChannelStatus::Behind,
+        Some(Ordering::Greater) => ChannelStatus::Ahead,
+    };
+    Verification {
+        installation,
+        minimum,
+        meets_minimum,
+        channel_version: requirements.channel_version.clone(),
+        channel_status,
+    }
 }
 
 #[cfg(test)]

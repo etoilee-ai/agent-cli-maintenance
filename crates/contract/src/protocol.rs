@@ -4,7 +4,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Debug, Serialize, Clone, Deserialize)]
+#[derive(Debug, Serialize, Clone, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct LaunchInfo {
     pub executable: Option<PathBuf>,
@@ -129,6 +129,8 @@ pub struct UpdatePlan {
 #[serde(rename_all = "kebab-case")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Operation {
+    Capabilities,
+    Check,
     Resolve,
     Inspect,
     Plan,
@@ -138,6 +140,31 @@ pub enum Operation {
     Install,
     AuthStatus,
     Login,
+}
+
+/// Static support for this adapter and build. The local check determines availability.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Capabilities {
+    pub protocol_version: u32,
+    pub provider: String,
+    pub os: String,
+    pub arch: String,
+    pub bundled: bool,
+    pub operations: Vec<Operation>,
+    pub interactive_login: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Check {
+    pub launch: LaunchInfo,
+    pub verification: Option<Verification>,
+    pub authentication: Option<CliAuthentication>,
+    pub action: crate::CliInstallAction,
+    pub can_update: bool,
+    pub manual_reason: Option<crate::CliUpdateReason>,
+    pub probe: Option<crate::CliProbeError>,
 }
 
 /// Caller policy is explicit; missing requirements impose no version floor.
@@ -270,6 +297,8 @@ pub struct ProgressEvent {
 pub enum ProtocolMessage {
     Request(CommandRequest),
     Launch(LaunchInfo),
+    Capabilities(Capabilities),
+    Check(Check),
     Inspection(Inspection),
     Verification(Verification),
     Update(Update),

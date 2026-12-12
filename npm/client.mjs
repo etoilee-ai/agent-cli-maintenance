@@ -2,7 +2,7 @@ import { isAbsolute } from 'node:path';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 const schema = JSON.parse(readFileSync(new URL('./protocol.schema.json', import.meta.url)));
-const shapes = { resolve: 'LaunchInfo', inspect: 'Inspection', verify: 'Verification', plan: 'UpdatePlan', 'install-plan': 'CliInstallPlan', install: 'Install', update: 'Update', 'auth-status': 'Authentication', login: 'Authentication' };
+const shapes = { check: 'Check', capabilities: 'Capabilities', resolve: 'LaunchInfo', inspect: 'Inspection', verify: 'Verification', plan: 'UpdatePlan', 'install-plan': 'CliInstallPlan', install: 'Install', update: 'Update', 'auth-status': 'Authentication', login: 'Authentication' };
 function matches(value, shape) {
   if (Object.hasOwn(shape, 'const')) return value === shape.const;
   if (shape.$ref) return matches(value, schema.$defs[shape.$ref.split('/').at(-1)]);
@@ -31,13 +31,12 @@ function validVersion(value) {
 
 /** Run one operation and wait for native cleanup, including after cancellation. */
 export function run(operation, agent, options = {}) {
-  const operations = new Set(['resolve', 'inspect', 'verify', 'plan', 'install-plan', 'install', 'update', 'auth-status', 'login']);
-  if (!operations.has(operation) || typeof agent !== 'string' || !agent || agent.startsWith('-')) return Promise.reject(new TypeError('Invalid operation or agent'));
+  if (typeof operation !== 'string' || !Object.hasOwn(shapes, operation) || typeof agent !== 'string' || !agent || agent.startsWith('-')) return Promise.reject(new TypeError('Invalid operation or agent'));
   if (options === null || typeof options !== 'object' || Array.isArray(options)) return Promise.reject(new TypeError('Invalid options'));
   const args = [operation, agent, '--cancel-stdin'];
   for (const [key, flag] of [['minimum', '--minimum'], ['channelVersion', '--channel-version'], ['expectedTarget', '--expect-target']]) {
     if (options[key] !== undefined) {
-      const supported = key === 'expectedTarget' ? operation === 'update' : ['verify', 'update', 'install', 'install-plan'].includes(operation);
+      const supported = key === 'expectedTarget' ? operation === 'update' : ['check', 'verify', 'update', 'install', 'install-plan'].includes(operation);
       if (!supported) return Promise.reject(new TypeError(`${key} is not supported for ${operation}`));
       if (typeof options[key] !== 'string' || !options[key]) return Promise.reject(new TypeError(`Invalid ${key}`));
       if (key !== 'expectedTarget' && !validVersion(options[key])) return Promise.reject(new TypeError(`Invalid ${key} version`));
@@ -45,7 +44,7 @@ export function run(operation, agent, options = {}) {
     }
   }
   if (options.searchDirs !== undefined) {
-    if (!Array.isArray(options.searchDirs)) return Promise.reject(new TypeError('Invalid searchDirs'));
+    if (operation === 'capabilities' || !Array.isArray(options.searchDirs)) return Promise.reject(new TypeError('Invalid searchDirs'));
     for (const dir of options.searchDirs) {
       if (typeof dir !== 'string' || !isAbsolute(dir) || dir.includes('\0')) return Promise.reject(new TypeError('Invalid search directory'));
       args.push('--search-dir', dir);
@@ -53,7 +52,7 @@ export function run(operation, agent, options = {}) {
   }
   if (options.rememberedLauncher !== undefined) {
     const path = options.rememberedLauncher;
-    if (!['resolve', 'plan', 'login'].includes(operation) || typeof path !== 'string' || !isAbsolute(path) || path.includes('\0')) return Promise.reject(new TypeError('Invalid rememberedLauncher'));
+    if (!['check', 'resolve', 'plan', 'login'].includes(operation) || typeof path !== 'string' || !isAbsolute(path) || path.includes('\0')) return Promise.reject(new TypeError('Invalid rememberedLauncher'));
     args.push('--remembered-launcher', path);
   }
   if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs < 0 || options.timeoutMs > 2 ** 31 - 1)) return Promise.reject(new TypeError('Invalid timeoutMs'));

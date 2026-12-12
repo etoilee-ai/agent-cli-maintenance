@@ -1,0 +1,144 @@
+//! Read-only composition. Never hold a maintenance lock while the caller reviews results.
+use crate::{
+    Capabilities, Check, CliAuthentication, CliInstallAction, Error, HostEnv, LaunchProblem,
+    Maintenance, Operation, Requirements, Stage, Target, operation::Control, selection::Selection,
+};
+use std::path::Path;
+
+pub fn capabilities(target: Target<'_>) -> Capabilities {
+    use Operation::*;
+    let mut operations = vec![Capabilities, Resolve, InstallPlan, Plan];
+    if let Some(recipe) = target.recipe {
+        operations.extend([Check, Inspect, Verify, Update, AuthStatus, Login]);
+        if recipe.first_install.is_some() {
+            operations.push(Install);
+        }
+    }
+    crate::Capabilities {
+        protocol_version: crate::PROTOCOL_VERSION,
+        provider: target.name.to_owned(),
+        os: std::env::consts::OS.into(),
+        arch: std::env::consts::ARCH.into(),
+        bundled: cfg!(any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(windows, target_arch = "x86_64")
+        )),
+        operations,
+        interactive_login: false,
+    }
+}
+
+/// For standalone callers that own process signal handlers. Embedded hosts use MaintenanceClient.
+pub fn check_interruptible(
+    host: &HostEnv,
+    target: Target<'_>,
+    requirements: &Requirements,
+    remembered: Option<&Path>,
+) -> Result<Check, Error> {
+    crate::interrupt::scope(true, || {
+        collect(
+            host,
+            target,
+            requirements,
+            remembered,
+            true,
+            &Control::detached(),
+        )
+    })
+}
+
+pub(crate) fn collect(
+    host: &HostEnv,
+    target: Target<'_>,
+    requirements: &Requirements,
+    remembered: Option<&Path>,
+    interruptible: bool,
+    control: &Control,
+) -> Result<Check, Error> {
+    control.check()?;
+    let launch = crate::launch::resolve(host, target, remembered)?;
+    if Maintenance::is_busy(host)? {
+        return Err(Error::Busy);
+    }
+    let mut check = Check {
+        launch,
+        verification: None,
+        authentication: None,
+        action: CliInstallAction::Repair,
+        can_update: false,
+        manual_reason: None,
+        probe: None,
+    };
+    if let Some(problem) = check.launch.problem {
+        if problem == LaunchProblem::MissingCli {
+            // The first-install policy already handles occupied locations and unsupported hosts.
+            // Never probe a newly appeared CLI in this branch.
+            check.action =
+                crate::install_plan::discover(host, target, || Err(Error::TargetChanged)).action;
+            if crate::launch::resolve(host, target, remembered)? != check.launch {
+                return Err(Error::TargetChanged);
+            }
+        }
+        return Ok(check);
+    }
+    let selection =
+        Selection::discover_for(host, target, remembered).map_err(|error| match error {
+            Error::Message(_) | Error::BrokenLauncher { .. } | Error::LauncherChanged(_) => {
+                Error::TargetChanged
+            }
+            other => other,
+        })?;
+    if check.launch.executable.as_ref() != Some(&selection.launcher)
+        || check.launch.resolved.as_deref() != Some(selection.resolved())
+    {
+        return Err(Error::TargetChanged);
+    }
+    let inspection = crate::verification::inspect_snapshot(
+        host,
+        target,
+        &selection,
+        check.launch.method,
+        interruptible,
+        Some(control),
+    );
+    match inspection {
+        Ok(inspection) => {
+            let verification = crate::verification::assess(inspection, requirements);
+            control.check()?;
+            let auth = selection.status_blocking(
+                host,
+                target,
+                &control.shutdown,
+                control.stopping.clone(),
+                interruptible,
+            );
+            check.authentication = Some(match auth {
+                Ok(status) => status,
+                Err(Error::TimedOut) => CliAuthentication::Unknown,
+                Err(error) => return Err(error.at_stage(Stage::Authentication)),
+            });
+            check.action = if verification.satisfies_requirements() {
+                CliInstallAction::Ready
+            } else {
+                CliInstallAction::Update
+            };
+            check.verification = Some(verification);
+        }
+        Err(error) => match error.root() {
+            Error::Probe(probe) => check.probe = Some(probe.clone()),
+            _ => return Err(error.at_stage(Stage::Verify)),
+        },
+    }
+    control.check()?;
+    let plan = crate::plan_update(host, target);
+    if plan.installation.executable != check.launch.executable
+        || plan.installation.method != check.launch.method
+        || crate::launch::resolve(host, target, None)? != check.launch
+    {
+        return Err(Error::TargetChanged);
+    }
+    selection.recheck(host, target)?;
+    check.can_update = plan.installation.plan.automatic && plan.target_key.is_some();
+    check.manual_reason = plan.installation.plan.reason;
+    Ok(check)
+}

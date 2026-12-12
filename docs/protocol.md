@@ -10,6 +10,8 @@ Every normal return writes one JSON object and newline to stdout. Exit 0 means t
 
 | Operation | Options | Result |
 | --- | --- | --- |
+| `capabilities` | None | Protocol version, provider, build OS and architecture, packaging and supported operations. |
+| `check` | `--remembered-launcher PATH`, `--minimum VERSION`, `--channel-version VERSION` | Combined facts for one selection. |
 | `resolve` | `--remembered-launcher PATH` | Launch facts and optional problem without executing the provider. |
 | `inspect` | None | An inspection: `executable`, `resolved`, `version`, `method`. |
 | `plan` | `--remembered-launcher PATH` | `plan`, `program`, `args`, `executable`, `remove_env`, `target_key`, optional execution `method`. |
@@ -27,9 +29,25 @@ Manual reasons are `unknown_installation`, `custom_path`, `missing_manager`, `un
 
 First-install actions are `install`, `ready`, `update`, `repair`, `unsupported` and `busy`. A plan does not perform installation. Pass the same explicit version requirements to `install-plan` and `install`; omitting them imposes no version floor or channel requirement. `ready` means the selected installation meets those requirements. A real lock conflict produces `busy`; a lock inspection I/O failure returns a nonzero error, not a busy plan. Installer phases are `downloading`, `installing` and `verifying`, reported through the progress callback or stderr events rather than installation-plan fields. The library does not encode application-specific admission rules or operation identifiers.
 
+## A read-only desktop check
+
+Call `capabilities codex` to read `operations` without discovering a local CLI. `bundled` describes the released platform matrix. Only macOS arm64 and Windows x64 have packaged binaries and reviewed first-install recipes. Intel macOS remains unsupported. `interactive_login` is false for the JSON transport. Use `--version` to check protocol compatibility and treat an older executable rejecting the capabilities request as lacking these extensions.
+
+Call `check codex --minimum 1.0.0` with your own requirements and optionally a remembered launcher. Exit 0 means the check completed. Inspect `launch.problem`, `verification`, `authentication`, `action`, `can_update` and `manual_reason` separately. A `ready` installation can require login. Authentication cannot establish entitlement, connectivity or readiness for a task. A null authentication was not probed. An inconclusive or timed-out status probe yields `unknown`.
+
+| Observation | Host action |
+| --- | --- |
+| `action: install` | Review `install-plan` before an explicit first install. |
+| `action: update` | Version requirements are unmet. When `can_update` is true obtain a fresh bound plan before confirmation. Otherwise inspect `manual_reason` and the manual plan. |
+| `action: repair` | Inspect `launch.problem` or `probe.kind`. Avoid installing over an existing or broken selection. |
+| `action: unsupported` | Offer a manual path. |
+| `busy`, `manual_required`, `target_changed` or `shutdown` | Follow [structured recovery](#structured-errors-and-recovery). Discard a changed selection. Stop automatic retries on unconfirmed cleanup. |
+
+The check runs at most one version probe and one status probe. No installation, update or sign-in runs. The check does not return an update key or reserve a future launch.
+
 ## Reproducing a launch
 
-Every provider operation accepts additional absolute search directories. For example, `agent-cli-maintenance resolve codex --search-dir /opt/tools/bin --search-dir /opt/node/bin` searches those directories in order before PATH and the built-in fallback directories. An explicit pin retains priority. Preserve these inputs across operations. Supply the host environment directly without sourcing shell profiles.
+Every provider operation except `capabilities` accepts additional absolute search directories. For example, `agent-cli-maintenance resolve codex --search-dir /opt/tools/bin --search-dir /opt/node/bin` searches those directories in order before PATH and the built-in fallback directories. An explicit pin retains priority. Preserve these inputs across operations. Supply the host environment directly without sourcing shell profiles.
 
 If an npm launcher refers to an inaccessible script, selection fails before starting a provider probe. The error includes `launch_problem: "broken_launcher"` and names both paths in the diagnostic.
 
