@@ -102,12 +102,45 @@ This mode runs separately from installation selection, minimum-version checks an
 
 For a separate checkout add `.package(path: "../agent-cli-maintenance")` to your dependencies and `.product(name: "AgentCLIMaintenance", package: "agent-cli-maintenance")` to your target. A remote dependency can use a pinned revision of the repository. Match that revision to the bundled executable. The package does not download or execute the tool at build time.
 
-- Construct `MaintenanceClient(executable:environment:)` with a trusted local file URL and an environment snapshot. Every operation checks protocol and provider capabilities. Methods run off the caller's executor. Progress callbacks run on a background thread and must return promptly.
+- Construct `MaintenanceClient(executable:environment:)` with a trusted local file URL and an environment snapshot. By default, every operation checks protocol and provider capabilities. Methods run off the caller's executor. Progress callbacks run on a background thread and must return promptly.
 - For install progress, read `event.step` when available and use `event.phase` as a fallback. `event.transfer` describes an individual download attempt. Only the final result confirms installation. See [progress and cancellation](../../docs/protocol.md#progress-and-cancellation).
 - Pass `Selection` to check, resolve, plan updates, plan login, read status and request managed login. For a candidate requiring a new explicit pin, configure the override first and use its absolute remembered launcher. Operations without a launcher guard (inspect, verify, installPlan and install) reject saved selections. Use check to verify a saved launcher. Update requires the approved automatic plan and passes the opaque key under lock.
 - For check and discover read `.value` and optionally `.json`. For verify, update and login also check `.succeeded` or `.exitCode`. A negative result can carry valid facts. Treat raw JSON as private. Structured failures throw `MaintenanceError.native` with a typed response and the original JSON.
 - Use positive `Timeouts` in milliseconds for supported native operations. The total covers the native operation after preflight. Cleanup has its own allowance. Before launch cancellation can throw `CancellationError`. Once launched the task waits for native cleanup and preserves its result, including unconfirmed shutdown. Transport loss cannot confirm cleanup.
 - The client supplies no UI or persistence. The host owns consent and external sign-in. See the [protocol](../../docs/protocol.md) for operation-specific parameters.
+
+## Reuse preflight for frequent resolution
+
+Keep a client alive when a host resolves a saved launcher before each task. The default
+policy is `.always`. Opt in for a trusted, bundled helper with stable capabilities.
+
+```swift
+let client = MaintenanceClient(executable: toolURL, environment: environment,
+                               preflightPolicy: .reuseForResolve)
+let launch = try await client.resolve(selection)
+```
+
+The first resolution runs `--version`, `capabilities` and `resolve`. Subsequent resolutions
+of that provider run only `resolve`. Another provider gets a separate capability check.
+Each call still passes its own search directories and remembered launcher. Handle
+`launch.problem` and `target_changed` exactly as before. Explicit `capabilities`, `check`,
+login, update and all other operations always perform their normal checks.
+
+- Client copies share successful preflight results in memory. Construct a new client to
+  reset them or change the environment. Failed probes are never stored.
+- Concurrent callers share each pending probe. Cancelling one waiter leaves the others
+  running. The last waiter cancels the probe and waits for native cleanup.
+- A changed helper path, device, inode, size, modification time or status change time
+  triggers fresh checks. An unreadable identity or a change observed during a successful
+  operation throws `MaintenanceError.transport`. Metadata checks cannot establish trust
+  or prevent changes after a check. Continue verifying the helper when embedding it.
+
+To measure both policies on your own signed tool, run this from the SDK root with
+`tool` set to an absolute path. The test uses an isolated temporary launcher.
+
+```sh
+MAINTENANCE_EMBEDDED_TOOL="$tool" swift test -c release --filter embeddedToolResolution
+```
 
 ## Embed
 
