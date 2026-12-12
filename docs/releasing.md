@@ -21,6 +21,14 @@ The installed-host jobs run the same Node client and TypeScript consumers used a
 
 The main protection policy is recorded in `.github/main-protection.json`: PRs, an up-to-date branch, both GitHub Actions gates, resolved conversations, no force pushes or deletion, and enforcement for administrators. It does not require a fixed approval count. An administrator can apply and then read back the policy using GitHub's branch-protection API; changing this JSON alone does not change GitHub settings.
 
+## Configure publication
+
+For npm trusted publishing, configure the package for GitHub repository `etoilee-ai/agent-cli-maintenance`, workflow `release.yml` and environment `npm`. For token-based publication, make a granular token with package publishing rights available to that job as `NPM_TOKEN`. Follow the npm account's two-factor authentication requirements.
+
+Make `CARGO_REGISTRY_TOKEN` available to the `crates-io` job with publishing rights for both crates. First publication of a new crate requires permission to create it. The workflow publishes the contract first, followed by the maintenance crate.
+
+For a rehearsal, run the release workflow manually with the default inputs and download the `npm-candidate` artifact. To publish just the Rust crates for an existing npm version, run it on `main` with `publish_crates` enabled.
+
 ## Publish only merged source
 
 After the version PR is merged and its checks pass, create `vX.Y.Z` at the reviewed merge commit on main. Do not create a release tag on the unmerged feature branch. The tag workflow verifies both the version and ancestry in main before any publication job can run.

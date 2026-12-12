@@ -5,6 +5,7 @@ use std::time::Duration;
 
 struct App {
     host: Controller,
+    provider: &'static str,
     minimum: String,
     smoke: bool,
     smoke_started: bool,
@@ -37,7 +38,9 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("CLI maintenance host");
+            ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
+            ui.spacing_mut().button_padding = egui::vec2(9.0, 5.0);
+            ui.heading(format!("{} · CLI maintenance", self.provider));
             ui.label("Review a plan before explicitly authorizing installation or update.");
             ui.add_enabled_ui(self.host.state() == State::Idle, |ui| {
                 ui.horizontal(|ui| {
@@ -163,6 +166,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Box::new(move |_| {
             Ok(Box::new(App {
                 host,
+                provider: target.name,
                 minimum: String::new(),
                 smoke,
                 smoke_started: false,

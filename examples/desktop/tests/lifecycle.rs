@@ -106,6 +106,9 @@ fn explicit_install_and_target_bound_update_report_results_and_progress() {
     .unwrap();
     settle(&mut ui, State::Idle);
     assert!(ui.can_update());
+    assert!(ui.message.contains("Minimum version: 99.0.0"));
+    assert!(ui.message.contains("Executable: "));
+    assert!(ui.message.contains("Update method: Native"));
     ui.confirm_update().unwrap();
     assert!(ui.confirm_update().is_err());
     settle(&mut ui, State::Idle);

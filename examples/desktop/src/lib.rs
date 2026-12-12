@@ -41,6 +41,38 @@ pub struct Controller {
     pub message: String,
     pub progress: Vec<String>,
 }
+
+fn update_summary(plan: &PlannedUpdate) -> String {
+    let installation = &plan.plan().installation;
+    let mut lines = vec![];
+    if !installation.plan.automatic {
+        lines.push("Manual update required".to_owned());
+        if let Some(reason) = installation.plan.reason {
+            lines.push(format!("Reason: {reason:?}"));
+        }
+    } else if plan.plan().target_key.is_none() {
+        lines.push("Cannot confirm the target. Inspect and plan again.".into());
+    } else {
+        lines.push("Review the selected CLI before confirming".into());
+    }
+    if let Some(path) = &installation.executable {
+        lines.push(format!("Executable: {}", path.display()));
+    }
+    if let Some(method) = installation.execution_method() {
+        lines.push(format!("Update method: {method:?}"));
+    }
+    if let Some(version) = &plan.requirements().minimum {
+        lines.push(format!("Minimum version: {version}"));
+    }
+    if let Some(version) = &plan.requirements().channel_version {
+        lines.push(format!("Channel version: {version}"));
+    }
+    for command in &installation.plan.commands {
+        lines.push(format!("Command: {}", command.command));
+    }
+    lines.join("\n")
+}
+
 impl Controller {
     pub fn new(client: MaintenanceClient, runtime: Handle, target: Target<'static>) -> Self {
         let (sender, receiver) = mpsc::channel();
@@ -148,8 +180,9 @@ impl Controller {
         self.runtime.spawn(async move {
             let result = operation.wait().await.map(|updated| {
                 Outcome::Message(format!(
-                    "Updated to {}; requirements satisfied: {}",
+                    "Updated to {}\nExecutable: {}\nVersion requirements satisfied: {}",
                     updated.after.installation.version,
+                    updated.after.installation.executable.display(),
                     updated.after.satisfies_requirements()
                 ))
             });
@@ -247,11 +280,7 @@ impl Controller {
                     match result {
                         Ok(Outcome::Message(message)) => self.message = message,
                         Ok(Outcome::UpdatePlan(plan)) => {
-                            self.message = format!(
-                                "Update plan: {:#?}\nRequirements: {:?}",
-                                plan.plan(),
-                                plan.requirements()
-                            );
+                            self.message = update_summary(&plan);
                             self.update = Some(*plan);
                         }
                         Ok(Outcome::InstallPlan(plan, requirements)) => {
