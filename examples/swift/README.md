@@ -111,6 +111,8 @@ For a separate checkout add `.package(path: "../agent-cli-maintenance")` to your
 
 ## Embed
 
+See the [minimal app build](../swift-app) for pinned release downloads, architecture checks and nested signing.
+
 1. At build time copy the matching native file into the app bundle, preserving its executable bit. Use a trusted absolute URL from the bundle. The app owns signing, entitlements and distribution.
 2. Supply a consistent environment snapshot for every maintenance call. Run blocking work off the UI thread. For the next launch, check `launch.problem` and use `launch.executable` with `launch.path_prepend` prepended to the host PATH. Keep version compliance, authentication and task eligibility separate.
 3. To restore a selection, pass `--remembered-launcher` with the saved absolute executable. On `target_changed` show the mismatch and let the user choose. Never persist the update key. Coordinate active tasks before confirming an update.

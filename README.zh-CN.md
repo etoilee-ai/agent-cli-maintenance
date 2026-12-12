@@ -85,6 +85,8 @@ if (result.kind === 'error') {
 
 ### Swift Package Manager
 
+[Swift 应用示例](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/swift-app) 演示如何锁定发布产物、校验目标架构并签名内置工具。
+
 在 Swift 6、macOS 13 或更高版本中，将本仓库作为 SwiftPM 依赖，链接 `AgentCLIMaintenance`。建议锁定与随应用打包的原生工具对应的提交。客户端仅依赖 Foundation 和系统 API。
 
 ```swift
