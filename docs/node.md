@@ -30,14 +30,18 @@ Use `timeouts` to extend the [native phase budgets](protocol.md#native-timeouts)
 ```js
 const installed = await run('install', 'codex', {
   timeouts: { installMs: 1_800_000, totalMs: 1_860_000 },
-  onProgress({ phase, bootstrap_bytes }) {
+  onProgress({ phase, bootstrap_bytes, transfer }) {
     console.log(phase);
     if (bootstrap_bytes != null) console.log('Verified bootstrap bytes', bootstrap_bytes);
+    if (transfer?.state === 'active') {
+      const { id, received_bytes, total_bytes } = transfer;
+      console.log('Payload attempt', id, 'bytes', received_bytes, 'of', total_bytes ?? 'unknown');
+    }
   },
 });
 ```
 
-Keep the progress indicator indeterminate during the upstream payload transfer. Only the verified script length is available. Check the final result even after receiving `verifying`.
+Use [payload events](protocol.md#progress-and-cancellation) when available. Display a percentage only for the current attempt when it has a known length. Keep unobserved work indeterminate. Check the final result even after receiving `verifying`.
 
 `RunOptions<K>` restricts options to the selected operation. `minimum` and `channelVersion` are accepted by `check`, `verify`, `update`, `install` and `install-plan`; `expectedTarget` accepts an update key for `update` or a login key for `auth-status`. Version values must be complete SemVer strings, such as `1.2.3` or `1.2.3-beta.1`. JavaScript callers receive a `TypeError` for unsupported options or malformed versions before any process starts. The library supplies no version floor.
 

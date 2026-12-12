@@ -1,7 +1,7 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
-fn host() -> (tempfile::TempDir, HostEnv) {
+pub(super) fn host() -> (tempfile::TempDir, HostEnv) {
     let temp = tempfile::tempdir().expect("isolated installation home");
     let host = HostEnv {
         home: temp.path().into(),

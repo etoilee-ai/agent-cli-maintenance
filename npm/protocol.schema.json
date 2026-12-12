@@ -208,6 +208,10 @@
         "os": {
           "type": "string"
         },
+        "payload_progress": {
+          "description": "The adapter can observe some first-install payload transfers.",
+          "type": "boolean"
+        },
         "protocol_version": {
           "type": "integer",
           "format": "uint32",
@@ -999,6 +1003,39 @@
         "login"
       ]
     },
+    "PayloadTransfer": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "One-based, scoped to this installation. Never sum attempts.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "received_bytes": {
+          "description": "Observed output size while writing, or curl's final body byte count.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "state": {
+          "$ref": "#/$defs/TransferState"
+        },
+        "total_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "state",
+        "received_bytes"
+      ]
+    },
     "Phase": {
       "type": "string",
       "enum": [
@@ -1011,7 +1048,7 @@
       "type": "object",
       "properties": {
         "bootstrap_bytes": {
-          "description": "Verified bootstrap script length at the transition to installing. Payload size is unknown.",
+          "description": "Verified bootstrap script length at the transition to installing.",
           "type": [
             "integer",
             "null"
@@ -1021,6 +1058,17 @@
         },
         "phase": {
           "$ref": "#/$defs/ProgressPhase"
+        },
+        "transfer": {
+          "description": "Measured separately for each observed payload download.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PayloadTransfer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -1143,6 +1191,14 @@
         }
       },
       "additionalProperties": false
+    },
+    "TransferState": {
+      "type": "string",
+      "enum": [
+        "active",
+        "completed",
+        "failed"
+      ]
     },
     "Update": {
       "type": "object",

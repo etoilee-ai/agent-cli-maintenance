@@ -29,7 +29,7 @@ if [ ! -e "$out" ] && [ ! -L "$out" ]; then
 fi
 # The raw response headers stay in the private directory, never in diagnostics.
 # Ignore user curlrc so extra output, retries or transfers cannot distort a sample.
-/usr/bin/curl -q --dump-header "$dir/headers" --write-out '%{size_download}' "$@" > "$dir/size"
+/usr/bin/curl -q --no-buffer --dump-header "$dir/headers" --write-out '%{size_download}' "$@" > "$dir/size"
 status=$?
 printf '%s' "$status" > "$dir/status.tmp" && /bin/mv "$dir/status.tmp" "$dir/status"
 exit "$status"

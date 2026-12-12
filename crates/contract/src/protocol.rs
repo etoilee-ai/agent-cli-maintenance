@@ -241,6 +241,9 @@ pub struct Capabilities {
     pub interactive_login: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub native_timeouts: bool,
+    /// The adapter can observe some first-install payload transfers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub payload_progress: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -402,9 +405,33 @@ pub enum ProgressPhase {
 #[cfg_attr(feature = "schema", schemars(rename = "ProgressEvent"))]
 pub struct ProgressEvent<P = ProgressPhase> {
     pub phase: P,
-    /// Verified bootstrap script length at the transition to installing. Payload size is unknown.
+    /// Verified bootstrap script length at the transition to installing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bootstrap_bytes: Option<u64>,
+    /// Measured separately for each observed payload download.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transfer: Option<PayloadTransfer>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TransferState {
+    Active,
+    Completed,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PayloadTransfer {
+    /// One-based, scoped to this installation. Never sum attempts.
+    pub id: u32,
+    pub state: TransferState,
+    /// Observed output size while writing, or curl's final body byte count.
+    pub received_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_bytes: Option<u64>,
 }
 
 /// Schema inventory; CLI responses retain their existing untagged wire shapes.

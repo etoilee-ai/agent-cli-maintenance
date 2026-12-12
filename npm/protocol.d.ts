@@ -33,6 +33,7 @@ export type Capabilities = {
   "native_timeouts"?: boolean;
   "operations": Array<Operation>;
   "os": string;
+  "payload_progress"?: boolean;
   "protocol_version": number;
   "provider": string;
 };
@@ -186,11 +187,19 @@ export type LoginPlan = {
 
 export type Operation = "capabilities" | "discover" | "check" | "resolve" | "inspect" | "plan" | "update" | "verify" | "install-plan" | "install" | "auth-status" | "login-plan" | "login";
 
+export type PayloadTransfer = {
+  "id": number;
+  "received_bytes": number;
+  "state": TransferState;
+  "total_bytes"?: number | null;
+};
+
 export type Phase = "inspect" | "update" | "verify";
 
 export type ProgressEvent = {
   "bootstrap_bytes"?: number | null;
   "phase": ProgressPhase;
+  "transfer"?: (PayloadTransfer | null);
 };
 
 export type ProgressPhase = (Phase | CliInstallPhase);
@@ -212,6 +221,8 @@ export type TimeoutOptions = {
   "total_ms"?: number | null;
   "update_ms"?: number | null;
 };
+
+export type TransferState = "active" | "completed" | "failed";
 
 export type Update = {
   "after": Verification;

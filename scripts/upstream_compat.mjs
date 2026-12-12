@@ -96,6 +96,14 @@ export async function compatibility({ recipe, binary, scratch, execute = run, fe
   function call(context, operation, args = [], expectedStatus = 0) {
     assert.notEqual(operation, 'login', 'Upstream checks must never initiate sign-in');
     const result = execute(binary, [operation, recipe.id, ...args], { env: context.env, cwd: context.home, expectedStatus });
+    if (operation === 'install' && process.platform === 'darwin' && execute === run) {
+      const events = result.stderr.trim().split(/\r?\n/).map(line => JSON.parse(line));
+      const completed = events.find(e => e.transfer?.state === 'completed')?.transfer;
+      assert.ok(completed?.received_bytes > 0, 'Missing measured payload from native installation');
+      if (completed.total_bytes != null) assert.equal(completed.total_bytes, completed.received_bytes);
+      assert.equal(events.at(-1).phase, 'verifying');
+      console.log('Native payload bytes', completed.received_bytes, 'length', completed.total_bytes ?? 'unknown');
+    }
     return JSON.parse(result.stdout);
   }
   function checkLogin(context, installation) {

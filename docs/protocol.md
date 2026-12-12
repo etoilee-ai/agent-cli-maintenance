@@ -202,7 +202,17 @@ Discovery accepts a total budget even without probes. The probe and cleanup flag
 
 During updates, stderr carries newline-delimited `{"phase":"inspect"}`, `{"phase":"update"}` and `{"phase":"verify"}` events. Installation uses `downloading`, `installing` and `verifying`. Events indicate progress, not success. Terminal login may also stream the provider's plain text directly to the terminal, so stderr is not universally a JSON-only channel.
 
-For a first install, `downloading` covers only the bootstrap script. After SHA-256 verification the event may be `{"phase":"installing","bootstrap_bytes":12345}`. This is the measured length of that script. The upstream installer owns the payload transfer and installation. Render both phases as indeterminate and never infer a payload total, percentage or completion from the script length. An already installed CLI can go straight to `verifying`.
+For a first install, `downloading` covers only the bootstrap script. After SHA-256 verification the event may be `{"phase":"installing","bootstrap_bytes":12345}`. This is the measured length of that script. The upstream installer owns the payload transfer and installation. Never infer a payload total, percentage or completion from the script length. An already installed CLI can go straight to `verifying`.
+
+On macOS, `capabilities.payload_progress` advertises optional observation of payloads downloaded by the reviewed Codex and Claude Code first installers. A private adapter delegates their supported file transfers to system curl with curlrc disabled. It keeps the original destination, time limits, fallback and integrity checks. It reads no terminal text. Windows, unrecognized requests and opaque steps remain indeterminate.
+
+```json
+{"phase":"installing","transfer":{"id":1,"state":"active","received_bytes":4096,"total_bytes":8192}}
+```
+
+- A transfer is one payload attempt within the installer. Reset the display for each new ID, including mirrors and uncompressed retries. Never sum attempts. A short transfer or a pre-existing output may have only a terminal event.
+- Active counts sample bytes written to a fresh file. Final counts use curl’s body size. A positive total is optional and comes from an unambiguous final HTTP 200 response. Only calculate a percentage for that attempt when a total is present. Return to indeterminate installation after `completed` or `failed`. The installer may retry or reject a complete file.
+- Treat missing observations as unknown. Use the final verified install result to declare success. Phase-only Rust callbacks still receive only phase transitions. Rust code constructing progress events directly should set `transfer: None` when omitting a sample.
 
 Unix SIGINT and SIGTERM cancel owned work and produce a `shutdown` response after cleanup when confirmation succeeds. Windows console Ctrl-C supports cancellation; forced termination is not graceful. A timeout is bounded process ownership, not transactional rollback. See [the ownership design](design.md).
 

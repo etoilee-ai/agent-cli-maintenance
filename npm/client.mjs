@@ -112,6 +112,13 @@ export function run(operation, agent, options = {}) {
         try { event = JSON.parse(line); } catch { continue; }
         if (matches(event, schema.$defs.ProgressEvent)) {
           if (event.bootstrap_bytes != null && (event.phase !== 'installing' || !Number.isSafeInteger(event.bootstrap_bytes) || event.bootstrap_bytes < 0)) continue;
+          if (event.transfer != null) {
+            const { id, received_bytes: bytes, total_bytes: total, state } = event.transfer;
+            if (operation !== 'install' || event.phase !== 'installing' || event.bootstrap_bytes != null ||
+                !Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(bytes) || bytes < 0 ||
+                (total != null && (!Number.isSafeInteger(total) || total <= 0 || total < bytes ||
+                  (state === 'completed' && total !== bytes)))) continue;
+          }
           try { options.onProgress?.(event); } catch (error) { fail(new TransportError('Progress callback failed', { cause: error })); }
         }
       }

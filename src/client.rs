@@ -269,9 +269,13 @@ impl MaintenanceClient {
         options: &OperationOptions,
         mut progress: impl FnMut(CliInstallPhase),
     ) -> Result<Install, Error> {
-        self.install_with_progress(target, options, |event| progress(event.phase))
+        self.install_with_progress(target, options, |event| {
+            if event.transfer.is_none() {
+                progress(event.phase)
+            }
+        })
     }
-    /// Install with phase events and the size of the verified bootstrap, when downloaded.
+    /// Install with phase events, verified bootstrap length and optional payload observations.
     pub fn install_with_progress(
         &self,
         target: Target<'_>,
