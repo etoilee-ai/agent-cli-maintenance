@@ -48,6 +48,18 @@ class SwiftTools(unittest.TestCase):
             self.install()
         self.assertFalse(self.out.exists())
 
+    @patch("swift_tools.os.uname")
+    @patch("swift_tools.subprocess.check_output")
+    def test_incompatible_runtime_preserves_existing_helper(self, run, uname):
+        uname.return_value.sysname = "Darwin"
+        uname.return_value.machine = "arm64"
+        run.return_value = json.dumps(dict(name=NAME, version=self.version, protocol_version=1))
+        self.out.parent.mkdir(parents=True)
+        self.out.write_bytes(b"original")
+        with self.assertRaisesRegex(ValueError, "protocol"):
+            self.install()
+        self.assertEqual(self.out.read_bytes(), b"original")
+
     def test_wrong_architecture(self):
         (self.root / "darwin-arm64" / NAME).write_bytes((self.root / "darwin-x64" / NAME).read_bytes())
         with self.assertRaisesRegex(ValueError, "Mach-O"):
