@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { bytes } from './http.mjs';
@@ -20,6 +20,29 @@ export function nativePlan(plan) {
   assert.equal(plan.plan.automatic, true, 'Selected installation is not automatically maintainable');
   assert.equal(plan.plan.commands[0]?.method, 'native', 'Compatibility test must exercise a native updater');
   assert.ok(plan.target_key, 'Missing target binding');
+}
+
+// Check the command as data only. The guarded status probe exercises this same
+// native program with status arguments, including on Windows where X_OK is a no-op.
+export function nativeLoginPlan(plan, provider, installation, home) {
+  const { launch, command } = plan;
+  assert.equal(plan.provider, provider);
+  assert.equal(plan.action, 'login');
+  assert.equal(plan.authentication, 'required');
+  assert.ok(typeof plan.target_key === 'string' && plan.target_key.trim(), 'Missing login target binding');
+  assert.equal(launch.problem, null);
+  assert.equal(launch.executable, installation.executable);
+  assert.equal(launch.resolved, installation.resolved);
+  assert.ok(isAbsolute(command.program));
+  assert.equal(command.program, installation.resolved, 'Login must use the inspected native release');
+  ownedPath(command.program, home);
+  assert.ok(statSync(command.program).isFile(), 'Expected a native login executable');
+  accessSync(command.program, constants.X_OK);
+  assert.deepEqual(command.args, provider === 'codex' ? ['login'] : ['auth', 'login']);
+  assert.equal(command.cwd, home);
+  assert.ok(Array.isArray(command.path_prepend) && command.path_prepend.every(isAbsolute));
+  assert.equal(command.path_prepend[0], dirname(command.program));
+  assert.ok(Array.isArray(command.path_append) && command.path_append.every(isAbsolute));
 }
 
 export function bootstrapCommand(recipe, script, baseline, env) {
@@ -46,9 +69,18 @@ export async function compatibility({ recipe, binary, scratch, execute = run, fe
     mkdirSync(home, { recursive: true });
     contexts[name] = { home, env: isolatedEnv(home, baseEnv) };
   }
-  function call(context, operation, args = []) {
-    const result = execute(binary, [operation, recipe.id, ...args], { env: context.env, cwd: context.home });
+  function call(context, operation, args = [], expectedStatus = 0) {
+    assert.notEqual(operation, 'login', 'Upstream checks must never initiate sign-in');
+    const result = execute(binary, [operation, recipe.id, ...args], { env: context.env, cwd: context.home, expectedStatus });
     return JSON.parse(result.stdout);
+  }
+  function checkLogin(context, installation) {
+    const saved = ['--remembered-launcher', installation.executable];
+    const login = call(context, 'login-plan', saved);
+    nativeLoginPlan(login, recipe.id, installation, context.home);
+    const guard = [...saved, '--expect-target', login.target_key];
+    assert.equal(call(context, 'auth-status', guard).authentication, 'required');
+    return guard;
   }
   const first = contexts['first-install'];
   assert.equal(call(first, 'install-plan').action, 'install', 'Runner must be clean; an existing CLI shadows first install');
@@ -57,6 +89,7 @@ export async function compatibility({ recipe, binary, scratch, execute = run, fe
   const current = call(first, 'inspect');
   ownedPath(current.executable, first.home);
   ownedPath(current.resolved, first.home);
+  checkLogin(first, current);
   assert.notEqual(current.version, baseline, 'Refresh the old native baseline; it is no longer older than the channel');
 
   const older = contexts['native-upgrade'];
@@ -73,6 +106,7 @@ export async function compatibility({ recipe, binary, scratch, execute = run, fe
   assert.equal(before.version, baseline);
   ownedPath(before.executable, older.home);
   ownedPath(before.resolved, older.home);
+  const oldGuard = checkLogin(older, before);
   const plan = call(older, 'plan');
   nativePlan(plan);
   const updated = call(older, 'update', ['--expect-target', plan.target_key, '--minimum', current.version]);
@@ -82,9 +116,15 @@ export async function compatibility({ recipe, binary, scratch, execute = run, fe
   ownedPath(updated.after.installation.resolved, older.home);
   const after = call(older, 'verify', ['--minimum', current.version]);
   assert.equal(after.meets_minimum, true);
+  assert.equal(after.installation.executable, before.executable, 'Upgrade switched launchers');
+  const stale = call(older, 'auth-status', oldGuard, 1);
+  assert.equal(stale.error, 'target_changed');
+  assert.ok(!stale.launcher_change, 'Expected a stale login key, not a missing or different launcher');
+  checkLogin(older, after.installation);
   assert.equal(call(older, 'auth-status').authentication, 'required');
   return { provider: recipe.id, bootstrap_sha256: recipe.sha256, first_install: current.version,
-    native_before: before.version, native_after: after.installation.version, authentication: 'required' };
+    native_before: before.version, native_after: after.installation.version, authentication: 'required',
+    login_plan: 'verified', stale_login_target: 'rejected' };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

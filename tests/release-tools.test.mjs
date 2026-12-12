@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, toNamespacedPath } from 'node:path';
+import { basename, dirname, join, toNamespacedPath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { bytes, HttpError, NotPublished, waitForPublication } from '../scripts/http.mjs';
 import { isolatedEnv, ownedPath, run } from '../scripts/process.mjs';
-import { bootstrapCommand, checkedBootstrap, compatibility, nativePlan } from '../scripts/upstream_compat.mjs';
+import { bootstrapCommand, checkedBootstrap, compatibility, nativeLoginPlan, nativePlan } from '../scripts/upstream_compat.mjs';
 import { candidates, consumeRegistries, consumerFiles, registryArtifacts } from '../scripts/verify_release.mjs';
 import { mergedRelease } from '../scripts/check_release_source.mjs';
 import { needsInstalledUpgrade, needsUpstream } from '../scripts/upstream_changes.mjs';
@@ -151,7 +151,38 @@ test('baseline commands preserve paths with spaces and use explicit reviewed ver
   assert.deepEqual(bootstrapCommand({ id: 'codex', kind: 'shell' }, '/tmp/a b/script', '0.173.0', {})[1], ['/tmp/a b/script', '--release', '0.173.0']);
 });
 
-test('compatibility flow must really install and move an old native installation', async (t) => {
+function signedOutPlan(provider, home, installation) {
+  const { executable, resolved, version } = installation;
+  return {
+    provider, action: 'login', authentication: 'required', target_key: 'login-' + version,
+    launch: { executable, resolved, problem: null },
+    command: { program: resolved, args: provider === 'codex' ? ['login'] : ['auth', 'login'],
+      cwd: home, path_prepend: [home], path_append: [] },
+  };
+}
+
+test('native login plans require the selected release, official arguments and a usable binding', t => {
+  const home = scratch(t);
+  const installation = { executable: join(home, 'launcher'), resolved: join(home, 'release'), version: '1.0.0' };
+  writeFileSync(installation.resolved, 'fixture', { mode: 0o755 });
+  const plan = signedOutPlan('claude-code', home, installation);
+  const check = changes => nativeLoginPlan({ ...plan, ...changes }, 'claude-code', installation, home);
+  check({});
+  for (const changes of [
+    { provider: 'codex' }, { action: 'manual' }, { authentication: 'unknown' }, { target_key: '' },
+    { launch: { ...plan.launch, executable: installation.resolved } },
+    { command: { ...plan.command, args: ['login'] } },
+    { command: { ...plan.command, program: installation.executable } },
+    { command: { ...plan.command, cwd: tmpdir() } },
+    { command: { ...plan.command, path_append: ['relative'] } },
+  ]) assert.throws(() => check(changes));
+  if (process.platform !== 'win32') {
+    chmodSync(installation.resolved, 0o644);
+    assert.throws(() => check({}), { code: 'EACCES' });
+  }
+});
+
+test('compatibility checks signed-out targets before and after a version change without login', async (t) => {
   const root = scratch(t);
   const content = Buffer.from('reviewed bootstrap');
   const recipe = { id: 'codex', url: 'https://example.invalid/script', sha256: sha('sha256', content), kind: 'shell', env: [], remove_env: [] };
@@ -162,10 +193,16 @@ test('compatibility flow must really install and move an old native installation
     events.push([program, args]);
     const home = options.env.HOME;
     const cli = join(home, 'cli');
-    writeFileSync(cli, 'provider');
+    writeFileSync(cli, 'provider', { mode: 0o755 });
     const version = basename(home) === 'first-install' || upgraded ? '0.174.0' : '0.173.0';
     const installation = { executable: cli, resolved: cli, version };
-    if (program !== 'maintenance') { bootstrapRan = true; return { stdout: '' }; }
+    if (program !== 'maintenance') {
+      assert.equal(program, '/bin/sh');
+      assert.deepEqual(args, [join(home, 'bootstrap.sh'), '--release', '0.173.0']);
+      assert.ok(!bootstrapRan);
+      bootstrapRan = true;
+      return { stdout: '' };
+    }
     let response;
     switch (args[0]) {
       case 'install-plan': response = { action: 'install', location: cli }; break;
@@ -178,7 +215,20 @@ test('compatibility flow must really install and move an old native installation
         upgraded = true;
         response = { after: { meets_minimum: true, installation: { ...installation, version: '0.174.0' } } }; break;
       case 'verify': response = { meets_minimum: true, installation }; break;
-      case 'auth-status': response = { authentication: 'required' }; break;
+      case 'login-plan':
+        assert.deepEqual(args.slice(1), ['codex', '--remembered-launcher', cli]);
+        response = signedOutPlan('codex', home, installation);
+        break;
+      case 'auth-status': {
+        const stale = upgraded && args.at(-1) === 'login-0.173.0';
+        if (args.length > 2) {
+          assert.deepEqual(args.slice(1), ['codex', '--remembered-launcher', cli, '--expect-target',
+            stale ? 'login-0.173.0' : 'login-' + version]);
+        }
+        assert.equal(options.expectedStatus, stale ? 1 : 0);
+        response = stale ? { error: 'target_changed' } : { authentication: 'required' };
+        break;
+      }
       default: throw new Error('Unexpected operation');
     }
     return { stdout: JSON.stringify(response) };
@@ -188,6 +238,15 @@ test('compatibility flow must really install and move an old native installation
   assert.equal(result.native_after, '0.174.0');
   assert.ok(events.some(([, args]) => args[0] === 'install'));
   assert.ok(events.some(([, args]) => args.includes('--release')));
+  const checks = events.filter(([, args]) => args[0] === 'auth-status' && args.includes('--expect-target'));
+  assert.deepEqual(checks.map(([, args]) => [basename(dirname(args[3])), args.at(-1)]), [
+    ['first-install', 'login-0.174.0'],
+    ['native-upgrade', 'login-0.173.0'],
+    ['native-upgrade', 'login-0.173.0'],
+    ['native-upgrade', 'login-0.174.0'],
+  ]);
+  assert.equal(events.filter(([, args]) => args[0] === 'login-plan').length, 3);
+  assert.ok(!JSON.stringify(result).includes('login-0.'));
 });
 
 function registryFixture(t) {
