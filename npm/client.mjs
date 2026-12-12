@@ -112,7 +112,11 @@ export function run(operation, agent, options = {}) {
         const line = pending.slice(0, newline); pending = pending.slice(newline + 1);
         let event;
         try { event = JSON.parse(line); } catch { continue; }
+        // A newer installer can name an unfamiliar substep while keeping a
+        // usable coarse phase and byte counts. Omit just that optional hint.
+        if (typeof event?.step === 'string' && !matches(event.step, schema.$defs.InstallStep)) delete event.step;
         if (matches(event, schema.$defs.ProgressEvent)) {
+          if (event.step != null && operation !== 'install') continue;
           if (event.bootstrap_bytes != null && (event.phase !== 'installing' || !Number.isSafeInteger(event.bootstrap_bytes) || event.bootstrap_bytes < 0)) continue;
           if (event.transfer != null) {
             const { id, received_bytes: bytes, total_bytes: total, state } = event.transfer;

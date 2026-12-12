@@ -347,6 +347,7 @@ public struct Phase: RawRepresentable, Decodable, Hashable, Sendable {
 public struct ProgressEvent: Decodable, Sendable {
     public let bootstrapBytes: UInt64?
     public let phase: ProgressPhase
+    public let step: InstallStep?
     public let transfer: PayloadTransfer?
 }
 

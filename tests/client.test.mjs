@@ -154,12 +154,14 @@ test('long installs pass budgets and separate verified bootstrap and measured tr
   writeFileSync(executable, `#!/bin/sh
 [ "$*" = "install codex --cancel-stdin --install-timeout-ms 1800000 --download-stall-timeout-ms 60000 --total-timeout-ms 1860000" ] || exit 2
 echo '{"phase":"downloading"}' >&2
+echo '{"phase":"downloading","step":"verify_bootstrap"}' >&2
 echo '{"phase":"installing","bootstrap_bytes":123}' >&2
 echo '{"phase":"installing","transfer":{"id":1,"state":"active","received_bytes":9,"total_bytes":7}}' >&2
-echo '{"phase":"installing","transfer":{"id":1,"state":"active","received_bytes":4,"total_bytes":7}}' >&2
+echo '{"phase":"installing","step":"download_payload","transfer":{"id":1,"state":"active","received_bytes":4,"total_bytes":7}}' >&2
 echo '{"phase":"installing","transfer":{"id":1,"state":"failed","exit_code":28,"received_bytes":4}}' >&2
 echo '{"phase":"installing","transfer":{"id":2,"state":"completed","received_bytes":13}}' >&2
-echo '{"phase":"verifying"}' >&2
+echo '{"phase":"verifying","step":"future_step"}' >&2
+echo '{"phase":"verifying","step":"check_authentication"}' >&2
 echo '{"error":"shutdown","category":"cancellation","stage":"cleanup","reason":"unconfirmed","detail":"fixture"}'
 exit 1
 `);
@@ -168,11 +170,12 @@ exit 1
   const result = await run('install', 'codex', {
     executable, timeouts: { installMs: 1_800_000, downloadStallMs: 60_000, totalMs: 1_860_000 }, onProgress: event => events.push(event),
   });
-  assert.deepEqual(events, [{ phase: 'downloading' }, { phase: 'installing', bootstrap_bytes: 123 },
-    { phase: 'installing', transfer: { id: 1, state: 'active', received_bytes: 4, total_bytes: 7 } },
+  assert.deepEqual(events, [{ phase: 'downloading' }, { phase: 'downloading', step: 'verify_bootstrap' },
+    { phase: 'installing', bootstrap_bytes: 123 },
+    { phase: 'installing', step: 'download_payload', transfer: { id: 1, state: 'active', received_bytes: 4, total_bytes: 7 } },
     { phase: 'installing', transfer: { id: 1, state: 'failed', exit_code: 28, received_bytes: 4 } },
     { phase: 'installing', transfer: { id: 2, state: 'completed', received_bytes: 13 } },
-    { phase: 'verifying' }]);
+    { phase: 'verifying' }, { phase: 'verifying', step: 'check_authentication' }]);
   assert.equal(result.error.reason, 'unconfirmed');
   assert.equal(result.error.install_diagnostic, undefined);
   const diagnostic = { step: 'download_payload', tool: 'curl', exit_code: 60, transfer_id: 2, installer_exit_code: 1 };

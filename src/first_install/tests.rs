@@ -44,6 +44,7 @@ async fn corrupted_installer_never_executes_and_valid_bytes_do() {
     let shutdown = Arc::default();
     let (_cancel, stopping) = watch::channel(false);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let mut seen = Vec::new();
     assert!(matches!(
         install_verified(
             &host,
@@ -52,11 +53,12 @@ async fn corrupted_installer_never_executes_and_valid_bytes_do() {
             &shutdown,
             stopping.clone(),
             deadline,
-            &mut |_| {}
+            &mut |event| seen.push(event.step)
         )
         .await,
         Err(ref error) if matches!(error.root(), Error::Integrity) && error.install_diagnostic().unwrap().step == InstallStep::VerifyBootstrap
     ));
+    assert_eq!(seen, [Some(InstallStep::VerifyBootstrap)]);
     assert!(!temp.path().join("marker").exists());
     let mut trusted = recipe();
     let digest = format!("{:x}", Sha256::digest(bytes));
@@ -151,15 +153,17 @@ fn installer_success_is_not_enough_and_login_errors_are_not_called_signed_out() 
         .unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
         let (_cancel, stopping) = watch::channel(false);
+        let mut phases = Vec::new();
         let result = guard
             .install(
                 target,
                 &Requirements::default(),
                 &shutdown,
                 stopping,
-                |_| {},
+                |phase| phases.push(phase),
             )
             .unwrap();
+        assert_eq!(phases, [CliInstallPhase::Verifying]);
         assert_eq!(result.authentication, expected);
     }
 }
@@ -417,12 +421,19 @@ fn delayed_bootstrap_and_payload_share_one_budget_and_only_report_verified_bytes
             },
         );
         assert_eq!(marker.exists(), succeeds);
-        assert_eq!(events[0], serde_json::json!({"phase":"downloading"}));
+        assert_eq!(
+            events[0],
+            serde_json::json!({"phase":"downloading","step":"download_bootstrap"})
+        );
         if succeeds {
             result.unwrap();
             assert_eq!(
                 events[1],
-                serde_json::json!({"phase":"installing","bootstrap_bytes":bytes.len()})
+                serde_json::json!({"phase":"downloading","step":"verify_bootstrap"})
+            );
+            assert_eq!(
+                events[2],
+                serde_json::json!({"phase":"installing","step":"run_installer","bootstrap_bytes":bytes.len()})
             );
         } else {
             let err = result.unwrap_err();
@@ -472,4 +483,83 @@ fn cleanup_precedes_install_diagnostics() {
     assert_eq!(response["stage"], "cleanup");
     assert_eq!(response["reason"], "unconfirmed");
     assert!(response.get("install_diagnostic").is_none());
+}
+
+#[test]
+fn detailed_steps_do_not_duplicate_phase_only_callbacks() {
+    use InstallStep::*;
+    let mut seen = Vec::new();
+    {
+        let mut report = phases(|phase| seen.push(phase));
+        for step in [
+            DownloadBootstrap,
+            VerifyBootstrap,
+            RunInstaller,
+            DownloadPayload,
+            DownloadPayload,
+            VerifyInstallation,
+            CheckAuthentication,
+        ] {
+            report(event(step));
+        }
+    }
+    assert_eq!(
+        seen,
+        [
+            CliInstallPhase::Downloading,
+            CliInstallPhase::Installing,
+            CliInstallPhase::Verifying
+        ]
+    );
+}
+
+#[test]
+fn authentication_step_cannot_launch_a_replacement_or_ignore_cancellation() {
+    for cancel in [false, true] {
+        let (_home, host, program) = installed_fixture();
+        let mut target = crate::providers::CODEX;
+        target.recipe.as_mut().unwrap().first_install = Some(recipe());
+        std::fs::write(&program, "#!/bin/sh\nif test \"$1\" = --version; then echo 'codex-cli 0.174.0'; else touch \"$HOME/probed\"; fi\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let replacement = program.with_extension("new");
+        std::fs::copy(&program, &replacement).unwrap();
+        let (stop, stopping) = watch::channel(false);
+        let mut steps = vec![];
+        let error = Maintenance::acquire(&host)
+            .unwrap()
+            .install_inner(
+                target,
+                &Requirements::default(),
+                &Arc::default(),
+                stopping,
+                false,
+                |event| {
+                    steps.push(event.step.unwrap());
+                    if event.step == Some(InstallStep::CheckAuthentication) {
+                        if cancel {
+                            stop.send_replace(true);
+                        } else {
+                            std::fs::rename(&replacement, &program).unwrap();
+                        }
+                    }
+                },
+            )
+            .unwrap_err();
+        assert_eq!(
+            steps,
+            [
+                InstallStep::VerifyInstallation,
+                InstallStep::CheckAuthentication
+            ]
+        );
+        assert!(!host.home.join("probed").exists());
+        if cancel {
+            assert!(matches!(
+                error.root(),
+                Error::Shutdown(crate::shutdown::ShutdownError::Stopping)
+            ));
+        } else {
+            assert!(matches!(error.root(), Error::TargetChanged));
+        }
+    }
 }

@@ -412,6 +412,9 @@ pub enum ProgressPhase {
 #[cfg_attr(feature = "schema", schemars(rename = "ProgressEvent"))]
 pub struct ProgressEvent<P = ProgressPhase> {
     pub phase: P,
+    /// Observed installer activity within an existing coarse phase.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<InstallStep>,
     /// Verified bootstrap script length at the transition to installing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bootstrap_bytes: Option<u64>,

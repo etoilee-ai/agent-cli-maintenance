@@ -29,7 +29,11 @@ func packagedTool() async throws {
     try #require(caps.operations.contains(.install))
     #endif
     if caps.operations.contains(.install) {
-        let result = try await client.install(selection, timeouts: .init(total: 15000))
+        let (events, sink) = AsyncStream<ProgressEvent>.makeStream()
+        let result = try await client.install(selection, timeouts: .init(total: 15000)) { sink.yield($0) }
+        sink.finish()
+        let steps = await events.reduce(into: [InstallStep?]()) { $0.append($1.step) }
+        #expect(steps == [.verifyInstallation, .checkAuthentication])
         #expect(result.after.installation.executable == launcher)
         #expect(result.authentication == .required)
     }

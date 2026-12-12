@@ -214,6 +214,7 @@ export type Phase = "inspect" | "update" | "verify";
 export type ProgressEvent = {
   "bootstrap_bytes"?: number | null;
   "phase": ProgressPhase;
+  "step"?: (InstallStep | null);
   "transfer"?: (PayloadTransfer | null);
 };
 
