@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = concat!(
     env!("CARGO_BIN_NAME"),
-    " <capabilities|discover|check|resolve|inspect|plan|update|verify|install-plan|install|auth-status|login-plan|login> <agent-id> [--minimum VERSION] [--channel-version VERSION] [--expect-target KEY] [--remembered-launcher PATH] [--search-dir DIR]... [--probe] [--<probe|authentication|update|install|login|cleanup|total>-timeout-ms MS]..."
+    " <capabilities|discover|check|resolve|inspect|plan|update|verify|install-plan|install|auth-status|login-plan|login> <agent-id> [--minimum VERSION] [--channel-version VERSION] [--expect-target KEY] [--remembered-launcher PATH] [--search-dir DIR]... [--probe] [--<probe|authentication|update|install|download-stall|login|cleanup|total>-timeout-ms MS]..."
 );
 
 fn main() -> ExitCode {
@@ -91,6 +91,11 @@ fn run() -> Result<(Value, bool), Error> {
                     "authentication",
                 ) => &mut limits.authentication_ms,
                 ("discover", "probe") => &mut limits.probe_ms,
+                ("install", "download-stall")
+                    if agent_cli_maintenance::capabilities(target).download_stall_timeout =>
+                {
+                    &mut limits.download_stall_ms
+                }
                 ("install", "install") => &mut limits.install_ms,
                 ("update", "update") => &mut limits.update_ms,
                 ("login", "login") => &mut limits.login_ms,

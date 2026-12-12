@@ -284,7 +284,7 @@ async fn command(
     command: Installation,
     shutdown: &Arc<Shutdown>,
     stopping: watch::Receiver<bool>,
-    timeout: Duration,
+    timeout: impl Into<Option<Duration>>,
 ) -> Result<crate::Outcome, Error> {
     let result =
         crate::cli_update_process::execute(&command, host, shutdown, stopping, timeout).await?;

@@ -31,6 +31,7 @@ export type NativeTimeouts<K extends Operation> = {
   probeMs?: K extends 'discover' | 'check' | 'verify' | 'inspect' | 'install-plan' | 'install' | 'update' ? number : never;
   authenticationMs?: K extends 'check' | 'auth-status' | 'login-plan' | 'login' | 'install' ? number : never;
   updateMs?: K extends 'update' ? number : never;
+  downloadStallMs?: K extends 'install' ? number : never;
   installMs?: K extends 'install' ? number : never;
   loginMs?: K extends 'login' ? number : never;
 };

@@ -6,7 +6,7 @@ private let preflightScript = """
 case "$1" in
   --version) echo '{"protocol_version":2}'; exit ;;
   capabilities)
-    echo '{"protocol_version":2,"provider":"Codex","operations":["install-plan","install","verify","auth-status","login"],"interactive_login":false,"bundled":true,"os":"macos","arch":"arm64","native_timeouts":true}'
+    echo '{"protocol_version":2,"provider":"Codex","operations":["install-plan","install","verify","auth-status","login"],"interactive_login":false,"bundled":true,"os":"macos","arch":"arm64","native_timeouts":true,"download_stall_timeout":true}'
     exit ;;
 esac
 
@@ -17,7 +17,7 @@ esac
         case "$*" in
           'install-plan codex --minimum 1.0.0 --cancel-stdin')
             echo '{"action":"install"}' ;;
-          'install codex --minimum 1.0.0 --total-timeout-ms 500 --cleanup-timeout-ms 300 --install-timeout-ms 400 --cancel-stdin')
+          'install codex --minimum 1.0.0 --total-timeout-ms 500 --cleanup-timeout-ms 300 --install-timeout-ms 400 --download-stall-timeout-ms 200 --cancel-stdin')
             echo '{"phase":"installing","bootstrap_bytes":7}' >&2
             echo '{"phase":"installing","transfer":{"id":1,"state":"active","received_bytes":32}}' >&2
             echo '{"after":{"channel_status":"unknown","installation":{"executable":"/bin/codex","resolved":"/bin/codex","version":"1.1.0"}},"authentication":"required"}' ;;
@@ -37,7 +37,7 @@ esac
         #expect(plan.action == .install)
         let (events, sink) = AsyncStream<ProgressEvent>.makeStream()
         let installed = try await client.install(selected, requirements: requirements,
-                                                 timeouts: .init(total: 500, cleanup: 300, install: 400)) {
+                                                 timeouts: .init(total: 500, cleanup: 300, install: 400, downloadStall: 200)) {
             sink.yield($0)
         }
         sink.finish()

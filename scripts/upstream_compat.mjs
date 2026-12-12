@@ -116,7 +116,15 @@ export async function compatibility({ recipe, binary, scratch, execute = run, fe
   }
   const first = contexts['first-install'];
   assert.equal(call(first, 'install-plan').action, 'install', 'Runner must be clean; an existing CLI shadows first install');
-  const installed = call(first, 'install');
+  const installArgs = [];
+  if (execute === run) {
+    const caps = call(first, 'capabilities');
+    const mac = process.platform === 'darwin';
+    assert.equal(caps.payload_progress === true, mac);
+    assert.equal(caps.download_stall_timeout === true, mac);
+    if (mac) installArgs.push('--download-stall-timeout-ms', '120000', '--total-timeout-ms', '540000');
+  }
+  const installed = call(first, 'install', installArgs);
   assert.equal(installed.authentication, 'required', 'Fresh isolated install must be signed out with a recognized status');
   const current = call(first, 'inspect');
   ownedPath(current.executable, first.home);

@@ -135,7 +135,7 @@ pub(super) async fn execute(
     host: &HostEnv,
     shutdown: &Arc<Shutdown>,
     stopping: watch::Receiver<bool>,
-    timeout: Duration,
+    timeout: impl Into<Option<Duration>>,
 ) -> Result<Outcome, Error> {
     execute_with_output(installation, host, shutdown, stopping, timeout, None).await
 }
@@ -145,7 +145,7 @@ async fn execute_with_output(
     host: &HostEnv,
     shutdown: &Arc<Shutdown>,
     stopping: watch::Receiver<bool>,
-    timeout: Duration,
+    timeout: impl Into<Option<Duration>>,
     stdout: Option<&mut Vec<u8>>,
 ) -> Result<Outcome, Error> {
     execute_command(
@@ -216,15 +216,16 @@ async fn execute_command(
     host: &HostEnv,
     shutdown: &Arc<Shutdown>,
     mut stopping: watch::Receiver<bool>,
-    timeout: Duration,
+    timeout: impl Into<Option<Duration>>,
     stdout: Option<&mut Vec<u8>>,
     mode: CommandMode,
 ) -> Result<Outcome, Error> {
-    let deadline = tokio::time::Instant::now() + crate::options::remaining(timeout);
+    let deadline = crate::options::command_timeout(timeout.into())
+        .map(|duration| tokio::time::Instant::now() + duration);
     if *stopping.borrow() {
         return Err(crate::shutdown::ShutdownError::Stopping.into());
     }
-    if tokio::time::Instant::now() >= deadline {
+    if deadline.is_some_and(|at| tokio::time::Instant::now() >= at) {
         return Ok(deadline_reached());
     }
     let program = installation
@@ -271,7 +272,7 @@ async fn execute_command(
             .stderr(Stdio::piped());
     });
     crate::process::contain(&mut command);
-    if tokio::time::Instant::now() >= deadline {
+    if deadline.is_some_and(|at| tokio::time::Instant::now() >= at) {
         return Ok(deadline_reached());
     }
     let (mut child, work) = crate::process_child::spawn(&mut command, shutdown.admit()?)?;
@@ -293,7 +294,12 @@ async fn execute_command(
     // group wait; cached leader exit alone cannot establish that descendants have exited.
     let result = tokio::select! {
         result = crate::process::probe(&mut *child) => result.map(Some),
-        () = tokio::time::sleep_until(deadline) => Ok(None),
+        () = async {
+            match deadline {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        } => Ok(None),
         _ = crate::operation::cancelled(&mut stopping) => Ok(None),
     };
     let exited = crate::process::finish(child, work).await;

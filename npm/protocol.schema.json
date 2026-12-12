@@ -193,6 +193,9 @@
         "bundled": {
           "type": "boolean"
         },
+        "download_stall_timeout": {
+          "type": "boolean"
+        },
         "interactive_login": {
           "type": "boolean"
         },
@@ -1142,6 +1145,14 @@
           "minimum": 1
         },
         "cleanup_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        },
+        "download_stall_ms": {
           "type": [
             "integer",
             "null"

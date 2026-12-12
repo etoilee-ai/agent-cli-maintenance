@@ -152,7 +152,7 @@ test('long installs pass budgets and separate verified bootstrap and measured tr
   const options = fixture(t);
   const executable = join(options.env.HOME, 'transport');
   writeFileSync(executable, `#!/bin/sh
-[ "$*" = "install codex --cancel-stdin --install-timeout-ms 1800000 --total-timeout-ms 1860000" ] || exit 2
+[ "$*" = "install codex --cancel-stdin --install-timeout-ms 1800000 --download-stall-timeout-ms 60000 --total-timeout-ms 1860000" ] || exit 2
 echo '{"phase":"downloading"}' >&2
 echo '{"phase":"installing","bootstrap_bytes":123}' >&2
 echo '{"phase":"installing","transfer":{"id":1,"state":"active","received_bytes":9,"total_bytes":7}}' >&2
@@ -166,7 +166,7 @@ exit 1
   chmodSync(executable, 0o755);
   const events = [];
   const result = await run('install', 'codex', {
-    executable, timeouts: { installMs: 1_800_000, totalMs: 1_860_000 }, onProgress: event => events.push(event),
+    executable, timeouts: { installMs: 1_800_000, downloadStallMs: 60_000, totalMs: 1_860_000 }, onProgress: event => events.push(event),
   });
   assert.deepEqual(events, [{ phase: 'downloading' }, { phase: 'installing', bootstrap_bytes: 123 },
     { phase: 'installing', transfer: { id: 1, state: 'active', received_bytes: 4, total_bytes: 7 } },
