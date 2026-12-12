@@ -35,7 +35,7 @@ First-install actions are `install`, `ready`, `update`, `repair`, `unsupported` 
 
 ## A read-only desktop check
 
-Call `capabilities codex` to read `operations` without discovering a local CLI. `bundled` describes the released platform matrix. Both macOS architectures (aarch64 and x86_64) and Windows x86_64 have reviewed first-install recipes. Check `operations` for `install` independently of whether the build is bundled in npm. `interactive_login` is false for the JSON transport. Use `--version` to check protocol compatibility and treat an older executable rejecting the capabilities request as lacking these extensions.
+Call `capabilities codex` to read `operations` without discovering a local CLI. `bundled` describes the released platform matrix. macOS arm64 and x64 and Windows x64 have bundled executables and reviewed first-install recipes. The JSON `arch` uses Rust names (`aarch64` or `x86_64`), while npm uses `arm64` or `x64`. Check `operations` for `install` independently of whether the build is bundled in npm. `interactive_login` is false for the JSON transport. Use `--version` to check protocol compatibility and treat an older executable rejecting the capabilities request as lacking these extensions.
 
 Call `check codex --minimum 1.0.0` with your own requirements and optionally a remembered launcher. Exit 0 means the check completed. Inspect `launch.problem`, `verification`, `authentication`, `action`, `can_update` and `manual_reason` separately. A `ready` installation can require login. Authentication cannot establish entitlement, connectivity or readiness for a task. A null authentication was not probed. An inconclusive or timed-out status probe yields `unknown`.
 

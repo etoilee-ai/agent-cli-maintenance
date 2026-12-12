@@ -2,7 +2,7 @@
 //! The upstream bootstrap verifies the platform payload against the official release manifest.
 use crate::recipe::{CliFirstInstall, InstallerKind};
 
-pub(super) const RECIPE: Option<CliFirstInstall> = if super::NATIVE_INSTALL_SUPPORTED {
+pub(super) const RECIPE: Option<CliFirstInstall> = if super::SUPPORTED_TARGET {
     Some(CliFirstInstall {
         publisher: "Anthropic",
         url: if cfg!(windows) {

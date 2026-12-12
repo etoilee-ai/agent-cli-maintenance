@@ -1559,6 +1559,7 @@ fn capabilities_report_native_installer_support_for_the_build_target() {
         let caps = invoke(&host, "capabilities", id, true);
         assert_eq!(caps["os"], platform.0);
         assert_eq!(caps["arch"], platform.1);
+        assert_eq!(caps["bundled"], supported);
         assert_eq!(
             caps["operations"]
                 .as_array()

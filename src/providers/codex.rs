@@ -1,7 +1,7 @@
 //! Installer trust anchors are reviewed alongside adapter compatibility pins; see docs/design.md.
 use crate::recipe::{CliFirstInstall, InstallerKind};
 
-pub(super) const RECIPE: Option<CliFirstInstall> = if super::NATIVE_INSTALL_SUPPORTED {
+pub(super) const RECIPE: Option<CliFirstInstall> = if super::SUPPORTED_TARGET {
     Some(CliFirstInstall {
         publisher: "OpenAI",
         url: if cfg!(windows) {

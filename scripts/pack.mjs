@@ -1,4 +1,4 @@
-// Only pack a complete, correctly labeled two-platform release.
+// Only pack a complete, correctly labeled release.
 import assert from 'node:assert/strict';
 import { chmodSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -19,21 +19,29 @@ assert.equal(maintenance.dependencies.find((d) => d.name === 'agent-cli-contract
   'The published maintenance crate must require the matching contract release');
 if (process.env.GITHUB_REF_TYPE === 'tag') assert.equal(process.env.GITHUB_REF_NAME, 'v' + version);
 
-const mac = 'native/darwin-arm64/agent-cli-maintenance';
+const macs = new Map([
+  ['native/darwin-arm64/agent-cli-maintenance', 0x0100000c], // CPU_TYPE_ARM64
+  ['native/darwin-x64/agent-cli-maintenance', 0x01000007], // CPU_TYPE_X86_64
+]);
 const win = 'native/win32-x64/agent-cli-maintenance.exe';
-const macho = readFileSync(mac);
-assert.equal(macho.readUInt32LE(0), 0xfeedfacf);
-assert.equal(macho.readUInt32LE(4), 0x0100000c); // CPU_TYPE_ARM64
+for (const [path, cpu] of macs) {
+  const macho = readFileSync(path);
+  assert.equal(macho.readUInt32LE(0), 0xfeedfacf, `Expected thin 64-bit Mach-O at ${path}`);
+  assert.equal(macho.readUInt32LE(4), cpu, `Wrong CPU type at ${path}`);
+  chmodSync(path, 0o755); // Artifact downloads do not preserve Unix modes.
+}
 const pe = readFileSync(win);
 assert.equal(pe.subarray(0, 2).toString(), 'MZ');
 const header = pe.readUInt32LE(0x3c);
 assert.equal(pe.readUInt32LE(header), 0x4550);
 assert.equal(pe.readUInt16LE(header + 4), 0x8664);
-chmodSync(mac, 0o755); // Artifact downloads do not preserve Unix modes.
 const [packed] = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json']));
 assert.deepEqual(packed.files.map((item) => item.path).sort(),
   ['package.json', 'LICENSE', 'README.md', 'README.zh-CN.md', 'CONTRIBUTING.md', 'SECURITY.md', 'CHANGELOG.md',
     'docs/rust.md', 'docs/node.md', 'docs/protocol.md', 'docs/design.md', 'docs/releasing.md', 'docs/examples.md',
     'npm/examples/maintenance.mjs',
-    'npm/cli.mjs', 'npm/index.mjs', 'npm/index.d.ts', 'npm/client.mjs', 'npm/client.d.ts', 'npm/protocol.d.ts', 'npm/protocol.schema.json', mac, win].sort());
+    'npm/cli.mjs', 'npm/index.mjs', 'npm/index.d.ts', 'npm/client.mjs', 'npm/client.d.ts', 'npm/protocol.d.ts', 'npm/protocol.schema.json', ...macs.keys(), win].sort());
+for (const file of packed.files) {
+  if (macs.has(file.path)) assert.equal(file.mode & 0o111, 0o111, `Missing execute bits on ${file.path}`);
+}
 console.log(packed.filename, packed.integrity);

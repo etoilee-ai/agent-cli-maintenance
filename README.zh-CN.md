@@ -6,7 +6,7 @@
 
 [crates.io](https://crates.io/crates/agent-cli-maintenance) · [npm](https://www.npmjs.com/package/@etoilee-ai/agent-cli-maintenance) · [桌面示例](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/desktop) · [发布版本](https://github.com/etoilee-ai/agent-cli-maintenance/releases) · [MIT 许可证](LICENSE)
 
-**支持平台**为搭载 Apple 芯片的 Mac 和 Windows x64。嵌入 Rust 库需要 Rust 1.97 或更高版本，使用 npm 客户端需要 Node.js 20 或更高版本。也可以把提供 JSON 接口的原生可执行文件随应用分发，用户无需安装 Node.js。
+**支持平台**为搭载 Apple 芯片或 Intel 处理器的 Mac，以及 Windows x64。嵌入 Rust 库需要 Rust 1.97 或更高版本，使用 npm 客户端需要 Node.js 20 或更高版本。也可以把提供 JSON 接口的原生可执行文件随应用分发，用户无需安装 Node.js。
 
 ![桌面示例检查模拟的 Claude Code 安装，设置最低版本，确认更新并复查同一路径](https://raw.githubusercontent.com/etoilee-ai/agent-cli-maintenance/main/media/desktop-update.gif)
 
@@ -27,12 +27,12 @@
 
 | 平台 | Codex CLI | Claude Code |
 | --- | --- | --- |
-| macOS arm64 | 官方独立版安装与更新、npm、Homebrew | 官方原生版安装与更新（stable/latest）、指定前缀下的 npm 安装、两种 Homebrew Cask |
+| macOS arm64 / x64 | 官方独立版安装与更新、npm、Homebrew | 官方原生版安装与更新（stable/latest）、指定前缀下的 npm 安装、两种 Homebrew Cask |
 | Windows x64 | 官方独立版安装与更新、npm | 官方原生版安装与更新（stable/latest）、npm、按用户安装的官方 WinGet 包 |
 
 首次安装使用官方独立版或原生版安装程序。表中其余方式适用于已有安装。通过 WinGet 为所有用户安装的版本需要手动更新。使用自定义路径、无法识别安装来源或需要提升权限时，库也可能返回手动更新计划。
 
-npm 包只包含上表中两种系统与架构组合的可执行文件，不包含 Intel Mac、Windows arm64 或 Linux 版本。npm 会分别检查操作系统和 CPU 架构，因此即使安装成功，当前组合也可能不受支持。遇到这种情况，`executablePath()` 会抛出异常。
+从当前源码构建的 npm 包包含上表中三种系统与架构组合的可执行文件，不包含 Windows arm64 或 Linux 版本。已发布的 0.3.0 包尚未包含 Intel Mac 版本。npm 会分别检查操作系统和 CPU 架构，因此即使安装成功，当前组合也可能不受支持。遇到这种情况，`executablePath()` 会抛出异常。
 
 ## 先试一次只读检查
 
@@ -85,7 +85,7 @@ if (result.kind === 'error') {
 
 ## 原生可执行文件与 JSON 协议
 
-构建桌面应用时，可从 npm 包的 `native/darwin-arm64/` 或 `native/win32-x64/` 目录把对应的可执行文件复制到应用资源目录。在 Unix 上请保留执行权限。需要直接启动进程时，可调用 npm 包根入口导出的 `executablePath()` 获取路径。
+构建桌面应用时，可从 npm 包的 `native/darwin-arm64/`、`native/darwin-x64/` 或 `native/win32-x64/` 目录把对应的可执行文件复制到应用资源目录。在 Unix 上请保留执行权限。需要直接启动进程时，可调用 npm 包根入口导出的 `executablePath()` 获取路径。
 
 运行 `agent-cli-maintenance --help` 查看命令，使用 `--version` 查看软件包和协议版本。每次调用向标准输出写入一个 JSON 结果，向标准错误输出写入进度事件。即使退出码非零，也请读取标准输出，获取结构化错误或未满足的版本要求。
 
@@ -109,7 +109,7 @@ if (result.kind === 'error') {
 ## 示例与验证
 
 - [运行 Swift、Rust、Node.js 和桌面示例](docs/examples.md)，体验进度通知、取消与失败恢复。
-- [发布 CI](https://github.com/etoilee-ai/agent-cli-maintenance/actions/workflows/release.yml) 在两个平台上执行测试，并用独立调用方验证已发布的软件包。
+- [发布 CI](https://github.com/etoilee-ai/agent-cli-maintenance/actions/workflows/release.yml) 在三种系统与架构组合上执行测试，并用独立调用方验证已发布的软件包。
 - [每日兼容性检查](https://github.com/etoilee-ai/agent-cli-maintenance/actions/workflows/upstream-compatibility.yml) 在临时环境中实际执行两种 CLI 的首次安装和原生版升级，无需登录凭据。
 
 [贡献指南](CONTRIBUTING.md) · [安全政策](SECURITY.md) · [更新日志](CHANGELOG.md) · [发布与验证指南](docs/releasing.md)
