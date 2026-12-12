@@ -54,6 +54,7 @@ public struct Capabilities: Decodable, Sendable {
     public let nativeTimeouts: Bool?
     public let operations: [MaintenanceOperation]
     public let os: String
+    public let payloadProgress: Bool?
     public let protocolVersion: UInt32
     public let provider: String
 }
@@ -297,6 +298,13 @@ public struct MaintenanceOperation: RawRepresentable, Decodable, Hashable, Senda
     public static let login = Self(rawValue: "login")
 }
 
+public struct PayloadTransfer: Decodable, Sendable {
+    public let id: UInt32
+    public let receivedBytes: UInt64
+    public let state: TransferState
+    public let totalBytes: UInt64?
+}
+
 public struct Phase: RawRepresentable, Decodable, Hashable, Sendable {
     public let rawValue: String
     public init(rawValue: String) { self.rawValue = rawValue }
@@ -308,6 +316,7 @@ public struct Phase: RawRepresentable, Decodable, Hashable, Sendable {
 public struct ProgressEvent: Decodable, Sendable {
     public let bootstrapBytes: UInt64?
     public let phase: ProgressPhase
+    public let transfer: PayloadTransfer?
 }
 
 public struct ProgressPhase: RawRepresentable, Decodable, Hashable, Sendable {
@@ -343,6 +352,14 @@ public struct Stage: RawRepresentable, Decodable, Hashable, Sendable {
     public static let authentication = Self(rawValue: "authentication")
     public static let login = Self(rawValue: "login")
     public static let cleanup = Self(rawValue: "cleanup")
+}
+
+public struct TransferState: RawRepresentable, Decodable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let active = Self(rawValue: "active")
+    public static let completed = Self(rawValue: "completed")
+    public static let failed = Self(rawValue: "failed")
 }
 
 public struct Update: Decodable, Sendable {

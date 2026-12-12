@@ -19,6 +19,7 @@ esac
             echo '{"action":"install"}' ;;
           'install codex --minimum 1.0.0 --total-timeout-ms 500 --cleanup-timeout-ms 300 --install-timeout-ms 400 --cancel-stdin')
             echo '{"phase":"installing","bootstrap_bytes":7}' >&2
+            echo '{"phase":"installing","transfer":{"id":1,"state":"active","received_bytes":32}}' >&2
             echo '{"after":{"channel_status":"unknown","installation":{"executable":"/bin/codex","resolved":"/bin/codex","version":"1.1.0"}},"authentication":"required"}' ;;
           'auth-status codex --search-dir /a b --remembered-launcher /a b/codex --expect-target key --cancel-stdin')
             echo '{"authentication":"authenticated"}' ;;
@@ -34,8 +35,16 @@ esac
         let requirements = Requirements(minimum: "1.0.0")
         let plan = try await client.installPlan(selected, requirements: requirements)
         #expect(plan.action == .install)
+        let (events, sink) = AsyncStream<ProgressEvent>.makeStream()
         let installed = try await client.install(selected, requirements: requirements,
-                                                 timeouts: .init(total: 500, cleanup: 300, install: 400))
+                                                 timeouts: .init(total: 500, cleanup: 300, install: 400)) {
+            sink.yield($0)
+        }
+        sink.finish()
+        let transfers = await events.compactMap { $0.transfer }.reduce(into: []) { $0.append($1) }
+        #expect(transfers.count == 1)
+        #expect(transfers.first?.receivedBytes == 32)
+        #expect(transfers.first?.totalBytes == nil)
         #expect(installed.after.installation.version == "1.1.0")
         let saved = Selection(.codex, searchDirs: ["/a b"], rememberedLauncher: "/a b/codex")
         let status = try await client.authStatus(saved, expectedTarget: "key")

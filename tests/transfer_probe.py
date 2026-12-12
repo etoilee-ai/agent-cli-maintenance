@@ -55,6 +55,17 @@ with TemporaryDirectory(prefix="transfer probe ") as scratch, ThreadingHTTPServe
     assert b"Content-Length:" not in (root / "3/headers").read_bytes()
     assert (root / "3/status").read_text() == "0" and (root / "plain").read_bytes() == chunk * 3
     run([adapter, "-fsSL", url + "manifest", "-o", root / "manifest"], env=env, check=True)
+    # A managed curl can carry enterprise CA configuration for metadata.
+    managed = root / "managed [curl]"
+    managed.mkdir()
+    tool = managed / "curl"
+    tool.write_text('#!/bin/sh\nprintf "%s\\n" "$PATH" "$@"\nexit 17\n')
+    tool.chmod(0o700)
+    for prefix in ["", "/nonexistent:"]:
+        result = run([adapter, "-fsSL", url + "manifest"], text=True, capture_output=True,
+                     env={**env, "PATH": f"{prefix}{root}:{managed}:/usr/bin"}, timeout=5)
+        assert result.returncode == 17
+        assert result.stdout.splitlines() == [f"{prefix}{managed}:/usr/bin", "-fsSL", url + "manifest"]
     assert not (root / "4").exists()
     server.shutdown()
     print("Observed a slow transfer, failure and unknown-length fallback. Metadata excluded.")

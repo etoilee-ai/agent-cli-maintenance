@@ -40,7 +40,7 @@ async function consume() {
   }
   await run('install', 'codex', {
     timeouts: { installMs: 1_800_000, totalMs: 1_860_000 },
-    onProgress(event) { event.bootstrap_bytes?.toFixed(); },
+    onProgress(event) { event.bootstrap_bytes?.toFixed(); event.transfer?.received_bytes.toFixed(); event.transfer?.total_bytes?.toFixed(); },
   });
   // @ts-expect-error native install timeouts apply only to install
   await run('inspect', 'codex', { timeouts: { installMs: 30 } });

@@ -23,6 +23,10 @@ pub fn capabilities(target: Target<'_>) -> Capabilities {
         operations,
         interactive_login: false,
         native_timeouts: true,
+        payload_progress: target
+            .recipe
+            .and_then(|r| r.first_install)
+            .is_some_and(crate::first_install::observable),
     }
 }
 

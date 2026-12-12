@@ -10,6 +10,15 @@ use tokio::sync::watch;
 use crate::{Error, Install, Installation, Maintenance, ProgressEvent, Requirements, Target};
 
 pub(crate) mod commands;
+#[cfg(any(target_os = "macos", all(test, unix)))]
+mod transfer;
+
+pub(crate) fn observable(recipe: CliFirstInstall) -> bool {
+    cfg!(target_os = "macos")
+        && [crate::providers::CODEX, crate::providers::CLAUDE_CODE]
+            .iter()
+            .any(|t| t.recipe.and_then(|r| r.first_install) == Some(recipe))
+}
 
 const TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_SCRIPT: usize = 256 * 1024;
@@ -24,7 +33,9 @@ pub fn install(
     mut progress: impl FnMut(CliInstallPhase),
 ) -> Result<Install, Error> {
     install_with_progress(host, target, requirements, interruptible, |event| {
-        progress(event.phase)
+        if event.transfer.is_none() {
+            progress(event.phase)
+        }
     })
 }
 
@@ -62,7 +73,9 @@ impl Maintenance<'_> {
         mut progress: impl FnMut(CliInstallPhase),
     ) -> Result<Install, Error> {
         self.install_inner(target, requirements, shutdown, stopping, false, |event| {
-            progress(event.phase)
+            if event.transfer.is_none() {
+                progress(event.phase)
+            }
         })
     }
 
@@ -155,6 +168,7 @@ impl Maintenance<'_> {
         }
         progress(ProgressEvent {
             phase: CliInstallPhase::Verifying,
+            transfer: None,
             bootstrap_bytes: None,
         });
         control
@@ -200,6 +214,7 @@ async fn run(
     });
     progress(ProgressEvent {
         phase: CliInstallPhase::Downloading,
+        transfer: None,
         bootstrap_bytes: None,
     });
     command(
@@ -229,11 +244,21 @@ async fn install_verified(
     let length = verify_script(script, recipe.sha256)?;
     progress(ProgressEvent {
         phase: CliInstallPhase::Installing,
+        transfer: None,
         bootstrap_bytes: Some(length),
     });
+    let installer = commands::installer(host, recipe, script)?;
+    #[cfg(any(target_os = "macos", all(test, unix)))]
+    if observable(recipe)
+        && let Some(observer) = transfer::Observer::prepare(host)
+    {
+        return observer
+            .run(installer, shutdown, stopping, deadline, progress)
+            .await;
+    }
     command(
         host,
-        commands::installer(host, recipe, script)?,
+        installer,
         shutdown,
         stopping,
         deadline.saturating_duration_since(tokio::time::Instant::now()),

@@ -148,13 +148,17 @@ test('invalid native budgets fail before spawning', async () => {
   await assert.rejects(run('plan', 'codex', { timeouts: { totalMs: 500 } }), TypeError);
 });
 
-test('long installs pass budgets and report only verified bootstrap bytes', { skip: process.platform === 'win32' }, async t => {
+test('long installs pass budgets and separate verified bootstrap and measured transfer bytes', { skip: process.platform === 'win32' }, async t => {
   const options = fixture(t);
   const executable = join(options.env.HOME, 'transport');
   writeFileSync(executable, `#!/bin/sh
 [ "$*" = "install codex --cancel-stdin --install-timeout-ms 1800000 --total-timeout-ms 1860000" ] || exit 2
 echo '{"phase":"downloading"}' >&2
 echo '{"phase":"installing","bootstrap_bytes":123}' >&2
+echo '{"phase":"installing","transfer":{"id":1,"state":"active","received_bytes":9,"total_bytes":7}}' >&2
+echo '{"phase":"installing","transfer":{"id":1,"state":"active","received_bytes":4,"total_bytes":7}}' >&2
+echo '{"phase":"installing","transfer":{"id":1,"state":"failed","received_bytes":4}}' >&2
+echo '{"phase":"installing","transfer":{"id":2,"state":"completed","received_bytes":13}}' >&2
 echo '{"phase":"verifying"}' >&2
 echo '{"error":"shutdown","category":"cancellation","stage":"cleanup","reason":"unconfirmed","detail":"fixture"}'
 exit 1
@@ -164,7 +168,11 @@ exit 1
   const result = await run('install', 'codex', {
     executable, timeouts: { installMs: 1_800_000, totalMs: 1_860_000 }, onProgress: event => events.push(event),
   });
-  assert.deepEqual(events, [{ phase: 'downloading' }, { phase: 'installing', bootstrap_bytes: 123 }, { phase: 'verifying' }]);
+  assert.deepEqual(events, [{ phase: 'downloading' }, { phase: 'installing', bootstrap_bytes: 123 },
+    { phase: 'installing', transfer: { id: 1, state: 'active', received_bytes: 4, total_bytes: 7 } },
+    { phase: 'installing', transfer: { id: 1, state: 'failed', received_bytes: 4 } },
+    { phase: 'installing', transfer: { id: 2, state: 'completed', received_bytes: 13 } },
+    { phase: 'verifying' }]);
   assert.equal(result.error.reason, 'unconfirmed');
 });
 

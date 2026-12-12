@@ -1,0 +1,296 @@
+//! Sample only the current operation's private, bounded curl records.
+//! Paths, response headers and installer output never become progress fields.
+use super::*;
+use crate::{PayloadTransfer, TransferState};
+use std::{
+    fs,
+    io::Read,
+    os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
+};
+use tokio::time::Instant;
+
+pub(super) struct Observer {
+    root: tempfile::TempDir,
+    host: HostEnv,
+    id: u32,
+    last: Option<PayloadTransfer>,
+}
+
+impl Observer {
+    pub(super) fn prepare(host: &HostEnv) -> Option<Self> {
+        let root = tempfile::Builder::new()
+            .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .tempdir()
+            .ok()?;
+        root.path().to_str()?;
+        let host = crate::cli::with_search_dirs(host.clone(), &[root.path().into()]).ok()?;
+        let curl = root.path().join("curl");
+        fs::write(&curl, include_bytes!("curl-observer.sh")).ok()?;
+        fs::set_permissions(curl, std::os::unix::fs::PermissionsExt::from_mode(0o700)).ok()?;
+        Some(Self {
+            root,
+            host,
+            id: 1,
+            last: None,
+        })
+    }
+
+    pub(super) async fn run(
+        mut self,
+        installer: Installation,
+        shutdown: &Arc<Shutdown>,
+        mut stopping: watch::Receiver<bool>,
+        deadline: Instant,
+        progress: &mut impl FnMut(ProgressEvent<CliInstallPhase>),
+    ) -> Result<(), Error> {
+        let (stop, receiver) = watch::channel(*stopping.borrow());
+        let host = self.host.clone();
+        let work = command(
+            &host,
+            installer,
+            shutdown,
+            receiver,
+            deadline.saturating_duration_since(Instant::now()),
+        );
+        tokio::pin!(work);
+        let mut interval = tokio::time::interval(Duration::from_millis(100));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                biased;
+                _ = crate::operation::cancelled(&mut stopping) => {
+                    stop.send_replace(true);
+                    return work.await.map(|_| ());
+                }
+                result = &mut work => {
+                    if !matches!(result, Err(Error::Shutdown(_))) {
+                        self.sample(progress, true);
+                    }
+                    return result.map(|_| ());
+                }
+                _ = interval.tick() => {
+                    // Never drop a running command (including on callback unwind).
+                    if let Err(panic) = catch_unwind(AssertUnwindSafe(||self.sample(progress,false))) {
+                        stop.send_replace(true);
+                        let result = work.await;
+                        if matches!(result, Err(Error::Shutdown(crate::shutdown::ShutdownError::Unconfirmed))) {
+                            return result.map(|_| ());
+                        }
+                        resume_unwind(panic);
+                    }
+                }
+            }
+        }
+    }
+
+    fn sample(
+        &mut self,
+        progress: &mut impl FnMut(ProgressEvent<CliInstallPhase>),
+        finished: bool,
+    ) {
+        while self.id <= 16 {
+            let dir = self.root.path().join(self.id.to_string());
+            if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+                break;
+            }
+            let status = number(&dir.join("status"));
+            let state = match status {
+                Some(0) => TransferState::Completed,
+                Some(_) => TransferState::Failed,
+                None if finished => break,
+                None => TransferState::Active,
+            };
+            let bytes = if status.is_some() {
+                number(&dir.join("size"))
+            } else {
+                output_size(&dir)
+            };
+            if let Some(received_bytes) = bytes {
+                let total_bytes = read(&dir.join("headers"), 65536)
+                    .and_then(|data| content_length(&data))
+                    .filter(|&n| {
+                        n >= received_bytes
+                            && (state != TransferState::Completed || n == received_bytes)
+                    });
+                let transfer = PayloadTransfer {
+                    id: self.id,
+                    state,
+                    received_bytes,
+                    total_bytes,
+                };
+                if self.last != Some(transfer) {
+                    self.last = Some(transfer);
+                    progress(ProgressEvent {
+                        phase: CliInstallPhase::Installing,
+                        bootstrap_bytes: None,
+                        transfer: Some(transfer),
+                    });
+                }
+            }
+            if status.is_none() {
+                break;
+            }
+            self.id += 1;
+            self.last = None;
+        }
+    }
+}
+
+fn read(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut data = Vec::new();
+    file.take(limit + 1).read_to_end(&mut data).ok()?;
+    (data.len() as u64 <= limit).then_some(data)
+}
+
+fn number(path: &Path) -> Option<u64> {
+    let bytes = read(path, 20)?;
+    std::str::from_utf8(&bytes).ok()?.parse().ok()
+}
+
+fn output_size(dir: &Path) -> Option<u64> {
+    let name = read(&dir.join("path"), 4096)?;
+    let path = Path::new(std::ffi::OsStr::from_bytes(&name));
+    if !path.is_absolute() {
+        return None;
+    }
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => Some(meta.len()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(0),
+        _ => None,
+    }
+}
+
+fn content_length(data: &[u8]) -> Option<u64> {
+    let headers = std::str::from_utf8(data).ok()?.strip_suffix("\r\n\r\n")?;
+    let mut lines = headers.rsplit("\r\n\r\n").next()?.split("\r\n");
+    let mut status = lines.next()?.split_ascii_whitespace();
+    if !status.next()?.starts_with("HTTP/") || status.next()? != "200" {
+        return None;
+    }
+    let mut length = None;
+    for line in lines {
+        let (key, value) = line.split_once(':')?;
+        if key.trim() != key || key.eq_ignore_ascii_case("transfer-encoding") {
+            return None;
+        }
+        if key.eq_ignore_ascii_case("content-length") {
+            let value = value.trim();
+            if length.is_some() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            length = Some(value.parse().ok()?);
+        }
+    }
+    length.filter(|&n| n > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_complete_final_identity_length_is_usable() {
+        assert_eq!(content_length(b"HTTP/1.1 302 Found\r\nContent-Length: 4\r\n\r\nHTTP/2 200\r\ncontent-length: 38\r\n\r\n"),Some(38));
+        for input in [
+            "HTTP/2 200\r\nContent-Length: 12",
+            "HTTP/2 302\r\nContent-Length: 12\r\n\r\n",
+            "HTTP/2 200\r\nContent-Length: 12\r\nContent-Length: 11\r\n\r\n",
+            "HTTP/2 200\r\nContent-Length: 12\r\nTransfer-Encoding: chunked\r\n\r\n",
+        ] {
+            assert_eq!(content_length(input.as_bytes()), None);
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn cancellation_after_first_sample_reaps_the_installer() {
+        let (_home, host) = super::super::tests::host();
+        let observer = Observer::prepare(&host).unwrap();
+        let root = observer.root.path().to_owned();
+        let installer = commands::local(
+            Path::new("/bin/sh"),
+            &[
+                "-c",
+                r#"
+            dir="${PATH#*:}"
+            dir="${dir%%:*}/1"
+            mkdir "$dir"
+            printf %s "$HOME/file" > "$dir/path"
+            printf data > "$HOME/file"
+            sleep 30
+        "#,
+            ],
+        );
+        let (stop, stopping) = watch::channel(false);
+        let shutdown = Arc::default();
+        let mut active = false;
+        let result = observer
+            .run(
+                installer,
+                &shutdown,
+                stopping,
+                Instant::now() + Duration::from_secs(5),
+                &mut |event| {
+                    if event.transfer.unwrap().received_bytes == 4 {
+                        active = true;
+                        stop.send_replace(true);
+                    }
+                },
+            )
+            .await;
+        assert!(active);
+        assert!(matches!(
+            result,
+            Err(Error::Shutdown(crate::shutdown::ShutdownError::Stopping))
+        ));
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn attempts_never_share_lengths_or_stale_files() {
+        let (_home, host) = super::super::tests::host();
+        let mut observer = Observer::prepare(&host).unwrap();
+        let dir = observer.root.path().join("1");
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("artifact");
+        fs::write(dir.join("path"), file.as_os_str().as_bytes()).unwrap();
+        fs::write(
+            dir.join("headers"),
+            b"HTTP/2 200\r\nContent-Length: 9\r\n\r\n",
+        )
+        .unwrap();
+        fs::write(&file, b"abc").unwrap();
+        let mut observed = Vec::new();
+        let mut push =
+            |event: ProgressEvent<CliInstallPhase>| observed.push(event.transfer.unwrap());
+        observer.sample(&mut push, false);
+        observer.sample(&mut push, false);
+        fs::write(dir.join("size"), "3").unwrap();
+        fs::write(dir.join("status"), "18").unwrap();
+        let retry = observer.root.path().join("2");
+        fs::create_dir(&retry).unwrap();
+        fs::write(retry.join("size"), "15").unwrap();
+        fs::write(retry.join("status"), "0").unwrap();
+        observer.sample(&mut push, true);
+        assert_eq!(observed.len(), 3);
+        assert_eq!(observed[0].total_bytes, Some(9));
+        assert_eq!(observed[1].state, TransferState::Failed);
+        assert_eq!(
+            observed[2],
+            PayloadTransfer {
+                id: 2,
+                state: TransferState::Completed,
+                received_bytes: 15,
+                total_bytes: None
+            }
+        );
+    }
+}
