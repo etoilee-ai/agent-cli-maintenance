@@ -50,6 +50,35 @@
     }
   ],
   "$defs": {
+    "ApplicationMaintenance": {
+      "type": "string",
+      "enum": [
+        "parent_application"
+      ]
+    },
+    "ApplicationOwner": {
+      "type": "object",
+      "properties": {
+        "bundle_id": {
+          "type": "string"
+        },
+        "bundle_path": {
+          "type": "string"
+        },
+        "maintenance": {
+          "$ref": "#/$defs/ApplicationMaintenance"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "bundle_id",
+        "bundle_path",
+        "maintenance"
+      ]
+    },
     "Authentication": {
       "type": "object",
       "properties": {
@@ -70,6 +99,17 @@
           "items": {
             "type": "string"
           }
+        },
+        "application_owner": {
+          "description": "Verified application responsible for updating this copy, independent of search source.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApplicationOwner"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "launch": {
           "$ref": "#/$defs/LaunchInfo"
@@ -248,6 +288,17 @@
       "properties": {
         "action": {
           "$ref": "#/$defs/CliInstallAction"
+        },
+        "application_owner": {
+          "description": "Verified application responsible for updating this copy, independent of search source.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApplicationOwner"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "authentication": {
           "anyOf": [
@@ -1337,6 +1388,17 @@
     "UpdatePlan": {
       "type": "object",
       "properties": {
+        "application_owner": {
+          "description": "Verified application responsible for updating this copy, independent of search source.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApplicationOwner"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "args": {
           "type": "array",
           "items": {

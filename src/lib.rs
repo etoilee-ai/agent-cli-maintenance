@@ -10,6 +10,7 @@
 #[doc = include_str!("../README.md")]
 mod readme {}
 
+mod app_bundle;
 mod authentication;
 pub use authentication::{
     auth_status, auth_status_interruptible, auth_status_with_shutdown, login, login_interruptible,

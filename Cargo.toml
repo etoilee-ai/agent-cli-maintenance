@@ -37,6 +37,10 @@ nix = { version = "0.31.1", default-features = false, features = ["signal", "fs"
 winapi-util = "0.1.11"
 windows = { version = "0.62.2", features = ["Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_SystemServices"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+security-framework = { version = "3.7.0", default-features = false }
+
 
 [features]
 schema = ["agent-cli-contract/schema"]

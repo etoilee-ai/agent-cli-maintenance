@@ -61,6 +61,20 @@ The search covers supplied directories and PATH, normal fallback locations, pnpm
 - `probe.status` is `not_requested`, `unavailable` (see the launch problem), `ok` with `version`, or `failed` with a typed `error`. Version probes run sequentially. One per-copy timeout permits the next probe after cleanup. Cancellation, unconfirmed cleanup, a changed target or a total timeout stop the operation.
 - `requires_pin` is true for an existing explicit override or a Windows command script or nested native npm entry shadowed by a top-level executable. Keep the override for a pinned copy. Selecting a shadowed launcher requires an explicit manual pin. Never treat a missing native npm entry's leftover shim as a usable candidate.
 
+On macOS, Codex discovery also checks ChatGPT.app and Codex.app in the user and system
+Applications directories. It looks in `Contents/Resources` and `Contents/Resources/codex-cli/bin`
+as additional search paths (`path`). This leaves ordinary resolution, explicit overrides and
+the host's first choice unchanged. A missing nested CodexCLI payload makes the wrapper unusable.
+
+Candidates, `check` and `plan` may include `application_owner` with `name`, `bundle_id`,
+`bundle_path` and `maintenance: "parent_application"`. macOS validates the signed name,
+identifier, team and sealed resources offline. Both apps can use `com.openai.codex`.
+Offer to update the named application, then check the same launcher again. The legacy
+manual reason describes the lack of an independent updater. Entries inside app bundles
+(including aliases resolving into them) have no automatic update, key or suggested commands.
+Absent ownership gives no assurance of provenance. Do not infer it from a path, or automatically
+probe an unfamiliar executable. Lightweight `resolve` does not validate application signatures.
+
 For example, suppose the first copy fails and the host chooses a working second copy. Save its `search_dir` and `launch.executable` together. The search root can differ from the executable's parent on Windows. Prepend the saved root before the same original search inputs. Use the remembered launcher as an equality check for `resolve`, `check`, `login` and `plan`. Run login only on explicit request.
 
 ```sh

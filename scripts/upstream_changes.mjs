@@ -11,7 +11,7 @@ function affectsRuntime(paths) {
 }
 
 export function needsUpstream(paths) {
-  return affectsRuntime(paths) || paths.includes('tests/transfer_probe.py');
+  return affectsRuntime(paths) || paths.includes('tests/transfer_probe.py') || paths.includes('scripts/upstream_apps.py');
 }
 
 export function needsInstalledUpgrade(paths) {
