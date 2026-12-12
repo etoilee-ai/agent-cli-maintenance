@@ -138,7 +138,18 @@ jobs:
           name: rust-candidates
           path: target/package/*.crate
           if-no-files-found: error
+      - run: python3 -B scripts/test_swift_tools.py
       - run: node scripts/pack.mjs
+      - name: Package the same tested macOS helpers for Swift
+        run: |
+          version=$(node -p "require('./package.json').version")
+          python3 scripts/swift_tools.py pack swift-tools --version "$version" --revision "$(git rev-parse HEAD)"
+          (cd swift-tools && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: swift-tools
+          path: swift-tools/*
+          if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: npm-candidate
@@ -148,6 +159,10 @@ jobs:
         with:
           name: host-test
           path: |
+            scripts/swift_tools.py
+            examples/swift-app/Package.swift
+            examples/swift-app/build.sh
+            examples/swift-app/Sources/EmbeddedDemo/main.swift
             scripts/smoke.mjs
             scripts/process.mjs
             scripts/http.mjs
@@ -202,6 +217,19 @@ jobs:
           node --test tests/npm.test.mjs tests/release-tools.test.mjs tests/client.test.mjs
           $version = (Get-Content -Raw node_modules/@etoilee-ai/agent-cli-maintenance/package.json | ConvertFrom-Json).version
           node scripts/verify_release.mjs --npm-consumer . $version
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: runner.os == 'macOS' && matrix.node == '24'
+        with: { name: swift-tools, path: swift-tools }
+      - name: Verify the signed embedded Swift app and compare helpers
+        if: runner.os == 'macOS' && matrix.node == '24'
+        run: |
+          (cd swift-tools && shasum -a 256 -c SHA256SUMS)
+          digest=$(shasum -a 256 swift-tools/manifest.json | cut -d' ' -f1)
+          version=$(node -p "require('./node_modules/@etoilee-ai/agent-cli-maintenance/package.json').version")
+          tool=$(node --input-type=module -e "import { executablePath } from '@etoilee-ai/agent-cli-maintenance'; console.log(executablePath())")
+          case "$(uname -m)" in arm64) target=darwin-arm64 ;; x86_64) target=darwin-x64 ;; *) exit 1 ;; esac
+          tar -xOzf "swift-tools/agent-cli-maintenance-$target.tar.gz" agent-cli-maintenance | cmp - "$tool"
+          bash examples/swift-app/build.sh swift-tools "$version" "$GITHUB_SHA" "$digest" "$(uname -m)" "$RUNNER_TEMP/Swift Host.app"
       - name: Exercise the Swift host against the installed macOS executable
         if: runner.os == 'macOS' && matrix.node == '24'
         run: |
@@ -322,3 +350,26 @@ jobs:
           name: published-verification-${{ matrix.os }}
           path: release-verification-*.json
           if-no-files-found: error
+
+  publish-swift-tools:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: verify-published
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: { name: swift-tools, path: swift-tools }
+      - name: Attach verified macOS archives to the matching tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd swift-tools
+          sha256sum -c SHA256SUMS
+          jq -e --arg sha "$GITHUB_SHA" --arg tag "$GITHUB_REF_NAME" '.revision == $sha and ("v" + .version) == $tag' manifest.json
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" *.tar.gz manifest.json SHA256SUMS
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes *.tar.gz manifest.json SHA256SUMS
+          fi

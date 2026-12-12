@@ -49,6 +49,21 @@ For each supported OS and architecture pair, `verify-published`:
 
 The release is verified only after all three verification jobs succeed. Use the version's CHANGELOG.md section for its GitHub Release notes. If registry propagation or networking failed, retry only failed verification jobs; do not republish successful jobs. Published npm/crates.io versions are immutable. A real published-code defect needs a new patch version instead of replacing the old version or moving its tag.
 
+## Swift native releases
+
+The pack job takes the exact macOS helpers used for npm. The `swift-tools` artifact
+contains two thin tar.gz archives, `SHA256SUMS` and `manifest.json`. The manifest
+records the version, Git revision, protocol version and SHA-256 of each archive and
+executable. Both Mac CI jobs compare the helper to the npm installation, verify its
+version, build and sign a minimal app and exercise the bundled tool. A manual run
+with the default inputs rehearses this without publication.
+
+After registry verification, a tag-only job with repository contents write permission
+uploads these files to the matching GitHub release or creates one with generated notes.
+It never replaces existing assets. Inspect a partial upload before retrying. Use the
+[Swift app example](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/swift-app)
+to pin the manifest digest alongside the package revision.
+
 ## Track upstream compatibility
 
 `Upstream native compatibility` runs daily at 02:23 UTC (10:23 Asia/Shanghai), on relevant PR changes, and through `workflow_dispatch`. Each provider runs independently on macOS arm64, macOS x64 and Windows x64.
