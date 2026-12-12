@@ -1,29 +1,46 @@
 #!/bin/sh
 # Private to one reviewed bootstrap. Never parse terminal output or change the
 # installer's destination, retry policy, timeout, redirects or exit status.
+root=${0%/*}
+passthrough() {
+  # The installer may put /bin before the private directory. Remove only
+  # that directory, preserving the original order and literal path bytes.
+  paths=:$PATH:
+  while :; do
+    case "$paths" in
+      *:"$root":*) paths=${paths%%:"$root":*}:${paths#*:"$root":} ;;
+      *) break ;;
+    esac
+  done
+  [ "$paths" != ":$PATH:" ] || exec /usr/bin/curl "$@"
+  paths=${paths#:}
+  PATH=${paths%:}
+  export PATH
+  exec curl "$@"
+}
+
 case "$#:$1" in
   4:-fsSL)
     if [ "$2" = -o ]; then out=$3; url=$4
     elif [ "$3" = -o ]; then out=$4; url=$2
-    else exec /usr/bin/curl "$@"
+    else passthrough "$@"
     fi ;;
   8:-fsSL)
     [ "$2" = --connect-timeout ] && [ "$4" = --max-time ] && [ "$7" = -o ] ||
-      exec /usr/bin/curl "$@"
+      passthrough "$@"
     url=$6; out=$8 ;;
-  *) exec /usr/bin/curl "$@" ;;
+  *) passthrough "$@" ;;
 esac
-case "$out" in /*) ;; *) exec /usr/bin/curl "$@" ;; esac
+case "$out" in /*) ;; *) passthrough "$@" ;; esac
 case "${url##*/}" in
   codex-package-*-apple-darwin.tar.gz|codex-npm-darwin-*.tgz|claude|claude.zst) ;;
-  *) exec /usr/bin/curl "$@" ;;
+  *) passthrough "$@" ;;
 esac
 # Scripts use serial transfers. Publish only complete records by renaming them.
-root=${0%/*}
 n=1
 while [ -d "$root/$n" ] && [ "$n" -lt 16 ]; do n=$((n+1)); done
 dir=$root/$n
-/bin/mkdir "$dir" || exec /usr/bin/curl "$@"
+/bin/mkdir "$dir" || passthrough "$@"
 if [ ! -e "$out" ] && [ ! -L "$out" ]; then
   printf '%s' "$out" > "$dir/path.tmp" && /bin/mv "$dir/path.tmp" "$dir/path"
 fi

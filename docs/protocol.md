@@ -204,7 +204,7 @@ During updates, stderr carries newline-delimited `{"phase":"inspect"}`, `{"phase
 
 For a first install, `downloading` covers only the bootstrap script. After SHA-256 verification the event may be `{"phase":"installing","bootstrap_bytes":12345}`. This is the measured length of that script. The upstream installer owns the payload transfer and installation. Never infer a payload total, percentage or completion from the script length. An already installed CLI can go straight to `verifying`.
 
-On macOS, `capabilities.payload_progress` advertises optional observation of payloads downloaded by the reviewed Codex and Claude Code first installers. A private adapter delegates their supported file transfers to system curl with curlrc disabled. It keeps the original destination, time limits, fallback and integrity checks. It reads no terminal text. Windows, unrecognized requests and opaque steps remain indeterminate.
+On macOS, `capabilities.payload_progress` advertises optional observation of payloads downloaded by the reviewed Codex and Claude Code first installers. A private adapter delegates their supported file transfers to system curl with curlrc disabled. Requests outside those recognized downloads retain the installer’s original curl search order. The adapter keeps the original destination, time limits, fallback and integrity checks. It reads no terminal text. Windows, unrecognized requests and opaque steps remain indeterminate.
 
 ```json
 {"phase":"installing","transfer":{"id":1,"state":"active","received_bytes":4096,"total_bytes":8192}}
