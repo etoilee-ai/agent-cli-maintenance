@@ -2,7 +2,7 @@
 
 Run `agent-cli-maintenance --version` to read `{"name":"agent-cli-maintenance","version":"0.2.0","protocol_version":2}`. The package version changes with releases; protocol version 2 describes the shapes below. `--help` returns `usage` and the supported `agents` array. These metadata operations do not discover a provider or run an installer.
 
-For provider operations, use `agent-cli-maintenance OPERATION AGENT [OPTIONS]`. AGENT is `codex` or `claude-code`. Options use separate argument/value pairs. Only `--search-dir DIR` can repeat. Unknown options and incomplete pairs fail. Pass arguments as an array rather than constructing a shell command.
+For provider operations, use `agent-cli-maintenance OPERATION AGENT [OPTIONS]`. AGENT is `codex` or `claude-code`. The `--probe` switch takes no value. Other operation options use separate argument/value pairs. Only `--search-dir DIR` can repeat. Unknown options and incomplete pairs fail. Pass arguments as an array rather than constructing a shell command.
 
 Every normal return writes one JSON object and newline to stdout. Exit 0 means the requested operation succeeded; exit 1 means an error, a login that did not authenticate, or unmet version requirements. A signal or forced termination can prevent any response. Consumers must tolerate unknown object fields and must not parse human-readable `detail` text as a machine code. Changes to existing field meanings or removal of fields require a protocol version change.
 
@@ -12,6 +12,7 @@ Operations that run children also accept [native timeouts](#native-timeouts).
 
 | Operation | Options | Result |
 | --- | --- | --- |
+| `discover` | `--probe` | Ordered `candidates` array with launch facts, sources and version evidence. |
 | `capabilities` | None | Protocol version, provider, build OS and architecture, packaging and supported operations. |
 | `check` | `--remembered-launcher PATH`, `--minimum VERSION`, `--channel-version VERSION` | Combined facts for one selection. |
 | `resolve` | `--remembered-launcher PATH` | Launch facts and optional problem without executing the provider. |
@@ -46,6 +47,32 @@ Call `check codex --minimum 1.0.0` with your own requirements and optionally a r
 | `busy`, `manual_required`, `target_changed` or `shutdown` | Follow [structured recovery](#structured-errors-and-recovery). Discard a changed selection. Stop automatic retries on unconfirmed cleanup. |
 
 The check runs at most one version probe and one status probe. No installation, update or sign-in runs. The check does not return an update key or reserve a future launch.
+
+## Choosing among installations
+
+On first use, check for `discover` in `capabilities.operations`. Run `discover codex` for a filesystem inventory. It never runs the candidates. Pass `--probe` only when willing to execute version commands from these locations with the supplied environment. No authentication, network checks, updates or installs are requested. The library never changes the default selection based on a probe.
+
+The search covers supplied directories and PATH, normal fallback locations, pnpm and npm prefixes (including a bounded static user `.npmrc` prefix), and the provider's standalone launcher. See [candidate paths](rust.md#candidate-paths). An explicit override is exclusive even if invalid. An empty array means no candidates were found. A nonempty array can consist entirely of broken installations.
+
+- `launch` uses the same fields as `resolve`. Check `launch.problem` before using it.
+- `sources` explains where the launcher was found. Supplied search directories are part of `path`. Only a fresh plan can establish automatic update eligibility.
+- `aliases` lists other launchers grouped by resolved file, Node path, update method and pin requirement. Only the primary path's probe is reported. A failed probe does not suppress an alternative alias.
+- `probe.status` is `not_requested`, `unavailable` (see the launch problem), `ok` with `version`, or `failed` with a typed `error`. Version probes run sequentially. One per-copy timeout permits the next probe after cleanup. Cancellation, unconfirmed cleanup, a changed target or a total timeout stop the operation.
+- `requires_pin` is true for an existing explicit override or a Windows command script or nested native npm entry shadowed by a top-level executable. Keep the override for a pinned copy. Selecting a shadowed launcher requires an explicit manual pin. Never treat a missing native npm entry's leftover shim as a usable candidate.
+
+For example, suppose the first copy fails and the host chooses a working second copy. Save its `search_dir` and `launch.executable` together. The search root can differ from the executable's parent on Windows. Prepend the saved root before the same original search inputs. Use the remembered launcher as an equality check for `resolve`, `check`, `login` and `plan`. Run login only on explicit request.
+
+```sh
+tool=agent-cli-maintenance
+"$tool" discover codex --probe --probe-timeout-ms 5000 --total-timeout-ms 30000
+# Example values chosen by the host from a successful unpinned candidate.
+dir="$HOME/.local/bin"
+saved="$dir/codex"
+"$tool" check codex --search-dir "$dir" --remembered-launcher "$saved"
+"$tool" plan codex --search-dir "$dir" --remembered-launcher "$saved"
+```
+
+After reviewing and confirming that fresh automatic plan, pass the same search inputs and its `--expect-target KEY` to `update`. Bound verification refuses to run another launcher if the updater loses the selected copy. Repeat the guarded check afterwards. Never retry without the guard, persist the key, or automatically switch because a remembered launcher failed, disappeared or needs login.
 
 ## Reproducing a launch
 
@@ -134,7 +161,7 @@ Check `capabilities.native_timeouts` before using these optional protocol 2 flag
 
 | Flag | Node `timeouts` key | Applies to | Default |
 | --- | --- | --- | --- |
-| `--probe-timeout-ms` | `probeMs` | Each version probe in inspect, verify, check, install-plan, install and update | 3000, or 10000 for Windows .cmd and Windows stdin-controlled operations |
+| `--probe-timeout-ms` | `probeMs` | Each version probe in discover with --probe, inspect, verify, check, install-plan, install and update | 3000, or 10000 for Windows .cmd and Windows stdin-controlled operations |
 | `--authentication-timeout-ms` | `authenticationMs` | Status in auth-status, check, install and login | 10000 |
 | `--install-timeout-ms` | `installMs` | Bootstrap download and upstream installer together | 300000 |
 | `--update-timeout-ms` | `updateMs` | Update steps together | 180000 |
@@ -144,7 +171,7 @@ Check `capabilities.native_timeouts` before using these optional protocol 2 flag
 
 After consent, a slow connection might call for `agent-cli-maintenance install codex --install-timeout-ms 1800000 --total-timeout-ms 1860000`. This allows up to 30 minutes for the download and installer, with a 31-minute ceiling on cooperative work including verification. The native deadline now also controls curl in place of its separate 120-second cap. The upstream installer may impose its own limits.
 
-A total budget caps each remaining phase. Increasing it alone leaves phase limits unchanged. Synchronous callbacks must return cooperatively. Cleanup has an independent allowance even after timeout or cancellation. Wait for the final response, and handle `shutdown` with `reason: "unconfirmed"` before allowing conflicting work.
+Discovery accepts a total budget even without probes. The probe and cleanup flags require `--probe` for discovery. A total budget caps each remaining phase. Increasing it alone leaves phase limits unchanged. Synchronous callbacks must return cooperatively. Cleanup has an independent allowance even after timeout or cancellation. Wait for the final response, and handle `shutdown` with `reason: "unconfirmed"` before allowing conflicting work.
 
 ## Progress and cancellation
 

@@ -147,6 +147,18 @@ impl MaintenanceClient {
         })();
         result.map_err(|error: Error| error.at_stage(stage))
     }
+    /// Enumerate alternatives without changing selection. Only `probe` executes version commands.
+    pub fn discover(
+        &self,
+        target: Target<'_>,
+        options: &OperationOptions,
+        probe: bool,
+    ) -> Result<Discovery, Error> {
+        self.run(options, Stage::Discovery, |control| {
+            discovery::collect(&self.host, target, probe, false, control)
+        })
+    }
+
     /// Collect version, authentication and available actions against one selection.
     pub fn check(
         &self,

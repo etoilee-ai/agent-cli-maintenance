@@ -91,6 +91,7 @@ Run `agent-cli-maintenance --help` for commands or `--version` for the package a
 
 | Command | When to use it |
 | --- | --- |
+| [`discover`](docs/protocol.md#choosing-among-installations) | List candidate launchers and sources. Add `--probe` for per-copy version checks. |
 | `capabilities` | List operations supported by the adapter and build. |
 | `check` | Read launch, verification, authentication and maintenance facts together. |
 | `resolve` | Get launch paths, runtime requirements and typed problems without running the CLI. |

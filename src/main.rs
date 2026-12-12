@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = concat!(
     env!("CARGO_BIN_NAME"),
-    " <capabilities|check|resolve|inspect|plan|update|verify|install-plan|install|auth-status|login> <agent-id> [--minimum VERSION] [--channel-version VERSION] [--expect-target KEY] [--remembered-launcher PATH] [--search-dir DIR]... [--<probe|authentication|update|install|login|cleanup|total>-timeout-ms MS]..."
+    " <capabilities|discover|check|resolve|inspect|plan|update|verify|install-plan|install|auth-status|login> <agent-id> [--minimum VERSION] [--channel-version VERSION] [--expect-target KEY] [--remembered-launcher PATH] [--search-dir DIR]... [--probe] [--<probe|authentication|update|install|login|cleanup|total>-timeout-ms MS]..."
 );
 
 fn main() -> ExitCode {
@@ -68,10 +68,14 @@ fn run() -> Result<(Value, bool), Error> {
     let mut remembered = None;
     let mut budgets = None;
     let mut search_dirs = Vec::new();
-    for pair in options.chunks(2) {
-        let [option, value] = pair else {
-            return Err(usage());
-        };
+    let mut probe = false;
+    let mut options = options.iter();
+    while let Some(option) = options.next() {
+        if operation == "discover" && option == "--probe" && !probe {
+            probe = true;
+            continue;
+        }
+        let value = options.next().ok_or_else(usage)?;
         if let Some(phase) = option
             .strip_prefix("--")
             .and_then(|s| s.strip_suffix("-timeout-ms"))
@@ -85,6 +89,7 @@ fn run() -> Result<(Value, bool), Error> {
                 ("check" | "auth-status" | "login" | "install", "authentication") => {
                     &mut limits.authentication_ms
                 }
+                ("discover", "probe") => &mut limits.probe_ms,
                 ("install", "install") => &mut limits.install_ms,
                 ("update", "update") => &mut limits.update_ms,
                 ("login", "login") => &mut limits.login_ms,
@@ -132,6 +137,14 @@ fn run() -> Result<(Value, bool), Error> {
         }
         *slot = Some(Version::parse(value).map_err(|e| Error::Message(e.to_string()))?);
     }
+    if operation == "discover"
+        && !probe
+        && budgets
+            .as_ref()
+            .is_some_and(|limits| limits.probe_ms.is_some() || limits.cleanup_ms.is_some())
+    {
+        return Err(usage());
+    }
     let host = agent_cli_maintenance::host_env_from_process()
         .map_err(|e| Error::from(e).at_stage(agent_cli_maintenance::Stage::Environment))?;
     let host = agent_cli_maintenance::cli::with_search_dirs(host, &search_dirs)?;
@@ -140,7 +153,9 @@ fn run() -> Result<(Value, bool), Error> {
         "verify" => agent_cli_maintenance::Stage::Verify,
         "update" => agent_cli_maintenance::Stage::Update,
         "install" => agent_cli_maintenance::Stage::Install,
-        "check" | "resolve" | "plan" | "install-plan" => agent_cli_maintenance::Stage::Discovery,
+        "discover" | "check" | "resolve" | "plan" | "install-plan" => {
+            agent_cli_maintenance::Stage::Discovery
+        }
         "auth-status" => agent_cli_maintenance::Stage::Authentication,
         "login" => agent_cli_maintenance::Stage::Login,
         _ => agent_cli_maintenance::Stage::Request,
@@ -176,10 +191,17 @@ fn run() -> Result<(Value, bool), Error> {
             operation,
             &options,
             remembered,
+            probe,
         )
         .map_err(|error| error.at_stage(stage));
     }
     let execute = || match operation.as_str() {
+        "discover" => Ok((
+            encode(&agent_cli_maintenance::discover_interruptible(
+                &host, target, probe,
+            )?)?,
+            true,
+        )),
         "check" => Ok((
             encode(&agent_cli_maintenance::check_interruptible(
                 &host,
@@ -279,8 +301,10 @@ fn client_run(
     operation: &str,
     options: &agent_cli_maintenance::OperationOptions,
     remembered: Option<&std::path::Path>,
+    probe: bool,
 ) -> Result<(Value, bool), Error> {
     match operation {
+        "discover" => Ok((encode(&client.discover(target, options, probe)?)?, true)),
         "check" => Ok((encode(&client.check(target, options, remembered)?)?, true)),
         "resolve" => Ok((encode(&client.resolve(target, options, remembered)?)?, true)),
         "inspect" => Ok((encode(&(client.inspect(target, options)?))?, true)),

@@ -115,9 +115,12 @@ fn native_npm_entry(directory: &Path, cli: &AgentCli) -> Option<PathBuf> {
     let entry = Path::new(entry);
     if entry.is_absolute()
         || entry.extension()? != "exe"
-        || entry
-            .components()
-            .any(|part| part == std::path::Component::ParentDir)
+        || entry.components().any(|part| {
+            !matches!(
+                part,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        })
     {
         return None;
     }

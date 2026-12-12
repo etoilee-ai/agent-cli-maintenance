@@ -18,6 +18,16 @@ struct Launch: Codable {
   let path_prepend: [String]
   let node: String?
 }
+struct Discovery: Decodable {
+  struct Candidate: Decodable {
+    struct Probe: Decodable { let status: String }
+    let launch: Launch
+    let search_dir: String?
+    let requires_pin: Bool
+    let probe: Probe
+  }
+  let candidates: [Candidate]
+}
 struct Check: Codable {
   let launch: Launch
   let verification: Verification?
@@ -54,17 +64,22 @@ func demo() throws -> Never {
     let agent = args.popFirst(), !agent.hasPrefix("-")
   else { throw Failure(error: "usage") }
   var update = false
+  var firstWorking = false
+  var search = [String]()
   var requirements = [String]()
   var remembered = [String]()
   while let argument = args.popFirst() {
     switch argument {
     case "--update" where !update: update = true
-    case "--minimum", "--remembered-launcher":
+    case "--first-working" where !firstWorking: firstWorking = true
+    case "--minimum", "--remembered-launcher", "--search-dir":
       guard let value = args.popFirst(), !value.hasPrefix("-") else {
         throw Failure(error: "usage")
       }
       if argument == "--minimum" {
         requirements += [argument, value]
+      } else if argument == "--search-dir" {
+        search += [argument, value]
       } else {
         remembered += [argument, value]
       }
@@ -89,7 +104,24 @@ func demo() throws -> Never {
   let supported = try client.run(Capabilities.self, ["capabilities", agent]).value.operations
   let needed = update ? ["check", "plan", "update"] : ["check"]
   guard needed.allSatisfy(supported.contains) else { throw Failure(error: "unsupported") }
-  let check = ["check", agent] + requirements
+  if firstWorking {
+    // First use only. Never let a saved selection fall through to a new copy.
+    guard remembered.isEmpty else { throw Failure(error: "usage") }
+    guard supported.contains("discover") else { throw Failure(error: "unsupported") }
+    let inventory = try client.run(
+      Discovery.self, ["discover", agent, "--probe", "--total-timeout-ms", "30000"] + search)
+    guard let choice = inventory.value.candidates.first(where: {
+      $0.probe.status == "ok" && (!$0.requires_pin || $0.search_dir == nil)
+    }), let path = choice.launch.executable else {
+      reportNative(inventory.json, code: 1)
+    }
+    if let directory = choice.search_dir {
+      search = ["--search-dir", directory] + search
+      show("Restore with --search-dir \(directory.debugDescription) --remembered-launcher \(path.debugDescription)")
+    }
+    remembered = ["--remembered-launcher", path]
+  }
+  let check = ["check", agent] + requirements + search
   let initial = try client.run(Check.self, check + remembered)
   let status = initial.value
   guard update else { reportNative(initial.json, code: 0) }
@@ -98,7 +130,7 @@ func demo() throws -> Never {
   else { reportNative(initial.json, code: 1) }
 
   let guardArgs = ["--remembered-launcher", launcher]
-  let plan = try client.run(Plan.self, ["plan", agent] + guardArgs).value
+  let plan = try client.run(Plan.self, ["plan", agent] + search + guardArgs).value
   guard plan.executable == launcher, plan.plan.automatic,
     let key = plan.target_key, !key.isEmpty
   else { throw Failure(error: "manual_required") }
@@ -107,7 +139,7 @@ func demo() throws -> Never {
   )
   guard readLine() == "yes" else { reportNative(initial.json, code: 0) }
   let result = try client.run(
-    Update.self, ["update", agent, "--expect-target", key] + requirements)
+    Update.self, ["update", agent, "--expect-target", key] + requirements + search)
   guard result.value.after.installation.executable == launcher else {
     throw Failure(error: "target_changed")
   }

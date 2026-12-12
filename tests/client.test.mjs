@@ -167,3 +167,38 @@ exit 1
   assert.deepEqual(events, [{ phase: 'downloading' }, { phase: 'installing', bootstrap_bytes: 123 }, { phase: 'verifying' }]);
   assert.equal(result.error.reason, 'unconfirmed');
 });
+
+test('discover keeps pins exclusive and probes versions only on request', { skip }, async t => {
+  const options = fixture(t);
+  const inventory = await run('discover', 'codex', options);
+  assert.equal(inventory.kind, 'response');
+  assert.equal(inventory.value.candidates.length, 1);
+  const [pinned] = inventory.value.candidates;
+  assert.equal(pinned.launch.executable, options.env.AGENT_CLI_CODEX_PATH);
+  assert.deepEqual(pinned.sources, ['override']);
+  assert.equal(pinned.requires_pin, true);
+  assert.equal(pinned.probe.status, 'not_requested');
+  const checked = await run('discover', 'codex', { ...options, probe: true, timeouts: { totalMs: 15000 } });
+  assert.deepEqual(checked.value.candidates[0].probe, { status: 'ok', version: '0.1.0' });
+  options.env.AGENT_CLI_CODEX_PATH = join(options.env.HOME, 'missing');
+  const missing = await run('discover', 'codex', { ...options, probe: true });
+  assert.equal(missing.value.candidates[0].launch.problem, 'invalid_override');
+  assert.equal(missing.value.candidates[0].probe.status, 'unavailable');
+});
+
+test('discover distinguishes per-copy timeout from total timeout', { skip }, async t => {
+  const options = { ...fixture(t, '#!/bin/sh\nexec /bin/sleep 30\n'), probe: true };
+  const result = await run('discover', 'codex', { ...options, timeouts: { probeMs: 100 } });
+  assert.equal(result.value.candidates[0].probe.error.kind, 'version_timeout');
+  const timeout = await run('discover', 'codex', { ...options, timeouts: { totalMs: 100 } });
+  assert.equal(timeout.error.error, 'timed_out');
+  const cancelled = await run('discover', 'codex', { ...options, timeoutMs: 100 });
+  assert.equal(cancelled.error.error, 'shutdown');
+});
+
+test('version probing requires explicit discover options', async () => {
+  for (const options of [{probe: 'true'}, {timeouts: {probeMs: 10}}, {rememberedLauncher: process.execPath}]) {
+    await assert.rejects(run('discover', 'codex', options), TypeError);
+  }
+  await assert.rejects(run('check', 'codex', {probe: true}), TypeError);
+});

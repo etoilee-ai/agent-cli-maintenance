@@ -91,6 +91,7 @@ if (result.kind === 'error') {
 
 | 命令 | 用途 |
 | --- | --- |
+| [`discover`](docs/protocol.md#choosing-among-installations) | 列出候选启动器和来源。添加 `--probe` 逐个检查版本。 |
 | `capabilities` | 查看当前平台和适配器支持的操作。 |
 | `check` | 一次读取启动信息、版本要求、认证状态和可用的维护操作。 |
 | `resolve` | 不运行 CLI，查看启动路径、运行时依赖和结构化的问题原因。 |

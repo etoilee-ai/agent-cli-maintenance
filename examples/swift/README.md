@@ -15,6 +15,17 @@ tool="$PWD/node_modules/@etoilee-ai/agent-cli-maintenance/native/darwin-arm64/ag
 
 The first call is read-only. The second asks for `yes` before updating. The version is an example of caller policy. To use a source checkout, run `cargo build --locked` and set `tool="$PWD/target/debug/agent-cli-maintenance"`. The example requires protocol 2 with `capabilities` and `check`. The original 0.3.0 executable lacks these extensions. Treat a missing capability or incompatible protocol as a reason to replace the bundled tool.
 
+## Multiple installations
+
+On first use only, pass `--first-working` to opt into probing all discovered installations. The demo chooses the first reproducible launcher with a successful version probe and reports the search directory and launcher on stderr. It returns the inventory with exit 1 if none is usable. It never changes an existing pin. Save the chosen directory and executable in the host. On later launches supply both instead of `--first-working`.
+
+```sh
+/tmp/maintenance-demo "$tool" codex --first-working
+/tmp/maintenance-demo "$tool" codex --search-dir "$HOME/.local/bin" --remembered-launcher "$HOME/.local/bin/codex" --update
+```
+
+The second line uses example paths. The demo forwards the search order through planning, the confirmed bound update and reinspection. A missing saved launcher stops the operation.
+
 ## Embed
 
 1. At build time copy the matching native file into the app bundle, preserving its executable bit. Use a trusted absolute URL from the bundle. The app owns signing, entitlements and distribution.
