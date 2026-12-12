@@ -144,22 +144,16 @@ with tempfile.TemporaryDirectory() as directory:
         out, err = child.communicate(input="yes\n", timeout=15)
         assert child.returncode == 1 and json.loads(out)["error"] == "target_changed", (out, err)
         assert not (home / "unapproved").exists()
+        (release / "fixture").unlink()
         shutil.copy2(fixture, release / "fixture")
 
     # The command succeeded but moved its own release. Never credit the new copy.
-    (release / "fixture").write_text("""#!/bin/sh
-if [ "$2" = "status" ]; then
-  echo '{"loggedIn":false}'
-  exit 1
-fi
-/bin/mv "$0" "$0.previous"
-/bin/cp "$HOME/provider" "$0"
-echo ok > "$HOME/authorized"
-""")
-    changed, _ = invoke(*login, answer="yes\n", code=1)
-    assert changed["error"] == "target_changed" and (home / "authorized").exists()
+    shutil.copy2(fixture, replacement)
+    env["MAINTENANCE_FIXTURE_MODE"] = "move-release"
+    changed, log = invoke(*login, answer="yes\n", code=1)
+    assert changed.get("error") == "target_changed", (changed, log, replacement.exists())
+    assert (home / "authorized").exists() and not replacement.exists()
     (home / "authorized").unlink()
-    shutil.copy2(fixture, release / "fixture")
 
     for reason in ["stopping", "timeout"]:
         # The previous update also used this fixture and its readiness marker.
@@ -192,7 +186,7 @@ echo ok > "$HOME/authorized"
     for mode in ["login-fails", "no-credentials"]:
         env["MAINTENANCE_FIXTURE_MODE"] = mode
         status, log = invoke(*login, answer="yes\n", code=1)
-        assert status == {"authentication": "required"} and "Verifying" in log
+        assert status == {"authentication": "required"} and "Verifying" in log, (status, log)
     env["MAINTENANCE_FIXTURE_MODE"] = "login-environment"
     status, log = invoke(*login, answer="yes\n")
     assert (home / "env-ok").exists()

@@ -105,11 +105,13 @@ struct LoginCommand: Decodable {
       Thread.sleep(forTimeInterval: 0.025)
     }
 
-    if failure != nil && kill(-pid, SIGTERM) == 0 {
+    if failure != nil && killpg(pid, SIGTERM) == 0 {
       Thread.sleep(forTimeInterval: 0.25)
     }
     // Also stop helpers that outlive a normal exit. Never signal a reaped group.
-    if kill(-pid, SIGKILL) != 0 && errno != ESRCH { failure = unconfirmed }
+    // macOS may deny a signal transiently during teardown. Like the Rust
+    // supervisor, require both a reaped leader and an absent group below.
+    _ = killpg(pid, SIGKILL)
     let cleanup = DispatchTime.now() + .seconds(5)
     var reaped = false
     repeat {
@@ -118,7 +120,7 @@ struct LoginCommand: Decodable {
         if result < 0 && errno != EINTR { throw unconfirmed }
         reaped = result == pid
       }
-      if reaped && kill(-pid, 0) != 0 && errno == ESRCH {
+      if reaped && killpg(pid, 0) != 0 && errno == ESRCH {
         if let failure { throw failure }
         return
       }

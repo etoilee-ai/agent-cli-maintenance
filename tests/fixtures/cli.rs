@@ -110,6 +110,12 @@ fn main() {
         if mode == "hold-login" {
             hold(&home);
         }
+        if mode == "move-release" {
+            let program = env::current_exe().unwrap();
+            fs::rename(program.with_file_name("replacement"), program).unwrap();
+            fs::write(home.join("authorized"), "ready").unwrap();
+            return;
+        }
         let mut log = fs::OpenOptions::new()
             .create(true)
             .append(true)
