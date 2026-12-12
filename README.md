@@ -83,6 +83,19 @@ if (result.kind === 'error') {
 
 The [typed client](docs/node.md) handles progress, output validation and cooperative cancellation. For updates, keep the plan's `target_key` and supply it as `expectedTarget` after confirmation. Keep the same environment and version requirements. The package has no runtime npm dependencies or install scripts.
 
+### Swift Package Manager
+
+Add this repository as a package dependency and link the `AgentCLIMaintenance` library product (Swift 6, macOS 13+). Pin the revision alongside the corresponding trusted native tool. Bundle that tool separately for the host architecture. The library uses Foundation and system APIs and needs no Rust or Node runtime.
+
+```swift
+import AgentCLIMaintenance
+
+let client = MaintenanceClient(executable: bundledTool)
+let capabilities = try await client.capabilities(.codex)
+```
+
+The client checks protocol v2 and decodes extensible wire values. Run `swift test` to test the transport and `node scripts/generate-swift.mjs` after changing the generated protocol schema.
+
 ## Native executable and JSON protocol
 
 Desktop apps can copy the matching executable from `native/darwin-arm64/`, `native/darwin-x64/` or `native/win32-x64/` in the npm package into their resources at build time. Preserve the Unix executable bit. The npm root export provides `executablePath()` for direct process integration.

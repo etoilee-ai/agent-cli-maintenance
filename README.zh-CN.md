@@ -83,6 +83,19 @@ if (result.kind === 'error') {
 
 [带类型定义的客户端](docs/node.md) 支持进度通知、输出校验和协作式取消。更新时，请保留计划返回的 `target_key`，在用户确认后通过 `expectedTarget` 传入。规划和执行应使用相同的环境与版本要求。此包没有运行时 npm 依赖，也没有安装脚本。
 
+### Swift Package Manager
+
+在 Swift 6、macOS 13 或更高版本中，将本仓库作为 SwiftPM 依赖，链接 `AgentCLIMaintenance`。建议锁定与随应用打包的原生工具对应的提交。客户端仅依赖 Foundation 和系统 API。
+
+```swift
+import AgentCLIMaintenance
+
+let client = MaintenanceClient(executable: bundledTool)
+let capabilities = try await client.capabilities(.codex)
+```
+
+客户端检查协议版本 2，并保留未知枚举值。使用 `swift test` 验证通信层。更新协议模型后，执行 `node scripts/generate-swift.mjs` 同步生成 Swift 类型。
+
 ## 原生可执行文件与 JSON 协议
 
 构建桌面应用时，可从 npm 包的 `native/darwin-arm64/`、`native/darwin-x64/` 或 `native/win32-x64/` 目录把对应的可执行文件复制到应用资源目录。在 Unix 上请保留执行权限。需要直接启动进程时，可调用 npm 包根入口导出的 `executablePath()` 获取路径。
