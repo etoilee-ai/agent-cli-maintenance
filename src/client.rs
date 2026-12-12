@@ -147,6 +147,25 @@ impl MaintenanceClient {
         })();
         result.map_err(|error: Error| error.at_stage(stage))
     }
+    /// Collect version, authentication and available actions against one selection.
+    pub fn check(
+        &self,
+        target: Target<'_>,
+        options: &OperationOptions,
+        remembered: Option<&std::path::Path>,
+    ) -> Result<Check, Error> {
+        self.run(options, Stage::Discovery, |control| {
+            check::collect(
+                &self.host,
+                target,
+                &options.requirements,
+                remembered,
+                false,
+                control,
+            )
+        })
+    }
+
     /// Resolve launch facts without executing a provider or reading a shell profile.
     pub fn resolve(
         &self,

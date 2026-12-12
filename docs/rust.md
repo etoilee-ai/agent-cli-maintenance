@@ -165,6 +165,10 @@ For low-level APIs, inspect `Error::TargetChanged`, `Error::Busy`, `Error::Manua
 
 `HostEnv.vars` stores `OsString` keys and values so unrelated native environment entries survive unchanged. Use `.into()` when inserting strings, `var` for text values, and `var_os` for paths or native values. Do not convert the whole environment with lossy Unicode conversion. `Installation` has optional `method` execution metadata; set it when constructing an installation directly, or use `None` to retain command-derived metadata. Public result types live in `agent-cli-contract` and remain re-exported from this crate. `Error::response()` supplies transport diagnostics; `Error::root()` accesses the underlying variant of a contextual error.
 
+## Read desktop status
+
+Use `agent_cli_maintenance::capabilities(target)` for build support. Use `client.check(target, &options, Some(&saved))?` for [combined facts](protocol.md#a-read-only-desktop-check) on an existing launcher or pass `None` on first use. Check `action` and `authentication` independently.
+
 ## Resolve a launch
 
 Use `agent_cli_maintenance::cli::with_search_dirs(host, &dirs)?` to prepend absolute search directories to a host snapshot before constructing the client. Call `client.resolve(target, &options, None)?` and check `problem` before using [the launch information](protocol.md#reproducing-a-launch).

@@ -3,7 +3,27 @@ export type Authentication = {
   "authentication": CliAuthentication;
 };
 
+export type Capabilities = {
+  "arch": string;
+  "bundled": boolean;
+  "interactive_login": boolean;
+  "operations": Array<Operation>;
+  "os": string;
+  "protocol_version": number;
+  "provider": string;
+};
+
 export type ChannelStatus = "unknown" | "current" | "behind" | "ahead";
+
+export type Check = {
+  "action": CliInstallAction;
+  "authentication": (CliAuthentication | null);
+  "can_update": boolean;
+  "launch": LaunchInfo;
+  "manual_reason": (CliUpdateReason | null);
+  "probe": (CliProbeError | null);
+  "verification": (Verification | null);
+};
 
 export type CliAuthentication = "authenticated" | "required" | "unknown";
 
@@ -115,7 +135,7 @@ export type LauncherChange = {
 
 export type LauncherChangeReason = "missing" | "mismatch";
 
-export type Operation = "resolve" | "inspect" | "plan" | "update" | "verify" | "install-plan" | "install" | "auth-status" | "login";
+export type Operation = "capabilities" | "check" | "resolve" | "inspect" | "plan" | "update" | "verify" | "install-plan" | "install" | "auth-status" | "login";
 
 export type Phase = "inspect" | "update" | "verify";
 

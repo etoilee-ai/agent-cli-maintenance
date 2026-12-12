@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = concat!(
     env!("CARGO_BIN_NAME"),
-    " <resolve|inspect|plan|update|verify|install-plan|install|auth-status|login> <agent-id> [--minimum VERSION] [--channel-version VERSION] [--expect-target KEY] [--remembered-launcher PATH] [--search-dir DIR]..."
+    " <capabilities|check|resolve|inspect|plan|update|verify|install-plan|install|auth-status|login> <agent-id> [--minimum VERSION] [--channel-version VERSION] [--expect-target KEY] [--remembered-launcher PATH] [--search-dir DIR]..."
 );
 
 fn main() -> ExitCode {
@@ -55,6 +55,14 @@ fn run() -> Result<(Value, bool), Error> {
     let [operation, agent, options @ ..] = &args[..] else {
         return Err(usage());
     };
+    let target = agent_cli_maintenance::providers::get(agent)
+        .ok_or_else(|| Error::Message(format!("unknown adapter: {agent}")))?;
+    if operation == "capabilities" {
+        if !options.is_empty() {
+            return Err(usage());
+        }
+        return Ok((encode(&agent_cli_maintenance::capabilities(target))?, true));
+    }
     let mut requirements = Requirements::default();
     let mut expected = None;
     let mut remembered = None;
@@ -67,7 +75,7 @@ fn run() -> Result<(Value, bool), Error> {
             search_dirs.push(std::path::PathBuf::from(value));
             continue;
         }
-        if matches!(operation.as_str(), "resolve" | "plan" | "login")
+        if matches!(operation.as_str(), "check" | "resolve" | "plan" | "login")
             && option == "--remembered-launcher"
         {
             let path = std::path::Path::new(value);
@@ -83,10 +91,10 @@ fn run() -> Result<(Value, bool), Error> {
             continue;
         }
         let slot = match (operation.as_str(), option.as_str()) {
-            ("verify" | "update" | "install" | "install-plan", "--minimum") => {
+            ("check" | "verify" | "update" | "install" | "install-plan", "--minimum") => {
                 &mut requirements.minimum
             }
-            ("verify" | "update" | "install" | "install-plan", "--channel-version") => {
+            ("check" | "verify" | "update" | "install" | "install-plan", "--channel-version") => {
                 &mut requirements.channel_version
             }
             _ => return Err(usage()),
@@ -99,14 +107,12 @@ fn run() -> Result<(Value, bool), Error> {
     let host = agent_cli_maintenance::host_env_from_process()
         .map_err(|e| Error::from(e).at_stage(agent_cli_maintenance::Stage::Environment))?;
     let host = agent_cli_maintenance::cli::with_search_dirs(host, &search_dirs)?;
-    let target = agent_cli_maintenance::providers::get(agent)
-        .ok_or_else(|| Error::Message(format!("unknown adapter: {agent}")))?;
     let stage = match operation.as_str() {
         "inspect" => agent_cli_maintenance::Stage::Inspect,
         "verify" => agent_cli_maintenance::Stage::Verify,
         "update" => agent_cli_maintenance::Stage::Update,
         "install" => agent_cli_maintenance::Stage::Install,
-        "resolve" | "plan" | "install-plan" => agent_cli_maintenance::Stage::Discovery,
+        "check" | "resolve" | "plan" | "install-plan" => agent_cli_maintenance::Stage::Discovery,
         "auth-status" => agent_cli_maintenance::Stage::Authentication,
         "login" => agent_cli_maintenance::Stage::Login,
         _ => agent_cli_maintenance::Stage::Request,
@@ -145,6 +151,15 @@ fn run() -> Result<(Value, bool), Error> {
         .map_err(|error| error.at_stage(stage));
     }
     (|| match operation.as_str() {
+        "check" => Ok((
+            encode(&agent_cli_maintenance::check_interruptible(
+                &host,
+                target,
+                &requirements,
+                remembered,
+            )?)?,
+            true,
+        )),
         "auth-status" | "login" => {
             let status = if operation == "login" {
                 agent_cli_maintenance::login_interruptible_for(&host, target, remembered)?
@@ -224,6 +239,7 @@ fn client_run(
     remembered: Option<&std::path::Path>,
 ) -> Result<(Value, bool), Error> {
     match operation {
+        "check" => Ok((encode(&client.check(target, options, remembered)?)?, true)),
         "resolve" => Ok((encode(&client.resolve(target, options, remembered)?)?, true)),
         "inspect" => Ok((encode(&(client.inspect(target, options)?))?, true)),
         "plan" => Ok((

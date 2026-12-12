@@ -777,3 +777,37 @@ fn an_env_node_launcher_uses_its_neighbor_for_both_inspection_and_authentication
         agent_cli_maintenance::CliAuthentication::Authenticated
     ));
 }
+
+#[test]
+fn check_rejects_replacement_during_auth_after_a_single_version_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let cli = home.join("codex");
+    fs::write(
+        &cli,
+        r#"#!/bin/sh
+case "$*" in
+    --version) echo v >> "$HOME/reads"; echo codex-cli 1.0.0 ;;
+    "login status") /bin/mv "$HOME/next" "$HOME/codex"; echo 'Logged in' ;;
+    *) exit 98 ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::copy(&cli, home.join("next")).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_agent-cli-maintenance"))
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", home)
+        .args(["check", "codex", "--remembered-launcher"])
+        .arg(&cli)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["error"], "target_changed");
+    assert!(result.get("verification").is_none());
+    assert_eq!(fs::read_to_string(home.join("reads")).unwrap(), "v\n");
+}
