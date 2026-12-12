@@ -1,0 +1,110 @@
+# Agent CLI Maintenance
+
+[English](README.md) · **简体中文**
+
+**更新应用实际调用的那一份 Codex CLI 或 Claude Code。** 先查明可执行文件的路径和版本，再查看更新计划。更新完成后，复查应用下次启动时会用到的文件和版本。
+
+[crates.io](https://crates.io/crates/agent-cli-maintenance) · [npm](https://www.npmjs.com/package/@etoilee-ai/agent-cli-maintenance) · [桌面示例](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/desktop) · [发布版本](https://github.com/etoilee-ai/agent-cli-maintenance/releases) · [MIT 许可证](LICENSE)
+
+**支持平台**为搭载 Apple 芯片的 Mac 和 Windows x64。嵌入 Rust 库需要 Rust 1.97 或更高版本，使用 npm 客户端需要 Node.js 20 或更高版本。也可以把提供 JSON 接口的原生可执行文件随应用分发，用户无需安装 Node.js。
+
+![桌面示例检查模拟的 Claude Code 安装，设置最低版本，确认更新并复查同一路径](https://raw.githubusercontent.com/etoilee-ai/agent-cli-maintenance/main/media/desktop-update.gif)
+
+*[桌面示例](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/desktop) 使用模拟 CLI。示例检测到当前版本为 2.1.89，将最低版本设为 2.1.90，等用户确认后执行更新并验证结果。*
+
+## 为什么要先确认应用调用的是哪一份 CLI
+
+同一台电脑上可能既有独立安装的 CLI，也有通过 npm 安装的版本。即使 npm 报告升级成功，桌面应用仍可能启动独立安装的旧版本。
+
+1. 在应用启动 CLI 的环境中**检查实际选中的可执行文件**。
+2. 为这份安装**生成更新计划**，向用户展示拟执行的操作或手动更新说明。
+3. 等待用户在应用中**确认更新**。Rust 的计划对象会在执行前重新核对目标。如果目标已变，请展示新计划，让用户重新确认。
+4. 更新后**验证路径和版本**。最低版本和发布渠道的目标版本均由应用按需指定。
+
+应用决定何时安装、更新或登录，负责征得用户同意、处理会话冲突以及失败后的恢复。库负责报告进度、响应取消请求，并跟踪自己启动的子进程是否已退出。
+
+## 平台与安装方式
+
+| 平台 | Codex CLI | Claude Code |
+| --- | --- | --- |
+| macOS arm64 | 官方独立版安装与更新、npm、Homebrew | 官方原生版安装与更新（stable/latest）、指定前缀下的 npm 安装、两种 Homebrew Cask |
+| Windows x64 | 官方独立版安装与更新、npm | 官方原生版安装与更新（stable/latest）、npm、按用户安装的官方 WinGet 包 |
+
+首次安装使用官方独立版或原生版安装程序。表中其余方式适用于已有安装。通过 WinGet 为所有用户安装的版本需要手动更新。使用自定义路径、无法识别安装来源或需要提升权限时，库也可能返回手动更新计划。
+
+npm 包只包含上表中两种系统与架构组合的可执行文件，不包含 Intel Mac、Windows arm64 或 Linux 版本。npm 会分别检查操作系统和 CPU 架构，因此即使安装成功，当前组合也可能不受支持。遇到这种情况，`executablePath()` 会抛出异常。
+
+## 先试一次只读检查
+
+在受支持的平台上，如果已有 Node.js 20 或更高版本，并且已安装相应的 CLI，可以任选一条命令运行。`npx` 会下载维护工具包。检查只会调用目标 CLI 查询版本，不会安装或更新它，也不会启动登录流程。
+
+```sh
+npx @etoilee-ai/agent-cli-maintenance inspect codex
+npx @etoilee-ai/agent-cli-maintenance inspect claude-code
+```
+
+返回的 JSON 包含可执行文件路径、解析后的实际路径和版本。可用 `AGENT_CLI_CODEX_PATH` 或 `AGENT_CLI_CLAUDE_PATH` 指定要使用的副本。如果找不到 CLI，可使用 `install-plan` 预览安装计划。
+
+### Rust
+
+```sh
+cargo add agent-cli-maintenance
+```
+
+```rust no_run
+use agent_cli_maintenance::{MaintenanceClient, OperationOptions, providers};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = MaintenanceClient::from_process()?;
+    let cli = client.inspect(providers::CODEX, &OperationOptions::default())?;
+    println!("{} at {}", cli.version, cli.executable.display());
+    Ok(())
+}
+```
+
+这个示例采用同步调用。在 Tokio 中，请用 `client.spawn` 执行阻塞操作。通过 `prepare_update` 创建一次性计划，在等待用户确认期间保留它。通过 `with_shutdown` 让客户端和宿主共用关闭机制，退出时调用 `shutdown(deadline)` 取消任务并等待清理完成。详见 [Rust 接入指南](docs/rust.md)。Cargo 会自动引入间接依赖 [agent-cli-contract](https://crates.io/crates/agent-cli-contract)。
+
+### Node.js 和 TypeScript
+
+```sh
+npm install @etoilee-ai/agent-cli-maintenance
+```
+
+```js
+import { run } from '@etoilee-ai/agent-cli-maintenance/client';
+
+const result = await run('inspect', 'codex');
+if (result.kind === 'error') {
+  console.error(result.error);
+} else {
+  console.log(result.value.version, result.value.executable);
+}
+```
+
+[带类型定义的客户端](docs/node.md) 支持进度通知、输出校验和协作式取消。更新时，请保留计划返回的 `target_key`，在用户确认后通过 `expectedTarget` 传入。规划和执行应使用相同的环境与版本要求。此包没有运行时 npm 依赖，也没有安装脚本。
+
+## 原生可执行文件与 JSON 协议
+
+构建桌面应用时，可从 npm 包的 `native/darwin-arm64/` 或 `native/win32-x64/` 目录把对应的可执行文件复制到应用资源目录。在 Unix 上请保留执行权限。需要直接启动进程时，可调用 npm 包根入口导出的 `executablePath()` 获取路径。
+
+运行 `agent-cli-maintenance --help` 查看命令，使用 `--version` 查看软件包和协议版本。每次调用向标准输出写入一个 JSON 结果，向标准错误输出写入进度事件。即使退出码非零，也请读取标准输出，获取结构化错误或未满足的版本要求。
+
+| 命令 | 用途 |
+| --- | --- |
+| `inspect` | 查看选中的路径、解析后的实际路径、更新方式和版本。 |
+| `plan` / `update` | 预览更新计划。用户授权后，通过 `--expect-target KEY` 将更新绑定到已确认的目标。 |
+| `verify` | 使用原始环境重新查找并验证 CLI。可按需传入 `--minimum VERSION` 和 `--channel-version VERSION`。 |
+| `install-plan` / `install` | 预览首次安装计划，收到明确安装请求后，使用相同的版本要求执行安装。 |
+| `auth-status` / `login` | 查询登录状态，或显式启动官方登录流程。 |
+
+在命令后加上 `codex` 或 `claude-code`。交互式登录请使用终端，以便查看服务商提供的备用登录链接。嵌入式宿主只能收到认证结果。如果需要粘贴验证码，或浏览器未能打开，请取消当前操作，改用服务商提供的终端登录命令，再运行 `auth-status` 复查。
+
+库会在查询版本前后核对目标身份，包括能识别的 npm 包所指向的实际文件。其他应用仍可能在验证后修改文件，因此请在启动时再次解析 CLI 路径。详见 [JSON 协议](docs/protocol.md)和[进程管理与清理指南](docs/design.md)。
+
+## 示例与验证
+
+- [运行 Rust、Node.js 和桌面示例](docs/examples.md)，体验进度通知、取消与失败恢复。
+- [发布 CI](https://github.com/etoilee-ai/agent-cli-maintenance/actions/workflows/release.yml) 在两个平台上执行测试，并用独立调用方验证已发布的软件包。
+- [每日兼容性检查](https://github.com/etoilee-ai/agent-cli-maintenance/actions/workflows/upstream-compatibility.yml) 在临时环境中实际执行两种 CLI 的首次安装和原生版升级，无需登录凭据。
+
+[贡献指南](CONTRIBUTING.md) · [安全政策](SECURITY.md) · [更新日志](CHANGELOG.md) · [发布与验证指南](docs/releasing.md)
