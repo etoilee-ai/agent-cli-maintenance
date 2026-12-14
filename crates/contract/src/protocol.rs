@@ -20,6 +20,8 @@ pub struct DesktopEntry {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ClaudeDesktop {
     pub layout: ClaudeLayout,
+    /// Separate from the closed protocol 2 DesktopPublisher field.
+    pub publisher: Option<ClaudePublisher>,
     /// From Info.plist. Only a successful version probe measures the running CLI.
     pub declared_version: Version,
 }
@@ -45,6 +47,12 @@ pub enum DesktopEntryKind {
 #[serde(rename_all = "snake_case")]
 pub enum DesktopPublisher {
     Openai,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ClaudePublisher {
     Anthropic,
 }
 

@@ -32,7 +32,7 @@ pub(crate) fn collect(
     let mut candidates: Vec<Candidate> = Vec::new();
     let paths = cli::checked_paths(host, target, &|| control.check())?;
     #[cfg(target_os = "macos")]
-    if !probe && target.cli == crate::providers::CODEX.cli {
+    if !probe && crate::app_bundle::codex(target) {
         return codex_inventory(host, target, paths, control);
     }
     for path in paths {
@@ -52,9 +52,7 @@ pub(crate) fn collect(
         #[cfg(target_os = "macos")]
         let evidence = {
             confirm()?;
-            let facts = if target.cli == crate::providers::CODEX.cli
-                || target.cli == crate::providers::CLAUDE_CODE.cli
-            {
+            let facts = if crate::app_bundle::supports(target) {
                 verifier.inventory_evidence(host, target, &executable, snapshot.as_ref())
             } else {
                 crate::app_bundle::Evidence::default()
@@ -89,7 +87,7 @@ pub(crate) fn collect(
         confirm()?;
         candidates.push(Candidate {
             #[cfg(target_os = "macos")]
-            codex_entrypoints: if target.cli == crate::providers::CODEX.cli {
+            codex_entrypoints: if crate::app_bundle::codex(target) {
                 crate::app_bundle::entries(&launch, &evidence, &result)
             } else {
                 None

@@ -1,8 +1,8 @@
 //! Only inspect the two known Desktop download layouts. Sessions and VMs are private.
 use super::{Evidence, Verifier};
 use crate::{
-    ApplicationMaintenance, ClaudeDesktop, ClaudeLayout, DesktopEntry, DesktopEntryKind,
-    DesktopPublisher, HostEnv,
+    ApplicationMaintenance, ClaudeDesktop, ClaudeLayout, ClaudePublisher, DesktopEntry,
+    DesktopEntryKind, HostEnv,
 };
 use core_foundation::{
     base::{CFType, TCFType},
@@ -103,6 +103,7 @@ fn metadata(root: &Path, cli: &Path) -> Option<ClaudeDesktop> {
     let declared_version = declared_version(&directory.join("claude.app/Contents/Info.plist"))?;
     Some(ClaudeDesktop {
         layout,
+        publisher: None,
         declared_version,
     })
 }
@@ -144,7 +145,7 @@ pub(super) fn directories(host: &HostEnv, check: Check<'_>) -> Result<Vec<PathBu
 
 // Check both spellings before grouping aliases. A case-insensitive volume can expose
 // the same directory under multiple spellings. Compare filesystem identity there.
-pub(super) fn managed(host: &HostEnv, path: &Path) -> bool {
+pub(crate) fn managed(host: &HostEnv, path: &Path) -> bool {
     let root = host.home.join(ROOT);
     [FIXED, DOWNLOADS]
         .iter()
@@ -196,11 +197,11 @@ fn evaluate(
         maintenance: None,
         claude_desktop: read_info(),
     };
-    if desktop.claude_desktop.is_some()
+    if let Some(slot) = desktop.claude_desktop.as_mut()
         && verify(real, "Q6L2SF6YDW", ID)
-        && read_info() == desktop.claude_desktop
+        && read_info().as_ref() == Some(slot)
     {
-        desktop.publisher = Some(DesktopPublisher::Anthropic);
+        slot.publisher = Some(ClaudePublisher::Anthropic);
         desktop.maintenance = Some(ApplicationMaintenance::ParentApplication);
     }
     Evidence {
@@ -265,8 +266,15 @@ mod tests {
             );
             true
         });
+        assert!(!result.rejected());
+        let json = serde_json::to_value(&result.desktop).unwrap();
+        assert!(json["publisher"].is_null());
+        assert_eq!(json["claude_desktop"]["publisher"], "anthropic");
         let entry = result.desktop.unwrap();
-        assert_eq!(entry.publisher, Some(DesktopPublisher::Anthropic));
+        assert_eq!(
+            entry.claude_desktop.unwrap().publisher,
+            Some(ClaudePublisher::Anthropic)
+        );
         assert_eq!(
             entry.maintenance,
             Some(ApplicationMaintenance::ParentApplication)
@@ -331,6 +339,38 @@ mod tests {
         assert!(directories(&host, &|| Ok(())).unwrap().is_empty());
         assert!(super::super::blocked_link(&host, &alias));
         assert!(!super::super::blocked_link(&host, &standalone));
+    }
+
+    #[test]
+    fn custom_adapter_and_invalid_slots_still_require_managed_verification() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut host = HostEnv {
+            home: dir.path().canonicalize().unwrap(),
+            ..Default::default()
+        };
+        let root = host.home.join(ROOT);
+        let cli = fixture(&root, "claude-code-fixed/a", "2.1.1", ID);
+        let mut target = crate::providers::CLAUDE_CODE;
+        target.cli.override_variable = "CUSTOM_CLAUDE";
+        assert!(
+            crate::cli::candidate_paths(&host, target)
+                .iter()
+                .any(|p| p.executable == cli)
+        );
+        let invalid = root.join("claude-code-fixed/a/claude");
+        fs::copy(&cli, &invalid).unwrap();
+        let alias = host.home.join("claude");
+        symlink(&invalid, &alias).unwrap();
+        for path in [cli, invalid, alias] {
+            host.vars
+                .insert(target.cli.override_variable.into(), path.into());
+            assert!(crate::inspect(&host, target).is_err());
+            let plan = crate::plan_update(&host, target);
+            assert!(plan.desktop.is_some());
+            assert!(plan.installation.plan.commands.is_empty());
+            assert!(plan.target_key.is_none());
+        }
+        assert!(!host.home.join("ran").exists());
     }
 
     #[test]

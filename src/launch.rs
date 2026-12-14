@@ -201,7 +201,7 @@ pub(crate) fn resolve(
         return Ok(facts);
     }
     #[cfg(target_os = "macos")]
-    if target.cli == crate::providers::CODEX.cli
+    if crate::app_bundle::codex(target)
         && let Some(inner) = facts
             .resolved
             .as_deref()

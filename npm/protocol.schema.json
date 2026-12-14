@@ -396,10 +396,22 @@
         },
         "layout": {
           "$ref": "#/$defs/ClaudeLayout"
+        },
+        "publisher": {
+          "description": "Separate from the closed protocol 2 DesktopPublisher field.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClaudePublisher"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "layout",
+        "publisher",
         "declared_version"
       ]
     },
@@ -408,6 +420,12 @@
       "enum": [
         "fixed",
         "download"
+      ]
+    },
+    "ClaudePublisher": {
+      "type": "string",
+      "enum": [
+        "anthropic"
       ]
     },
     "CliAuthentication": {
@@ -811,8 +829,7 @@
     "DesktopPublisher": {
       "type": "string",
       "enum": [
-        "openai",
-        "anthropic"
+        "openai"
       ]
     },
     "Discovery": {

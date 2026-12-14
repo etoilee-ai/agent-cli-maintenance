@@ -12,14 +12,27 @@ pub(crate) struct Evidence {
 
 impl Evidence {
     pub fn rejected(&self) -> bool {
-        self.desktop
-            .as_ref()
-            .is_some_and(|entry| entry.publisher.is_none())
+        self.desktop.as_ref().is_some_and(|entry| {
+            entry.publisher.is_none()
+                && entry
+                    .claude_desktop
+                    .as_ref()
+                    .is_none_or(|slot| slot.publisher.is_none())
+        })
     }
 }
 
 #[cfg(target_os = "macos")]
 mod claude;
+
+#[cfg(target_os = "macos")]
+pub(crate) use claude::managed;
+
+#[cfg(target_os = "macos")]
+pub(crate) fn supports_claude(target: Target<'_>) -> bool {
+    let provider = crate::providers::CLAUDE_CODE;
+    target.cli.program == provider.cli.program || target.name == provider.name
+}
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -35,8 +48,8 @@ mod mac {
     const PAYLOAD: &str = "Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
     const ID: &str = "com.openai.codex";
 
-    pub(super) fn codex(target: Target<'_>) -> bool {
-        target.cli == providers::CODEX.cli
+    pub(crate) fn codex(target: Target<'_>) -> bool {
+        target.cli.program == providers::CODEX.cli.program
     }
 
     pub(crate) fn directories(
@@ -44,7 +57,7 @@ mod mac {
         target: Target<'_>,
         check: &dyn Fn() -> Result<(), crate::Error>,
     ) -> Result<Vec<PathBuf>, crate::Error> {
-        if target.cli == providers::CLAUDE_CODE.cli {
+        if supports_claude(target) {
             return claude::directories(host, check);
         }
         let mut dirs = Vec::new();
@@ -331,7 +344,12 @@ mod mac {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use mac::{blocked_link, directories, entries, inside, payload};
+pub(crate) use mac::{blocked_link, codex, directories, entries, inside, payload};
+
+#[cfg(target_os = "macos")]
+pub(crate) fn supports(target: Target<'_>) -> bool {
+    codex(target) || supports_claude(target)
+}
 
 // Request-local only. Never retain this across operations or share between clients.
 #[derive(Default)]
@@ -508,7 +526,7 @@ impl Verifier {
         identity: &crate::identity::FileIdentity,
         payloads: &[(std::path::PathBuf, Option<crate::identity::FileIdentity>)],
     ) -> Result<Evidence, crate::Error> {
-        if !mac::codex(target) && target.cli != crate::providers::CLAUDE_CODE.cli {
+        if !supports(target) {
             return Ok(Evidence::default());
         }
         let inner = payload(&identity.0)
@@ -531,7 +549,7 @@ impl Verifier {
 impl Verifier {
     pub fn evidence(&mut self, host: &HostEnv, target: Target<'_>, path: &Path) -> Evidence {
         #[cfg(target_os = "macos")]
-        if mac::codex(target) || target.cli == crate::providers::CLAUDE_CODE.cli {
+        if supports(target) {
             return self.inventory_evidence(host, target, path, Snapshot::read(path).as_ref());
         }
         let _ = (host, target, path);
