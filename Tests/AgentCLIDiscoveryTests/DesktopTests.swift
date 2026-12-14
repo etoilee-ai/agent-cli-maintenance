@@ -88,6 +88,11 @@ private struct Fixture {
 @Test func verificationBindsOnlyTheSelectedFile() async throws {
     let f = try Fixture()
     defer { try? files.removeItem(at: f.home) }
+    let bundle = f.claude.appendingPathComponent("claude-code-fixed/a/claude.app")
+    #expect(DesktopDiscovery.version(bundle) == "2.1.1")
+    #expect(FileIdentity(bundle.appendingPathComponent("Contents/MacOS/claude")) != nil)
+    let linked = f.claude.appendingPathComponent("claude-code-fixed/linked")
+    try files.createSymbolicLink(at: linked, withDestinationURL: bundle.deletingLastPathComponent())
     let slots = try await f.discovery.discover(.claudeCode)
     #expect(slots.map(\.declaredVersion) == ["2.1.1", "2.1.10", "2.1.9"])
     let selected = try #require(slots.first)

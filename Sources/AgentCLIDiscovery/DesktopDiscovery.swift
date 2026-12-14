@@ -103,14 +103,19 @@ public struct DesktopDiscovery: Sendable {
     private func directories(_ parent: URL) throws -> [URL] {
         try Task.checkCancellation()
         guard parent.resolvingSymlinksInPath().path == parent.path else { return [] }
-        let dirs = try? FileManager.default.contentsOfDirectory(at: parent,
-            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-        return (dirs ?? []).filter {
-            guard !$0.lastPathComponent.hasPrefix("."),
-                  let info = try? $0.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-            else { return false }
-            return info.isDirectory == true && info.isSymbolicLink == false
+        // Keep the supplied root spelling (including Darwin's /var alias).
+        // A missing URL resource key is not a reliable test for a symlink.
+        let names = try? FileManager.default.contentsOfDirectory(atPath: parent.path)
+        var result: [URL] = []
+        for name in names ?? [] where !name.hasPrefix(".") {
+            try Task.checkCancellation()
+            let child = parent.appendingPathComponent(name, isDirectory: true)
+            var info = stat()
+            guard lstat(child.path, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR)
+            else { continue }
+            result.append(child)
         }
+        return result
     }
 
     static func version(_ bundle: URL) -> String? {
