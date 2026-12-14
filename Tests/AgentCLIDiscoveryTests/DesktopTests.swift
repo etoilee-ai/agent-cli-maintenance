@@ -93,6 +93,9 @@ private struct Fixture {
     #expect(FileIdentity(bundle.appendingPathComponent("Contents/MacOS/claude")) != nil)
     let linked = f.claude.appendingPathComponent("claude-code-fixed/linked")
     try files.createSymbolicLink(at: linked, withDestinationURL: bundle.deletingLastPathComponent())
+    // Verify enumeration directly before later file identity checks can hide a followed link.
+    let directories = try f.discovery.slotDirectories(linked.deletingLastPathComponent())
+    #expect(directories.map(\.lastPathComponent).sorted() == ["a", "bad"])
     let slots = try await f.discovery.discover(.claudeCode)
     #expect(slots.map(\.declaredVersion) == ["2.1.1", "2.1.10", "2.1.9"])
     let selected = try #require(slots.first)

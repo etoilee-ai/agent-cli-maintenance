@@ -75,8 +75,8 @@ public struct DesktopDiscovery: Sendable {
         let root = base.appendingPathComponent("Library/Application Support/Claude")
         var result: [Candidate] = []
         for (layout, group) in [(Layout.fixed, "claude-code-fixed"), (.download, "claude-code")] {
-            let children = try directories(root.appendingPathComponent(group))
-            let slots = layout == .fixed ? children : try children.flatMap(directories)
+            let children = try slotDirectories(root.appendingPathComponent(group))
+            let slots = layout == .fixed ? children : try children.flatMap(slotDirectories)
             var candidates: [Candidate] = []
             for slot in slots {
                 try Task.checkCancellation()
@@ -100,7 +100,7 @@ public struct DesktopDiscovery: Sendable {
         return result
     }
 
-    private func directories(_ parent: URL) throws -> [URL] {
+    func slotDirectories(_ parent: URL) throws -> [URL] {
         try Task.checkCancellation()
         guard parent.resolvingSymlinksInPath().path == parent.path else { return [] }
         // Keep the supplied root spelling (including Darwin's /var alias).
