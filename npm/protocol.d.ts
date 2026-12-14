@@ -64,6 +64,13 @@ export type Check = {
   "verification": (Verification | null);
 };
 
+export type ClaudeDesktop = {
+  "declared_version": SemVer;
+  "layout": ClaudeLayout;
+};
+
+export type ClaudeLayout = "fixed" | "download";
+
 export type CliAuthentication = "authenticated" | "required" | "unknown";
 
 export type CliInstallAction = "install" | "ready" | "update" | "repair" | "unsupported" | "busy";
@@ -130,6 +137,7 @@ export type CommandRequest = {
 };
 
 export type DesktopEntry = {
+  "claude_desktop"?: (ClaudeDesktop | null);
   "kind": DesktopEntryKind;
   "maintenance": (ApplicationMaintenance | null);
   "publisher": (DesktopPublisher | null);
@@ -137,7 +145,7 @@ export type DesktopEntry = {
 
 export type DesktopEntryKind = "native" | "wrapper";
 
-export type DesktopPublisher = "openai";
+export type DesktopPublisher = "openai" | "anthropic";
 
 export type Discovery = {
   "candidates": Array<Candidate>;

@@ -43,7 +43,7 @@ pub fn plan(host: &HostEnv, target: Target<'_>) -> Installation {
     if found
         .executable
         .as_deref()
-        .is_some_and(|p| crate::app_bundle::inside(p) || crate::app_bundle::blocked_link(p))
+        .is_some_and(|p| crate::app_bundle::inside(p) || crate::app_bundle::blocked_link(host, p))
         || selected_path
             .as_ref()
             .is_some_and(|(_, real)| crate::app_bundle::inside(real))

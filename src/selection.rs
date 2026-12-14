@@ -38,6 +38,7 @@ impl Selection {
         #[cfg(target_os = "macos")]
         {
             let evidence = verifier.verify_selected(
+                host,
                 target,
                 &selected.launcher,
                 &selected.identity,
