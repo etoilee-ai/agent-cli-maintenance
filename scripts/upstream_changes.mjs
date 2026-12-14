@@ -11,7 +11,9 @@ function affectsRuntime(paths) {
 }
 
 export function needsUpstream(paths) {
-  return affectsRuntime(paths) || paths.includes('tests/transfer_probe.py') || paths.includes('scripts/upstream_apps.py');
+  return affectsRuntime(paths) || paths.includes('tests/transfer_probe.py') || paths.includes('scripts/upstream_apps.py')
+    || paths.some(path => path === 'Package.swift' || path.startsWith('Sources/AgentCLIDiscovery/')
+      || path.startsWith('Tests/AgentCLIDiscoveryTests/'));
 }
 
 export function needsInstalledUpgrade(paths) {

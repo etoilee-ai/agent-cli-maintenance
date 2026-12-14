@@ -76,3 +76,43 @@ node --test tests/demo.test.mjs
 The same acceptance suite runs both executable examples on macOS and Windows. It compiles the shared Rust fake provider and uses temporary homes with isolated environments. It covers default inspection, caller requirements, a target-bound update and progress, manual decisions, installation of an already-present CLI, explicit login, failure without retries, caller-requested recovery, cancellation, process-tree exit and update-lock release. Unix also tests SIGTERM. No provider network requests or credentials are used. The npm packaging check includes the Node example and this guide.
 
 Real first-install downloads are covered by the separate upstream compatibility workflow, not simulated by these fixture tests. Before releasing a host integration, manually exercise both providers in a disposable account on each supported OS: inspect, review an install plan, explicitly install, check/login, update, cancel and close the host. Verify how your application's environment, permissions and bundled binary path affect selection. The repository examples cannot validate a particular desktop application's lifecycle or packaging.
+
+## Swift desktop inventory
+
+The experimental SwiftPM product `AgentCLIDiscovery` requires Swift 6 and macOS 13 or later.
+Linking only that product requires no helper binary. Inventory and verification run off
+the calling actor and never launch any CLI. The prototype covers the two OpenAI desktop
+layouts and Claude Desktop's fixed and downloaded slots with numeric x.y.z versions.
+
+```swift
+import AgentCLIDiscovery
+
+func firstNative() async throws -> DesktopDiscovery.Verified? {
+    let discovery = DesktopDiscovery()
+    for candidate in try await discovery.discover(.codex) {
+        if let evidence = try await DesktopDiscovery.verifyNative(candidate) {
+            return evidence
+        }
+    }
+    return nil
+}
+```
+
+Use `.claudeCode` for Claude. Inventory contains untrusted path and version hints.
+The host chooses the order, fallback and whether to remember a candidate.
+Verification accepts native entries only. Wrapper links are layout information.
+Missing, non-executable and redirected entries can be omitted from this narrow view.
+A valid CLI signature alone does not prove the outer application's ownership.
+A verified Claude slot identifies the maintenance channel even when the desktop app is absent.
+
+By default each call verifies the publisher. To reuse a successful native check, pass
+`reusing: evidence` for the same unchanged path. The verifier still checks the outer
+application seal or slot metadata. Discard the evidence on replacement. File identity
+checks are snapshots and cannot enforce a future launch. Use OS launch constraints in
+the host. A signature cannot establish version output, login or task readiness.
+
+Use `AgentCLIMaintenance` for full PATH discovery, alias handling, independent probes
+and guarded operations. The macOS `desktopDiscoveryComparison` test compares both views
+on the same disposable fixtures. Its timings include different work. The SDK also
+checks its helper, scans other roots and verifies publishers. The benchmark has no
+pass/fail timing budget. The real app check measures signed native and outer verification separately.

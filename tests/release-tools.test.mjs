@@ -26,7 +26,11 @@ test('real-provider gates keep core coverage and exclude ordinary demo, docs and
     assert.equal(needsUpstream(['README.md', path]), true, path);
     assert.equal(needsInstalledUpgrade([path]), true, path);
   }
-  assert.equal(needsUpstream(['scripts/upstream_apps.py']), true);
+  for (const path of ['scripts/upstream_apps.py', 'Package.swift', 'Sources/AgentCLIDiscovery/Verification.swift',
+    'Tests/AgentCLIDiscoveryTests/DesktopTests.swift']) {
+    assert.equal(needsUpstream([path]), true, path);
+    assert.equal(needsInstalledUpgrade([path]), false, path);
+  }
   assert.equal(needsUpstream(['tests/transfer_probe.py']), true);
   assert.equal(needsInstalledUpgrade(['tests/transfer_probe.py']), false);
   const demoOnly = ['README.md', 'docs/protocol.md', 'docs/examples.md', 'SECURITY.md', 'examples/maintenance.rs',

@@ -85,6 +85,9 @@ if (result.kind === 'error') {
 
 ### Swift Package Manager
 
+只需发现桌面应用内置 CLI 的 macOS 应用可以试用独立的
+[`AgentCLIDiscovery` 产品](docs/examples.md#swift-desktop-inventory)。它只调用系统 API，无需打包维护工具。请锁定包含此实验模块的提交。
+
 [Swift 应用示例](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/swift-app) 演示如何锁定发布产物、校验目标架构并签名内置工具。
 
 在 Swift 6、macOS 13 或更高版本中，将本仓库作为 SwiftPM 依赖，链接 `AgentCLIMaintenance`。建议锁定与随应用打包的原生工具对应的提交。客户端仅依赖 Foundation 和系统 API。

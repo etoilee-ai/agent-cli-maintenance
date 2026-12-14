@@ -209,6 +209,8 @@ jobs:
             tests/swift_demo.py
             Package.swift
             Sources/AgentCLIMaintenance/*.swift
+            Sources/AgentCLIDiscovery/*.swift
+            Tests/AgentCLIDiscoveryTests/*.swift
             Tests/AgentCLIMaintenanceTests/*.swift
             examples/swift/*.swift
             examples/swift/README.md
@@ -246,7 +248,7 @@ jobs:
           tar -xOzf "swift-tools/agent-cli-maintenance-$target.tar.gz" agent-cli-maintenance | cmp - "$tool"
           bash examples/swift-app/build.sh swift-tools "$version" "$GITHUB_SHA" "$digest" "$(uname -m)" "$RUNNER_TEMP/Swift Host.app"
           MAINTENANCE_EMBEDDED_TOOL="$RUNNER_TEMP/Swift Host.app/Contents/Helpers/agent-cli-maintenance" \
-            swift test -c release --filter embeddedToolResolution -Xswiftc -warnings-as-errors
+            swift test -c release --filter 'embeddedToolResolution|desktopDiscoveryComparison' -Xswiftc -warnings-as-errors
 
   installed-host:
     needs: [pack, pack-rust, changes]

@@ -1,0 +1,90 @@
+import Foundation
+#if canImport(Security)
+import Security
+import Darwin
+#else
+import Glibc
+#endif
+
+struct FileIdentity: Equatable, Sendable {
+    let device: dev_t
+    let inode: ino_t
+    let changed: Int
+    let nanos: Int
+
+    init?(_ url: URL) {
+        var info = stat()
+        guard url.isFileURL, url.resolvingSymlinksInPath().path == url.path,
+              lstat(url.path, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              access(url.path, X_OK) == 0 else { return nil }
+        device = info.st_dev
+        inode = info.st_ino
+        #if canImport(Darwin)
+        changed = info.st_ctimespec.tv_sec
+        nanos = info.st_ctimespec.tv_nsec
+        #else
+        changed = info.st_ctim.tv_sec
+        nanos = info.st_ctim.tv_nsec
+        #endif
+    }
+}
+
+extension DesktopDiscovery {
+    /// Evidence at verification time. Recheck at use and apply OS launch constraints in the host.
+    public struct Verified: Sendable {
+        public let executable: URL
+        public let teamIdentifier: String
+        public let signingIdentifier: String
+        public let managedBy: Application?
+        let identity: FileIdentity
+        public var isCurrent: Bool { FileIdentity(executable) == identity }
+    }
+
+    /// Only the requested native executable is validated. Wrapper scripts are inventory only.
+    public static func verifyNative(_ candidate: Candidate, reusing previous: Verified? = nil) async throws -> Verified? {
+        try await background { verify(candidate, reusing: previous, signed: validateSignature) }
+    }
+
+    static func verify(_ candidate: Candidate, reusing previous: Verified? = nil,
+                       signed: (URL, String) -> Bool) -> Verified? {
+        let path = candidate.executable
+        guard candidate.layout != .wrapper, let before = FileIdentity(path) else { return nil }
+        let claude = candidate.application == .claude
+        let team = claude ? "Q6L2SF6YDW" : "2DC432GLL2"
+        let identifier = claude ? "com.anthropic.claude-code" : "codex"
+        let developer = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists"
+            + " and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+            + " and certificate leaf[subject.OU] = \"\(team)\""
+        // Reuse is explicit, scoped to a previously returned snapshot. Never reuse an outer seal.
+        let unchanged = previous?.executable == path && previous?.identity == before
+            && previous?.teamIdentifier == team && previous?.signingIdentifier == identifier
+        guard unchanged || signed(path, developer + " and identifier \"\(identifier)\"") else { return nil }
+        let owner: Application?
+        if claude {
+            guard version(candidate.bundle) == candidate.declaredVersion else { return nil }
+            owner = .claude
+        } else {
+            let seal = developer + " and identifier \"com.openai.codex\""
+                + " and info[CFBundleIdentifier] = \"com.openai.codex\""
+                + " and info[CFBundleName] = \"\(candidate.application.rawValue)\""
+            owner = signed(candidate.bundle, seal) ? candidate.application : nil
+        }
+        guard FileIdentity(path) == before else { return nil }
+        return Verified(executable: path, teamIdentifier: team, signingIdentifier: identifier,
+                        managedBy: owner, identity: before)
+    }
+
+    private static func validateSignature(_ path: URL, _ requirement: String) -> Bool {
+        #if canImport(Security)
+        var code: SecStaticCode?
+        var rule: SecRequirement?
+        guard SecStaticCodeCreateWithPath(path as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(requirement as CFString, [], &rule) == errSecSuccess, let rule
+        else { return false }
+        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSNoNetworkAccess)
+        return SecStaticCodeCheckValidity(code, flags, rule) == errSecSuccess
+        #else
+        return false
+        #endif
+    }
+}
