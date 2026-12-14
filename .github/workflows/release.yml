@@ -47,13 +47,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
-      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+      # Reuse compatible SHA caches until main seeds the dependency-only caches.
+      - uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        id: rust-cache
         with:
-          path: |
+          path: &build-paths |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.job }}-${{ github.sha }}
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.job }}-deps-v1
           restore-keys: |
             rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.job }}-
       - run: cargo fmt --all -- --check
@@ -91,6 +93,17 @@ jobs:
           name: ${{ matrix.target }}
           path: target/release/${{ matrix.exe }}
           if-no-files-found: error
+      - name: Remove workspace outputs before caching dependencies
+        if: &save-build github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust-cache.outputs.cache-hit != 'true'
+        run: |
+          cargo clean --locked --workspace
+          cargo clean --locked --workspace --release
+          cargo clean --locked --doc
+      - uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        if: *save-build
+        with:
+          path: *build-paths
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
 
   desktop:
     strategy:
@@ -102,12 +115,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with: { persist-credentials: false }
-      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+      - uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        id: rust-cache
         with:
-          path: |
+          path: &desktop-paths |
             ~/.cargo/registry
             examples/desktop/target
-          key: desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'examples/desktop/Cargo.lock') }}-${{ github.sha }}
+          key: desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'examples/desktop/Cargo.lock') }}-deps-v1
           restore-keys: |
             desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'examples/desktop/Cargo.lock') }}-
       - run: cargo fmt --manifest-path examples/desktop/Cargo.toml -- --check
@@ -117,6 +131,29 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with: { node-version: '24' }
       - run: node --test tests/desktop.test.mjs
+      - name: Remove workspace outputs before caching dependencies
+        if: &save-desktop github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust-cache.outputs.cache-hit != 'true'
+        run: >-
+          cargo clean --locked --manifest-path examples/desktop/Cargo.toml
+          -p maintenance-desktop-example -p agent-cli-maintenance -p agent-cli-contract
+      - uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        if: *save-desktop
+        with:
+          path: *desktop-paths
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+
+  pack-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - run: python3 -B scripts/test_publish_crates.py
+      - run: cargo package --workspace --locked
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rust-candidates
+          path: target/package/*.crate
+          if-no-files-found: error
 
   pack:
     needs: build
@@ -130,14 +167,9 @@ jobs:
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         run: node scripts/check_release_source.mjs
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with: { path: native }
-      - run: python3 -B scripts/test_publish_crates.py
-      - run: cargo package --workspace --locked
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: rust-candidates
-          path: target/package/*.crate
-          if-no-files-found: error
+          pattern: '{darwin-arm64,darwin-x64,win32-x64}'
+          path: native
       - run: python3 -B scripts/test_swift_tools.py
       - run: node scripts/pack.mjs
       - name: Package the same tested macOS helpers for Swift
@@ -186,8 +218,38 @@ jobs:
             rust-toolchain.toml
           include-hidden-files: false
 
+  embedded-swift:
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: '24' }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: { name: npm-candidate }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: { name: host-test }
+      - run: npm install --offline --ignore-scripts --no-audit --no-fund ./*.tgz
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: { name: swift-tools, path: swift-tools }
+      - name: Verify the signed embedded Swift app and compare helpers
+        run: |
+          (cd swift-tools && shasum -a 256 -c SHA256SUMS)
+          digest=$(shasum -a 256 swift-tools/manifest.json | cut -d' ' -f1)
+          version=$(node -p "require('./node_modules/@etoilee-ai/agent-cli-maintenance/package.json').version")
+          tool=$(node --input-type=module -e "import { executablePath } from '@etoilee-ai/agent-cli-maintenance'; console.log(executablePath())")
+          case "$(uname -m)" in arm64) target=darwin-arm64 ;; x86_64) target=darwin-x64 ;; *) exit 1 ;; esac
+          tar -xOzf "swift-tools/agent-cli-maintenance-$target.tar.gz" agent-cli-maintenance | cmp - "$tool"
+          bash examples/swift-app/build.sh swift-tools "$version" "$GITHUB_SHA" "$digest" "$(uname -m)" "$RUNNER_TEMP/Swift Host.app"
+          MAINTENANCE_EMBEDDED_TOOL="$RUNNER_TEMP/Swift Host.app/Contents/Helpers/agent-cli-maintenance" \
+            swift test -c release --filter embeddedToolResolution -Xswiftc -warnings-as-errors
+
   installed-host:
-    needs: [pack, changes]
+    needs: [pack, pack-rust, changes]
     strategy:
       fail-fast: false
       matrix:
@@ -217,21 +279,6 @@ jobs:
           node --test tests/npm.test.mjs tests/release-tools.test.mjs tests/client.test.mjs
           $version = (Get-Content -Raw node_modules/@etoilee-ai/agent-cli-maintenance/package.json | ConvertFrom-Json).version
           node scripts/verify_release.mjs --npm-consumer . $version
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: runner.os == 'macOS' && matrix.node == '24'
-        with: { name: swift-tools, path: swift-tools }
-      - name: Verify the signed embedded Swift app and compare helpers
-        if: runner.os == 'macOS' && matrix.node == '24'
-        run: |
-          (cd swift-tools && shasum -a 256 -c SHA256SUMS)
-          digest=$(shasum -a 256 swift-tools/manifest.json | cut -d' ' -f1)
-          version=$(node -p "require('./node_modules/@etoilee-ai/agent-cli-maintenance/package.json').version")
-          tool=$(node --input-type=module -e "import { executablePath } from '@etoilee-ai/agent-cli-maintenance'; console.log(executablePath())")
-          case "$(uname -m)" in arm64) target=darwin-arm64 ;; x86_64) target=darwin-x64 ;; *) exit 1 ;; esac
-          tar -xOzf "swift-tools/agent-cli-maintenance-$target.tar.gz" agent-cli-maintenance | cmp - "$tool"
-          bash examples/swift-app/build.sh swift-tools "$version" "$GITHUB_SHA" "$digest" "$(uname -m)" "$RUNNER_TEMP/Swift Host.app"
-          MAINTENANCE_EMBEDDED_TOOL="$RUNNER_TEMP/Swift Host.app/Contents/Helpers/agent-cli-maintenance" \
-            swift test -c release --filter embeddedToolResolution -Xswiftc -warnings-as-errors
       - name: Exercise the Swift host against the installed macOS executable
         if: runner.os == 'macOS' && matrix.node == '24'
         run: |
@@ -262,7 +309,7 @@ jobs:
 
   required-checks:
     if: always()
-    needs: [changes, build, desktop, pack, installed-host]
+    needs: [changes, build, desktop, pack-rust, pack, embedded-swift, installed-host]
     runs-on: ubuntu-latest
     steps:
       - name: Require every candidate validation job to pass
