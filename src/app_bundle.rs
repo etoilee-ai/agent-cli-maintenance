@@ -166,7 +166,12 @@ mod mac {
             while let Some(part) = parts.next() {
                 // Consume parents only after expanding preceding directory links.
                 if part == std::path::Component::ParentDir {
-                    if protected_depth == Some(prefix.components().count()) {
+                    if protected_depth == Some(prefix.components().count())
+                        || (desktop_root(&prefix)
+                            && pending
+                                .canonicalize()
+                                .is_ok_and(|real| layout(&real).is_some()))
+                    {
                         return true;
                     }
                     if prefix.file_name().is_some() {
@@ -195,7 +200,24 @@ mod mac {
                     let (Ok(base), Ok(real)) = (root.canonicalize(), pending.canonicalize()) else {
                         return true;
                     };
-                    if !layout(&real).is_some_and(|(app, _, _)| app == base) {
+                    let endpoint = layout(&real);
+                    if root == prefix && protected_depth.is_none() && desktop_root(&base) {
+                        // A root alias can change the depth of the bundle. Start the
+                        // remaining walk at its physical location. Allow ordinary
+                        // parent traversal to a standalone file only while no link
+                        // *inside* the bundle has been followed.
+                        if let Some((app, _, _)) = endpoint {
+                            if app != base {
+                                return true;
+                            }
+                            protected_depth = Some(base.components().count());
+                        } else if real.starts_with(&base) {
+                            return true;
+                        }
+                        next = Some(base.join(parts.as_path()));
+                        break;
+                    }
+                    if !endpoint.is_some_and(|(app, _, _)| app == base) {
                         return true;
                     }
                 }
@@ -466,6 +488,15 @@ mod tests {
         fs::create_dir_all(cli.parent().unwrap()).unwrap();
         fs::write(&cli, b"unsigned").unwrap();
         symlink(&bundle, home.join("Codex.app")).unwrap();
+        symlink(&cli, home.join("installed/return")).unwrap();
+        let escape = home.join("Codex.app/../return");
+        assert_eq!(escape.canonicalize().unwrap(), cli);
+        assert!(blocked_link(&escape));
+        fs::create_dir(home.join("installed/bin")).unwrap();
+        fs::write(home.join("installed/bin/codex"), b"standalone").unwrap();
+        let standalone = home.join("standalone");
+        symlink("Codex.app/Contents/../../bin/codex", &standalone).unwrap();
+        assert!(!blocked_link(&standalone));
         let alias = home.join("codex");
         symlink("Codex.app/Contents/Resources/codex", &alias).unwrap();
         assert!(!blocked_link(&alias));
