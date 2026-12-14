@@ -136,7 +136,8 @@ handles the following cases.
 - On a selection event, call `select(savedPath)`. Repeated requests for the
   same exact path share the pending UI update. Avoid triggering verification
   on every redraw, audio event or timeout. Distinct paths remain distinct even
-  when they report the same version.
+  when they report the same version. Compare UTF-8 bytes because Swift string
+  equality treats canonically equivalent Unicode spellings as equal.
 - On a different selection, cancel the old task and check the new path. Compare
   a fresh request ID before publishing a result or clearing pending state.
   A late completion for A must not overwrite a later choice of A after visiting B.
@@ -159,7 +160,7 @@ import AgentCLIDiscovery
 
 func selectedClaude(savedPath: String) async throws -> DesktopDiscovery.Verified? {
     let slots = try await DesktopDiscovery().discover(.claudeCode)
-    guard let selected = slots.first(where: { $0.executable.path == savedPath }),
+    guard let selected = slots.first(where: { $0.executable.path.utf8.elementsEqual(savedPath.utf8) }),
           let evidence = try await DesktopDiscovery.verifyNative(selected),
           evidence.managedBy == .claude, evidence.isCurrent else { return nil }
     return evidence

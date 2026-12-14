@@ -9,7 +9,8 @@ final class ClaudeSelection {
     private var active: (path: String, id: UUID, task: Task<Void, Never>)?
 
     func select(_ path: String) {
-        guard active?.path != path else { return }
+        // Swift String equality folds canonically equivalent Unicode spellings.
+        if let active, active.path.utf8.elementsEqual(path.utf8) { return }
         clear()
         status = .checking
         let id = UUID()
@@ -34,7 +35,7 @@ final class ClaudeSelection {
 
     private nonisolated static func check(_ path: String) async throws -> Bool {
         let slots = try await DesktopDiscovery().discover(.claudeCode)
-        guard let selected = slots.first(where: { $0.executable.path == path }),
+        guard let selected = slots.first(where: { $0.executable.path.utf8.elementsEqual(path.utf8) }),
               let evidence = try await DesktopDiscovery.verifyNative(selected)
         else { return false }
         return evidence.managedBy == .claude && evidence.isCurrent
