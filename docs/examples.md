@@ -115,4 +115,4 @@ Use `AgentCLIMaintenance` for full PATH discovery, alias handling, independent p
 and guarded operations. The macOS `desktopDiscoveryComparison` test compares both views
 on the same disposable fixtures. Its timings include different work. The SDK also
 checks its helper, scans other roots and verifies publishers. The benchmark has no
-pass/fail timing budget. The real app check measures signed native and outer verification separately.
+pass/fail timing budget. The real app check reports the combined time for native signature verification and the outer application seal.

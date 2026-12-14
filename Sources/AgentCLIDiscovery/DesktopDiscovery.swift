@@ -47,6 +47,7 @@ public struct DesktopDiscovery: Sendable {
 
     private func codex() throws -> [Candidate] {
         var result: [Candidate] = []
+        var payloads: [Candidate] = []
         for location in applications {
             let base = location.resolvingSymlinksInPath()
             for app in [Application.chatGPT, .codex] {
@@ -57,13 +58,14 @@ public struct DesktopDiscovery: Sendable {
                 let script = resources.appendingPathComponent("codex-cli/bin/codex")
                 let direct = resources.appendingPathComponent("codex")
                 for path in [nested, script, direct] where FileIdentity(path) != nil {
-                    result.append(Candidate(executable: path, layout: path == script ? .wrapper : .native,
+                    let candidate = Candidate(executable: path, layout: path == script ? .wrapper : .native,
                         declaredVersion: nil, native: path == direct ? direct : nested,
-                        wrapper: path == direct ? nil : script, application: app, bundle: bundle))
+                        wrapper: path == direct ? nil : script, application: app, bundle: bundle)
+                    if path == nested { payloads.append(candidate) } else { result.append(candidate) }
                 }
             }
         }
-        return result
+        return result + payloads
     }
 
     private func claude() throws -> [Candidate] {

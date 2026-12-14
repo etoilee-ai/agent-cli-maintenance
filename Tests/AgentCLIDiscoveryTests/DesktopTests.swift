@@ -33,7 +33,8 @@ private struct Fixture {
 
     func script(_ url: URL) throws {
         try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("#!/bin/sh\necho ran > \"$HOME/ran\"\n".utf8).write(to: url, options: .atomic)
+        let marker = home.appendingPathComponent("ran").path.replacingOccurrences(of: "'", with: "'\\''")
+        try Data("#!/bin/sh\necho ran > '\(marker)'\n".utf8).write(to: url, options: .atomic)
         try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
     }
 
@@ -52,9 +53,9 @@ private struct Fixture {
     let f = try Fixture()
     defer { try? files.removeItem(at: f.home) }
     let entries = try await f.discovery.discover(.codex)
-    #expect(entries.map(\.executable) == [f.nested, f.wrapper, f.direct])
-    #expect(entries.map(\.native) == [f.nested, f.nested, f.direct])
-    #expect(entries.map(\.wrapper) == [f.wrapper, f.wrapper, nil])
+    #expect(entries.map(\.executable) == [f.wrapper, f.direct, f.nested])
+    #expect(entries.map(\.native) == [f.nested, f.direct, f.nested])
+    #expect(entries.map(\.wrapper) == [f.wrapper, nil, f.wrapper])
     for item in entries {
         let result = try await DesktopDiscovery.verifyNative(item)
         #expect(result == nil)
@@ -78,7 +79,8 @@ private struct Fixture {
         checked.append(path)
         return rule.contains("Q6L2SF6YDW") && rule.contains("com.anthropic.claude-code")
     })
-    #expect(checked == [selected.executable])
+    #expect(checked.count == 1)
+    #expect(checked.first?.path.hasPrefix("/dev/fd/") == true)
     #expect(verified.managedBy == .claude)
     #expect(verified.isCurrent)
     let reused = DesktopDiscovery.verify(selected, reusing: verified) { _, _ in false }
@@ -87,11 +89,39 @@ private struct Fixture {
     let invalid = DesktopDiscovery.verify(selected, reusing: verified) { _, _ in false }
     #expect(invalid == nil)
     #expect(!verified.isCurrent)
-    let replaced = DesktopDiscovery.verify(selected) { path, _ in
-        try? f.script(path)
+    let replaced = DesktopDiscovery.verify(selected) { _, _ in
+        try? f.script(selected.executable)
         return true
     }
     #expect(replaced == nil)
+}
+
+@Test func ancestorSwapCannotSubstituteTheFileBeingVerified() async throws {
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let slots = try await f.discovery.discover(.claudeCode)
+    let item = try #require(slots.first)
+    let parent = item.executable.deletingLastPathComponent()
+    let saved = parent.deletingLastPathComponent().appendingPathComponent("saved")
+    let other = Data("different executable".utf8)
+    var observed: Data?
+    let verified = DesktopDiscovery.verify(item) { path, _ in
+        do {
+            try files.moveItem(at: parent, to: saved)
+            try files.createDirectory(at: parent, withIntermediateDirectories: false)
+            try other.write(to: item.executable)
+            observed = try Data(contentsOf: path)
+            try files.removeItem(at: parent)
+            try files.moveItem(at: saved, to: parent)
+            return observed == other
+        } catch {
+            Issue.record(error)
+            return false
+        }
+    }
+    let expected = try Data(contentsOf: item.executable)
+    #expect(observed == expected)
+    #expect(verified == nil)
 }
 
 @Test(.enabled(if: tool != nil))

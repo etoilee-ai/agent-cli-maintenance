@@ -17,6 +17,16 @@ struct FileIdentity: Equatable, Sendable {
         guard url.isFileURL, url.resolvingSymlinksInPath().path == url.path,
               lstat(url.path, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
               access(url.path, X_OK) == 0 else { return nil }
+        self.init(info)
+    }
+
+    init?(descriptor: Int32) {
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { return nil }
+        self.init(info)
+    }
+
+    private init(_ info: stat) {
         device = info.st_dev
         inode = info.st_ino
         #if canImport(Darwin)
@@ -49,6 +59,13 @@ extension DesktopDiscovery {
                        signed: (URL, String) -> Bool) -> Verified? {
         let path = candidate.executable
         guard candidate.layout != .wrapper, let before = FileIdentity(path) else { return nil }
+        // Pin the actual file across Security's lookup. A path-only before/after
+        // comparison cannot detect an ancestor renamed away and restored.
+        let fd = open(path.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        defer { _ = close(fd) }
+        guard FileIdentity(descriptor: fd) == before else { return nil }
+        let pinned = URL(fileURLWithPath: "/dev/fd/\(fd)", isDirectory: false)
         let claude = candidate.application == .claude
         let team = claude ? "Q6L2SF6YDW" : "2DC432GLL2"
         let identifier = claude ? "com.anthropic.claude-code" : "codex"
@@ -58,7 +75,7 @@ extension DesktopDiscovery {
         // Reuse is explicit, scoped to a previously returned snapshot. Never reuse an outer seal.
         let unchanged = previous?.executable == path && previous?.identity == before
             && previous?.teamIdentifier == team && previous?.signingIdentifier == identifier
-        guard unchanged || signed(path, developer + " and identifier \"\(identifier)\"") else { return nil }
+        guard unchanged || signed(pinned, developer + " and identifier \"\(identifier)\"") else { return nil }
         let owner: Application?
         if claude {
             guard version(candidate.bundle) == candidate.declaredVersion else { return nil }
@@ -69,7 +86,7 @@ extension DesktopDiscovery {
                 + " and info[CFBundleName] = \"\(candidate.application.rawValue)\""
             owner = signed(candidate.bundle, seal) ? candidate.application : nil
         }
-        guard FileIdentity(path) == before else { return nil }
+        guard FileIdentity(descriptor: fd) == before, FileIdentity(path) == before else { return nil }
         return Verified(executable: path, teamIdentifier: team, signingIdentifier: identifier,
                         managedBy: owner, identity: before)
     }
