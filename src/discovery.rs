@@ -28,12 +28,13 @@ pub(crate) fn collect(
     if probe && Maintenance::is_busy(host)? {
         return Err(Error::Busy);
     }
+    let mut verifier = crate::app_bundle::Verifier::default();
     let mut candidates: Vec<Candidate> = Vec::new();
     for path in cli::candidate_paths(host, target) {
         control.check()?;
         let (context, launch, requires_pin) = candidate_context(host, target, &path)?;
         let executable = path.executable;
-        let evidence = crate::app_bundle::evidence(host, target, Some(&executable));
+        let evidence = verifier.evidence(target, &executable);
         if launch.problem.is_none()
             && let Some(first) = candidates.iter_mut().find(|c| {
                 c.launch.problem.is_none()
@@ -60,6 +61,7 @@ pub(crate) fn collect(
                 target,
                 &executable,
                 &launch,
+                &mut verifier,
                 interruptible,
                 control,
             )?
@@ -143,6 +145,7 @@ fn probe_version(
     target: Target<'_>,
     path: &Path,
     launch: &LaunchInfo,
+    verifier: &mut crate::app_bundle::Verifier,
     interruptible: bool,
     control: &Control,
 ) -> Result<CandidateProbe, Error> {
@@ -150,7 +153,7 @@ fn probe_version(
     if Maintenance::is_busy(host)? {
         return Err(Error::Busy);
     }
-    let selection = match Selection::discover_for(host, target, Some(path)) {
+    let selection = match Selection::verified(host, target, Some(path), verifier) {
         Ok(value) => value,
         Err(Error::Message(_) | Error::Io(_) | Error::BrokenLauncher { .. }) => {
             return Ok(CandidateProbe::Failed {

@@ -11,12 +11,24 @@ use sha2::{Digest, Sha256};
 use crate::{Error, Installation, Target, cli_update_plan, plan};
 
 pub fn plan_update(host: &HostEnv, target: Target<'_>) -> UpdatePlan {
+    with_verifier(host, target, &mut Default::default())
+}
+
+pub(crate) fn with_verifier(
+    host: &HostEnv,
+    target: Target<'_>,
+    verifier: &mut crate::app_bundle::Verifier,
+) -> UpdatePlan {
     let installation = plan(host, target);
     let target_key = binding(host, target, &installation).map(|binding| binding.key);
     let evidence = if installation.plan.automatic {
         Default::default()
     } else {
-        crate::app_bundle::evidence(host, target, installation.executable.as_deref())
+        installation
+            .executable
+            .as_deref()
+            .map(|path| verifier.evidence(target, path))
+            .unwrap_or_default()
     };
     UpdatePlan {
         application_owner: evidence.owner,

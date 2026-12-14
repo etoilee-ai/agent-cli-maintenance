@@ -1,8 +1,8 @@
 //! Application paths constrain maintenance. Only a valid signed bundle establishes ownership.
-use crate::{ApplicationOwner, DesktopEntry, HostEnv, Target};
+use crate::{ApplicationOwner, DesktopEntry, Target};
 use std::path::Path;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Evidence {
     pub owner: Option<ApplicationOwner>,
     pub desktop: Option<DesktopEntry>,
@@ -19,7 +19,7 @@ impl Evidence {
 #[cfg(target_os = "macos")]
 mod mac {
     use super::*;
-    use crate::{ApplicationMaintenance, DesktopEntryKind, DesktopPublisher, providers};
+    use crate::{ApplicationMaintenance, DesktopEntryKind, DesktopPublisher, HostEnv, providers};
     use core_foundation::url::CFURL;
     use security_framework::os::macos::code_signing::{Flags, SecStaticCode};
     use std::path::PathBuf;
@@ -116,8 +116,54 @@ mod mac {
         Some((root, name, kind))
     }
 
-    pub(super) fn evidence(path: &Path, real: &Path) -> Evidence {
-        let Some((root, name, kind)) = layout(real).or_else(|| layout(path)) else {
+    // Inspect every link before following it. Looking at just the first and last
+    // spelling misses PATH -> desktop entry -> external file, including directory links.
+    pub(crate) fn blocked_link(path: &Path) -> bool {
+        let mut pending = path.to_owned();
+        for _ in 0..=40 {
+            let mut prefix = PathBuf::new();
+            let mut parts = pending.components();
+            let mut next = None;
+            while let Some(part) = parts.next() {
+                prefix.push(part);
+                if !prefix.is_symlink() {
+                    continue;
+                }
+                if prefix.ancestors().any(|p| {
+                    p.file_name().is_some_and(|n| {
+                        n.eq_ignore_ascii_case("ChatGPT.app") || n.eq_ignore_ascii_case("Codex.app")
+                    })
+                }) {
+                    return true;
+                }
+                let Ok(link) = prefix.read_link() else {
+                    return true;
+                };
+                prefix.pop();
+                prefix.push(link);
+                prefix.extend(parts);
+                next = Some(prefix);
+                break;
+            }
+            let Some(expanded) = next else { return false };
+            pending = expanded;
+        }
+        true
+    }
+
+    pub(super) fn rejected() -> Evidence {
+        Evidence {
+            owner: None,
+            desktop: Some(DesktopEntry {
+                kind: DesktopEntryKind::Native,
+                publisher: None,
+                maintenance: None,
+            }),
+        }
+    }
+
+    pub(super) fn evidence(real: &Path) -> Evidence {
+        let Some((root, name, kind)) = layout(real) else {
             return Evidence::default();
         };
         let mut entry = DesktopEntry {
@@ -126,17 +172,8 @@ mod mac {
             maintenance: None,
         };
         let mut owner = None;
-        // A managed spelling must never confer trust on a symlink destination.
-        let local = layout(path).is_none_or(|(base, _, _)| {
-            base.parent().is_some_and(|p| {
-                p.canonicalize()
-                    .is_ok_and(|parent| parent.join(path.strip_prefix(p).unwrap()) == real)
-            })
-        });
         let native = payload(real).unwrap_or_else(|| real.to_owned());
-        if local
-            && layout(real).is_some()
-            && crate::cli::runnable(&native)
+        if crate::cli::runnable(&native)
             && native.canonicalize().ok().as_ref() == Some(&native)
             && developer_id(&native, "2DC432GLL2", "codex")
         {
@@ -169,42 +206,55 @@ mod mac {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use mac::{directories, inside, payload};
+pub(crate) use mac::{blocked_link, directories, inside, payload};
 
-#[cfg(target_os = "macos")]
-pub(crate) fn selected(host: &HostEnv, target: Target<'_>, path: &Path, real: &Path) -> Evidence {
-    let _ = host;
-    if mac::codex(target) {
-        return mac::evidence(path, real);
-    }
-    Evidence::default()
+// Request-local only. Never retain this across operations or share between clients.
+#[derive(Default)]
+pub(crate) struct Verifier {
+    #[cfg(target_os = "macos")]
+    checked: std::collections::HashMap<Snapshot, Evidence>,
 }
 
-pub(crate) fn evidence(host: &HostEnv, target: Target<'_>, path: Option<&Path>) -> Evidence {
-    #[cfg(target_os = "macos")]
-    if let Some(path) = path
-        && mac::codex(target)
-        && let Ok(before) = crate::identity::file_identity(path)
-    {
-        let inner = payload(&before.0);
-        let snapshot = || {
-            inner
-                .as_ref()
-                .and_then(|p| crate::identity::file_identity(p).ok())
-        };
-        let original = snapshot();
-        let mut result = selected(host, target, path, &before.0);
-        if result.desktop.is_some()
-            && (crate::identity::file_identity(path).ok() != Some(before) || original != snapshot())
-        {
-            result.owner = None;
-            if let Some(entry) = result.desktop.as_mut() {
-                entry.publisher = None;
-                entry.maintenance = None;
-            }
-        }
-        return result;
+#[cfg(target_os = "macos")]
+#[derive(Hash, Eq, PartialEq)]
+struct Snapshot {
+    launcher: crate::identity::FileIdentity,
+    inner: Option<crate::identity::FileIdentity>,
+}
+
+#[cfg(target_os = "macos")]
+impl Snapshot {
+    fn read(path: &Path) -> Option<Self> {
+        let launcher = crate::identity::file_identity(path).ok()?;
+        let inner =
+            payload(&launcher.0).and_then(|inner| crate::identity::file_identity(&inner).ok());
+        Some(Self { launcher, inner })
     }
-    let _ = (host, target, path);
-    Evidence::default()
+}
+
+impl Verifier {
+    pub fn evidence(&mut self, target: Target<'_>, path: &Path) -> Evidence {
+        #[cfg(target_os = "macos")]
+        if mac::codex(target) {
+            if blocked_link(path) {
+                return mac::rejected();
+            }
+            let Some(snapshot) = Snapshot::read(path) else {
+                return Evidence::default();
+            };
+            if let Some(verified) = self.checked.get(&snapshot) {
+                return verified.clone();
+            }
+            let result = mac::evidence(&snapshot.launcher.0);
+            if result.desktop.is_some() && !result.rejected() {
+                if Snapshot::read(path).as_ref() != Some(&snapshot) || blocked_link(path) {
+                    return mac::rejected();
+                }
+                self.checked.insert(snapshot, result.clone());
+            }
+            return result;
+        }
+        let _ = (target, path);
+        Evidence::default()
+    }
 }

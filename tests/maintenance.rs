@@ -1173,7 +1173,12 @@ fn desktop_trust_precedes_probes_and_cannot_be_bypassed_by_an_alias() {
     assert!(first["desktop"]["publisher"].is_null());
     assert_eq!(first["probe"]["status"], "unavailable");
     for operation in ["inspect", "auth-status", "login-plan", "check"] {
-        invoke(&home, &[operation, "codex"], false);
+        let error = invoke(&home, &[operation, "codex"], false);
+        if operation == "check" {
+            assert_eq!(error["stage"], "verify");
+            assert_ne!(error["error"], "target_changed");
+            assert!(error["detail"].as_str().unwrap().contains("signature"));
+        }
     }
     assert!(!home.join("ran").exists());
 
@@ -1198,4 +1203,17 @@ fn desktop_trust_precedes_probes_and_cannot_be_bypassed_by_an_alias() {
         |entry| entry["launch"]["executable"] == alias.to_str().unwrap()
             && entry.get("desktop").is_none()
     ));
+
+    let bin = home.join("outside");
+    fs::create_dir(&bin).unwrap();
+    symlink(&cli, bin.join("codex")).unwrap();
+    let search = bin.to_str().unwrap();
+    for op in ["inspect", "auth-status", "check"] {
+        invoke(&home, &[op, "codex", "--search-dir", search], false);
+    }
+    assert!(!home.join("ran").exists());
+    let plan = invoke(&home, &["plan", "codex", "--search-dir", search], true);
+    assert!(plan["target_key"].is_null() && plan["plan"]["commands"] == serde_json::json!([]));
+    let ordinary = invoke(&home, &["inspect", "codex"], true);
+    assert_eq!(ordinary["version"], "1.2.3");
 }
