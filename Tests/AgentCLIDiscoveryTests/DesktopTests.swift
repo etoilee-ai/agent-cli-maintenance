@@ -100,6 +100,32 @@ private struct Fixture {
     #expect(replaced == nil)
 }
 
+@Test func claudePlistIsBoundToTheSignatureAndToReuse() async throws {
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let slots = try await f.discovery.discover(.claudeCode)
+    let item = try #require(slots.first)
+    let plist = item.bundle.appendingPathComponent("Contents/Info.plist")
+    let original = try Data(contentsOf: plist)
+    let verified = try #require(DesktopDiscovery.verify(item) { _, _ in true })
+    try original.write(to: plist, options: .atomic)
+    #expect(!verified.isCurrent)
+    let reused = DesktopDiscovery.verify(item, reusing: verified) { _, _ in false }
+    #expect(reused == nil)
+    let changed = DesktopDiscovery.verify(item) { _, _ in
+        do { try original.write(to: plist, options: .atomic) }
+        catch { Issue.record(error) }
+        return true
+    }
+    #expect(changed == nil)
+    let unaffected = DesktopDiscovery.verify(item) { _, _ in
+        do { try original.write(to: plist.deletingLastPathComponent().appendingPathComponent("sibling")) }
+        catch { Issue.record(error) }
+        return true
+    }
+    #expect(unaffected != nil)
+}
+
 @Test func ancestorSwapCannotSubstituteTheFileBeingVerified() async throws {
     let f = try Fixture()
     defer { try? files.removeItem(at: f.home) }

@@ -12,11 +12,11 @@ struct FileIdentity: Equatable, Sendable {
     let changed: Int
     let nanos: Int
 
-    init?(_ url: URL) {
+    init?(_ url: URL, executable: Bool = true) {
         var info = stat()
         guard url.isFileURL, url.resolvingSymlinksInPath().path == url.path,
               lstat(url.path, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
-              access(url.path, X_OK) == 0 else { return nil }
+              !executable || access(url.path, X_OK) == 0 else { return nil }
         self.init(info)
     }
 
@@ -40,6 +40,19 @@ struct FileIdentity: Equatable, Sendable {
 }
 
 extension DesktopDiscovery {
+    struct Metadata: Equatable, Sendable {
+        let url: URL
+        let identity: FileIdentity
+
+        init?(_ bundle: URL) {
+            url = bundle.appendingPathComponent("Contents/Info.plist")
+            guard let file = FileIdentity(url, executable: false) else { return nil }
+            identity = file
+        }
+
+        var isCurrent: Bool { FileIdentity(url, executable: false) == identity }
+    }
+
     /// Evidence at verification time. Recheck at use and apply OS launch constraints in the host.
     public struct Verified: Sendable {
         public let executable: URL
@@ -47,7 +60,8 @@ extension DesktopDiscovery {
         public let signingIdentifier: String
         public let managedBy: Application?
         let identity: FileIdentity
-        public var isCurrent: Bool { FileIdentity(executable) == identity }
+        let metadata: Metadata?
+        public var isCurrent: Bool { FileIdentity(executable) == identity && metadata?.isCurrent != false }
     }
 
     /// Only the requested native executable is validated. Wrapper scripts are inventory only.
@@ -73,6 +87,14 @@ extension DesktopDiscovery {
         let pinned = URL(fileURLWithPath: "/dev/fd/\(fd)", isDirectory: false)
         #endif
         let claude = candidate.application == .claude
+        let metadata = claude ? Metadata(candidate.bundle) : nil
+        if claude && metadata == nil { return nil }
+        #if canImport(Darwin)
+        // A standalone CLI in a downloaded .app can seal an external plist.
+        // Bind the read and any reuse to that same file independently of the executable.
+        let plistGuard = metadata.flatMap { PathGuard($0.url, expected: $0.identity, executable: false) }
+        if claude && plistGuard == nil { return nil }
+        #endif
         let team = claude ? "Q6L2SF6YDW" : "2DC432GLL2"
         let identifier = claude ? "com.anthropic.claude-code" : "codex"
         let developer = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists"
@@ -80,11 +102,12 @@ extension DesktopDiscovery {
             + " and certificate leaf[subject.OU] = \"\(team)\""
         // Reuse is explicit, scoped to a previously returned snapshot. Never reuse an outer seal.
         let unchanged = previous?.executable == path && previous?.identity == before
+            && previous?.metadata == metadata
             && previous?.teamIdentifier == team && previous?.signingIdentifier == identifier
         guard unchanged || signed(pinned, developer + " and identifier \"\(identifier)\"") else { return nil }
         let owner: Application?
         if claude {
-            guard version(candidate.bundle) == candidate.declaredVersion else { return nil }
+            guard version(candidate.bundle) == candidate.declaredVersion, metadata?.isCurrent == true else { return nil }
             owner = .claude
         } else {
             let seal = developer + " and identifier \"com.openai.codex\""
@@ -94,10 +117,10 @@ extension DesktopDiscovery {
         }
         guard FileIdentity(descriptor: fd) == before, FileIdentity(path) == before else { return nil }
         #if canImport(Darwin)
-        guard guardPath.unchanged else { return nil }
+        guard guardPath.unchanged, plistGuard?.unchanged != false else { return nil }
         #endif
         return Verified(executable: path, teamIdentifier: team, signingIdentifier: identifier,
-                        managedBy: owner, identity: before)
+                        managedBy: owner, identity: before, metadata: metadata)
     }
 
     private static func validateSignature(_ path: URL, _ requirement: String) -> Bool {

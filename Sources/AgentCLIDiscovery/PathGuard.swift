@@ -9,7 +9,7 @@ final class PathGuard {
     private let queue = kqueue()
     private var descriptors: [Int32] = []
 
-    init?(_ url: URL, expected: FileIdentity) {
+    init?(_ url: URL, expected: FileIdentity, executable: Bool = true) {
         guard queue >= 0, let resolved = realpath(url.path, nil) else { return nil }
         defer { free(resolved) }
         let path = String(cString: resolved)
@@ -33,9 +33,16 @@ final class PathGuard {
             event.fflags = UInt32(NOTE_RENAME | NOTE_DELETE | NOTE_REVOKE)
             if file { event.fflags |= UInt32(NOTE_WRITE | NOTE_ATTRIB | NOTE_LINK) }
             guard kevent64(queue, &event, 1, nil, 0, 0, nil) == 0 else { return nil }
+            // A rename before registration would leave us monitoring a displaced
+            // directory. Confirm each entry against its already watched parent.
+            var opened = stat()
+            var live = stat()
+            guard fstat(fd, &opened) == 0,
+                  fstatat(parent, name, &live, AT_SYMLINK_NOFOLLOW) == 0,
+                  opened.st_dev == live.st_dev, opened.st_ino == live.st_ino else { return nil }
             parent = fd
         }
-        guard FileIdentity(descriptor: parent) == expected, FileIdentity(url) == expected,
+        guard FileIdentity(descriptor: parent) == expected, FileIdentity(url, executable: executable) == expected,
               unchanged else { return nil }
     }
 
