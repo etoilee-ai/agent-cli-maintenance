@@ -1,5 +1,5 @@
 //! Application paths constrain maintenance. Only a valid signed bundle establishes ownership.
-use crate::{ApplicationOwner, DesktopEntry, HostEnv, Target};
+use crate::{ApplicationOwner, DesktopEntry, HostEnv};
 use std::path::Path;
 
 #[derive(Default)]
@@ -29,15 +29,11 @@ mod claude;
 pub(crate) use claude::managed;
 
 #[cfg(target_os = "macos")]
-pub(crate) fn supports_claude(target: Target<'_>) -> bool {
-    let provider = crate::providers::CLAUDE_CODE;
-    target.cli.program == provider.cli.program || target.name == provider.name
-}
-
-#[cfg(target_os = "macos")]
 mod mac {
     use super::*;
-    use crate::{ApplicationMaintenance, DesktopEntryKind, DesktopPublisher, HostEnv, providers};
+    use crate::{
+        ApplicationMaintenance, DesktopEntryKind, DesktopPublisher, HostEnv, Target, providers,
+    };
     use core_foundation::url::CFURL;
     use security_framework::os::macos::code_signing::{Flags, SecStaticCode};
     use std::path::PathBuf;
@@ -57,7 +53,7 @@ mod mac {
         target: Target<'_>,
         check: &dyn Fn() -> Result<(), crate::Error>,
     ) -> Result<Vec<PathBuf>, crate::Error> {
-        if supports_claude(target) {
+        if target.cli.program == providers::CLAUDE_CODE.cli.program {
             return claude::directories(host, check);
         }
         let mut dirs = Vec::new();
@@ -346,11 +342,6 @@ mod mac {
 #[cfg(target_os = "macos")]
 pub(crate) use mac::{blocked_link, codex, directories, entries, inside, payload};
 
-#[cfg(target_os = "macos")]
-pub(crate) fn supports(target: Target<'_>) -> bool {
-    codex(target) || supports_claude(target)
-}
-
 // Request-local only. Never retain this across operations or share between clients.
 #[derive(Default)]
 pub(crate) struct Verifier {
@@ -436,21 +427,16 @@ impl Verifier {
         true
     }
 
-    fn evaluate(
-        &mut self,
-        host: &HostEnv,
-        target: Target<'_>,
-        path: &Path,
-        snapshot: &Snapshot,
-    ) -> Evidence {
+    fn evaluate(&mut self, host: &HostEnv, path: &Path, snapshot: &Snapshot) -> Evidence {
         if blocked_link(host, path) {
             return mac::rejected(path);
         }
-        let result = if mac::codex(target) {
-            mac::evidence(&snapshot.launcher.0, self)
-        } else {
-            claude::evidence(host, path, &snapshot.launcher.0, self)
-        };
+        // Discovery uses the program name. Trust is always a property of the
+        // selected location, including overrides and renamed host adapters.
+        let mut result = claude::evidence(host, path, &snapshot.launcher.0, self);
+        if result.desktop.is_none() {
+            result = mac::evidence(&snapshot.launcher.0, self);
+        }
         if result.desktop.is_some()
             && !result.rejected()
             && (Snapshot::read(path).as_ref() != Some(snapshot) || blocked_link(host, path))
@@ -466,7 +452,7 @@ impl Verifier {
     pub fn inventory_pair(
         &mut self,
         host: &HostEnv,
-        target: Target<'_>,
+        target: crate::Target<'_>,
         wrapper: &Path,
         native: &Path,
         snapshot: &Snapshot,
@@ -483,7 +469,7 @@ impl Verifier {
         {
             return None;
         }
-        let script = self.evaluate(host, target, wrapper, snapshot);
+        let script = self.evaluate(host, wrapper, snapshot);
         let owner = script.owner.clone()?;
         let mut entry = script.desktop.clone()?;
         if entry.kind != crate::DesktopEntryKind::Wrapper
@@ -505,12 +491,11 @@ impl Verifier {
     pub fn inventory_evidence(
         &mut self,
         host: &HostEnv,
-        target: Target<'_>,
         path: &Path,
         snapshot: Option<&Snapshot>,
     ) -> Evidence {
         if let Some(captured) = snapshot {
-            return self.evaluate(host, target, path, captured);
+            return self.evaluate(host, path, captured);
         }
         if blocked_link(host, path) {
             return mac::rejected(path);
@@ -521,14 +506,10 @@ impl Verifier {
     pub fn verify_selected(
         &mut self,
         host: &HostEnv,
-        target: Target<'_>,
         path: &Path,
         identity: &crate::identity::FileIdentity,
         payloads: &[(std::path::PathBuf, Option<crate::identity::FileIdentity>)],
     ) -> Result<Evidence, crate::Error> {
-        if !supports(target) {
-            return Ok(Evidence::default());
-        }
         let inner = payload(&identity.0)
             .map(|expected| {
                 payloads
@@ -542,18 +523,21 @@ impl Verifier {
         if captured.launcher != *identity || captured.inner != inner {
             return Err(crate::Error::TargetChanged);
         }
-        Ok(self.evaluate(host, target, path, &captured))
+        Ok(self.evaluate(host, path, &captured))
     }
 }
 
 impl Verifier {
-    pub fn evidence(&mut self, host: &HostEnv, target: Target<'_>, path: &Path) -> Evidence {
+    pub fn evidence(&mut self, host: &HostEnv, path: &Path) -> Evidence {
         #[cfg(target_os = "macos")]
-        if supports(target) {
-            return self.inventory_evidence(host, target, path, Snapshot::read(path).as_ref());
+        {
+            self.inventory_evidence(host, path, Snapshot::read(path).as_ref())
         }
-        let _ = (host, target, path);
-        Evidence::default()
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (host, path);
+            Evidence::default()
+        }
     }
 }
 
@@ -579,8 +563,7 @@ mod tests {
         let script = resources.join("codex-cli/bin/codex");
         fs::create_dir_all(script.parent().unwrap()).unwrap();
         symlink(&outside, &script).unwrap();
-        let rejected =
-            Verifier::default().evidence(&HostEnv::default(), crate::providers::CODEX, &script);
+        let rejected = Verifier::default().evidence(&HostEnv::default(), &script);
         assert!(rejected.rejected());
         assert_eq!(
             rejected.desktop.unwrap().kind,
@@ -589,7 +572,7 @@ mod tests {
         fs::remove_file(&outside).unwrap();
         assert!(
             Verifier::default()
-                .evidence(&HostEnv::default(), crate::providers::CODEX, &cli)
+                .evidence(&HostEnv::default(), &cli)
                 .rejected()
         );
         fs::remove_file(&cli).unwrap();
@@ -729,26 +712,14 @@ mod tests {
         let mut verifier = Verifier::default();
         assert!(
             verifier
-                .verify_selected(
-                    &HostEnv::default(),
-                    crate::providers::CODEX,
-                    &alias,
-                    &id,
-                    &[]
-                )
+                .verify_selected(&HostEnv::default(), &alias, &id, &[])
                 .unwrap()
                 .rejected()
         );
         fs::remove_file(&alias).unwrap();
         fs::write(&alias, b"standalone").unwrap();
         assert!(matches!(
-            verifier.verify_selected(
-                &HostEnv::default(),
-                crate::providers::CODEX,
-                &alias,
-                &id,
-                &[]
-            ),
+            verifier.verify_selected(&HostEnv::default(), &alias, &id, &[]),
             Err(crate::Error::TargetChanged)
         ));
     }

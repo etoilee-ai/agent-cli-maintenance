@@ -52,16 +52,12 @@ pub(crate) fn collect(
         #[cfg(target_os = "macos")]
         let evidence = {
             confirm()?;
-            let facts = if crate::app_bundle::supports(target) {
-                verifier.inventory_evidence(host, target, &executable, snapshot.as_ref())
-            } else {
-                crate::app_bundle::Evidence::default()
-            };
+            let facts = verifier.inventory_evidence(host, &executable, snapshot.as_ref());
             confirm()?;
             facts
         };
         #[cfg(not(target_os = "macos"))]
-        let evidence = verifier.evidence(host, target, &executable);
+        let evidence = verifier.evidence(host, &executable);
         if let Some(first) = equivalent(&mut candidates, &launch, &evidence.desktop, requires_pin) {
             first.aliases.push(executable);
             continue;
@@ -194,7 +190,7 @@ fn codex_inventory(
         if row.desktop.is_none() {
             finish(
                 &mut row,
-                verifier.inventory_evidence(host, target, &path, snapshot.as_ref()),
+                verifier.inventory_evidence(host, &path, snapshot.as_ref()),
             );
         }
         Snapshot::confirm(snapshot.as_ref(), &path, row.launch.resolved.as_deref())?;
