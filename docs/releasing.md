@@ -4,7 +4,15 @@
 
 Update the npm package, both Rust crate versions, the maintenance crate's contract dependency, Cargo.lock and CHANGELOG.md together. Versions must agree. Prepare these changes in a PR and wait for candidate validation before merging.
 
-`required-checks` is the stable candidate-validation gate. It succeeds only when change detection, native builds/tests, independent desktop-controller/window tests, Rust/npm packaging and all six installed-candidate jobs (macOS arm64, macOS x64 and Windows x64 with Node.js 20 and 24) succeed. A failed, skipped or cancelled prerequisite fails the gate. Every PR retains these checks, including the runnable demos and their isolated provider fixtures. The optional networked upgrade step is selected by the change detector; a missing or invalid detector output fails the gate.
+`required-checks` is the stable candidate-validation gate. Every PR must pass all of the following checks, including the runnable demos and their isolated provider fixtures.
+
+- `changes` determines whether the installed-host tests must run a real npm CLI upgrade.
+- `build` and `desktop` build and test the native CLI and the independent desktop controller and window on macOS arm64, macOS x64 and Windows x64.
+- `pack-rust` verifies the Rust crates. `pack` packages the npm tarball and Swift tools from the tested native binaries.
+- Both `embedded-swift` jobs (macOS arm64 and x64 with Node.js 24) verify the signed Swift app and compare the bundled helper with the npm executable.
+- All six `installed-host` jobs test the installed candidate on the three platforms with Node.js 20 and 24.
+
+A failed, skipped or cancelled prerequisite fails the gate, as does a missing or invalid upgrade decision from `changes`.
 
 `upstream-checks` is the second main-branch gate: relevant source/installer changes must pass all real native compatibility jobs. Documentation, ordinary demo and fixture-only PRs skip those installations and still report a successful gate. Failed change detection never permits a skip. Both workflows still start on every PR, so required checks are never left pending by workflow-level path filters.
 
@@ -17,7 +25,7 @@ Update the npm package, both Rust crate versions, the maintenance crate's contra
 
 The detector uses the PR's merge base, so unrelated updates to main do not trigger networked work. Renames and deletions out of a relevant directory are included. Main pushes, release tags and manual release-workflow runs always perform the real npm upgrade; scheduled/manual upstream runs always perform both providers' real native checks. Changing the detector itself runs both suites before merge.
 
-The pack job checks each Mac binary's Mach-O CPU type and executable permissions and verifies the Windows PE machine type. Both macOS Node.js 24 jobs compile the Swift example and exercise the installed executable selected by `executablePath()` with both isolated providers. The installed-host jobs run the same Node client and TypeScript consumers used after publication. On Node.js 24, all three targets also compile and run `examples/registry_consumer.rs` in a fresh project against extracted candidate crates. Only candidate verification uses local crate patches; published verification resolves exact versions from crates.io. These workflows use standard GitHub-hosted runners, read-only default permissions and credential-free checkout. PR work runs under `pull_request`, never `pull_request_target`; publication secrets are confined to publication jobs. GitHub's fork-contributor approval policy controls whether an external contribution needs maintainer approval before its jobs start.
+The pack job checks each Mac binary's Mach-O CPU type and executable permissions and verifies the Windows PE machine type. Both macOS `installed-host` jobs on Node.js 24 compile the Swift example and exercise the installed executable selected by `executablePath()` with both isolated providers. The installed-host jobs run the same Node client and TypeScript consumers used after publication. On Node.js 24, all three targets also compile and run `examples/registry_consumer.rs` in a fresh project against extracted candidate crates. Only candidate verification uses local crate patches; published verification resolves exact versions from crates.io. These workflows use standard GitHub-hosted runners, read-only default permissions and credential-free checkout. PR work runs under `pull_request`, never `pull_request_target`; publication secrets are confined to publication jobs. GitHub's fork-contributor approval policy controls whether an external contribution needs maintainer approval before its jobs start.
 
 The main protection policy is recorded in `.github/main-protection.json`: PRs, an up-to-date branch, both GitHub Actions gates, resolved conversations, no force pushes or deletion, and enforcement for administrators. It does not require a fixed approval count. An administrator can apply and then read back the policy using GitHub's branch-protection API; changing this JSON alone does not change GitHub settings.
 
