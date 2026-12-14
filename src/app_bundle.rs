@@ -2,7 +2,7 @@
 use crate::{ApplicationOwner, DesktopEntry, Target};
 use std::path::Path;
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(crate) struct Evidence {
     pub owner: Option<ApplicationOwner>,
     pub desktop: Option<DesktopEntry>,
@@ -129,12 +129,19 @@ mod mac {
                 if !prefix.is_symlink() {
                     continue;
                 }
-                if prefix.ancestors().any(|p| {
+                if let Some(root) = prefix.ancestors().find(|p| {
                     p.file_name().is_some_and(|n| {
                         n.eq_ignore_ascii_case("ChatGPT.app") || n.eq_ignore_ascii_case("Codex.app")
                     })
                 }) {
-                    return true;
+                    // An app symlink is valid if its destination is a recognized bundle.
+                    // Links below it must remain in that same resolved application.
+                    let (Ok(base), Ok(real)) = (root.canonicalize(), pending.canonicalize()) else {
+                        return true;
+                    };
+                    if !layout(&real).is_some_and(|(app, _, _)| app == base) {
+                        return true;
+                    }
                 }
                 let Ok(link) = prefix.read_link() else {
                     return true;
@@ -162,7 +169,7 @@ mod mac {
         }
     }
 
-    pub(super) fn evidence(real: &Path) -> Evidence {
+    pub(super) fn evidence(real: &Path, verifier: &mut Verifier) -> Evidence {
         let Some((root, name, kind)) = layout(real) else {
             return Evidence::default();
         };
@@ -175,7 +182,7 @@ mod mac {
         let native = payload(real).unwrap_or_else(|| real.to_owned());
         if crate::cli::runnable(&native)
             && native.canonicalize().ok().as_ref() == Some(&native)
-            && developer_id(&native, "2DC432GLL2", "codex")
+            && verifier.publisher(&native, "2DC432GLL2", "codex")
         {
             // Both reviewed apps use the same bundle identifier. Verify the signed name
             // and sealed resources separately from the publisher of the native code.
@@ -212,7 +219,7 @@ pub(crate) use mac::{blocked_link, directories, inside, payload};
 #[derive(Default)]
 pub(crate) struct Verifier {
     #[cfg(target_os = "macos")]
-    checked: std::collections::HashMap<Snapshot, Evidence>,
+    checked: std::collections::HashSet<PublisherKey>,
 }
 
 #[cfg(target_os = "macos")]
@@ -232,29 +239,127 @@ impl Snapshot {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[derive(PartialEq, Eq, Hash)]
+struct PublisherKey {
+    file: crate::identity::FileIdentity,
+    changed: (i64, i64),
+    team: &'static str,
+    identifier: &'static str,
+}
+
+#[cfg(target_os = "macos")]
+impl Verifier {
+    fn publisher(&mut self, path: &Path, team: &'static str, identifier: &'static str) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let read = || {
+            let file = crate::identity::file_identity(path).ok()?;
+            let info = path.metadata().ok()?;
+            Some(PublisherKey {
+                file,
+                changed: (info.ctime(), info.ctime_nsec()),
+                team,
+                identifier,
+            })
+        };
+        let Some(key) = read() else { return false };
+        if self.checked.contains(&key) {
+            return true;
+        }
+        if !mac::developer_id(path, team, identifier) || read().as_ref() != Some(&key) {
+            return false;
+        }
+        self.checked.insert(key);
+        true
+    }
+
+    fn evaluate(&mut self, path: &Path, snapshot: &Snapshot) -> Evidence {
+        if blocked_link(path) {
+            return mac::rejected();
+        }
+        let result = mac::evidence(&snapshot.launcher.0, self);
+        if result.desktop.is_some()
+            && !result.rejected()
+            && (Snapshot::read(path).as_ref() != Some(snapshot) || blocked_link(path))
+        {
+            return mac::rejected();
+        }
+        result
+    }
+
+    pub fn verify_selected(
+        &mut self,
+        target: Target<'_>,
+        path: &Path,
+        identity: &crate::identity::FileIdentity,
+        payloads: &[(std::path::PathBuf, Option<crate::identity::FileIdentity>)],
+    ) -> Result<Evidence, crate::Error> {
+        if !mac::codex(target) {
+            return Ok(Evidence::default());
+        }
+        let inner = payload(&identity.0)
+            .map(|expected| {
+                payloads
+                    .iter()
+                    .find(|(path, _)| *path == expected)
+                    .and_then(|(_, file)| file.clone())
+                    .ok_or(crate::Error::TargetChanged)
+            })
+            .transpose()?;
+        let captured = Snapshot {
+            launcher: identity.clone(),
+            inner,
+        };
+        if Snapshot::read(path).as_ref() != Some(&captured) {
+            return Err(crate::Error::TargetChanged);
+        }
+        Ok(self.evaluate(path, &captured))
+    }
+}
+
 impl Verifier {
     pub fn evidence(&mut self, target: Target<'_>, path: &Path) -> Evidence {
         #[cfg(target_os = "macos")]
-        if mac::codex(target) {
-            if blocked_link(path) {
-                return mac::rejected();
-            }
-            let Some(snapshot) = Snapshot::read(path) else {
-                return Evidence::default();
-            };
-            if let Some(verified) = self.checked.get(&snapshot) {
-                return verified.clone();
-            }
-            let result = mac::evidence(&snapshot.launcher.0);
-            if result.desktop.is_some() && !result.rejected() {
-                if Snapshot::read(path).as_ref() != Some(&snapshot) || blocked_link(path) {
-                    return mac::rejected();
-                }
-                self.checked.insert(snapshot, result.clone());
-            }
-            return result;
+        if mac::codex(target)
+            && let Some(snapshot) = Snapshot::read(path)
+        {
+            return self.evaluate(path, &snapshot);
         }
         let _ = (target, path);
         Evidence::default()
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn linked_app_keeps_its_boundary_and_a_retargeted_alias_loses_its_snapshot() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let bundle = home.join("installed/Codex.app");
+        let cli = bundle.join("Contents/Resources/codex");
+        fs::create_dir_all(cli.parent().unwrap()).unwrap();
+        fs::write(&cli, b"unsigned").unwrap();
+        symlink(&bundle, home.join("Codex.app")).unwrap();
+        let alias = home.join("codex");
+        symlink("Codex.app/Contents/Resources/codex", &alias).unwrap();
+        assert!(!blocked_link(&alias));
+        let id = crate::identity::file_identity(&alias).unwrap();
+        let mut verifier = Verifier::default();
+        assert!(
+            verifier
+                .verify_selected(crate::providers::CODEX, &alias, &id, &[])
+                .unwrap()
+                .rejected()
+        );
+        fs::remove_file(&alias).unwrap();
+        fs::write(&alias, b"standalone").unwrap();
+        assert!(matches!(
+            verifier.verify_selected(crate::providers::CODEX, &alias, &id, &[]),
+            Err(crate::Error::TargetChanged)
+        ));
     }
 }

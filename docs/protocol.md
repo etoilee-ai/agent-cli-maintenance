@@ -84,7 +84,7 @@ A null publisher on a recognized entry means verification failed. Discovery can 
 but returns `unavailable` for a requested probe. Execution through selection, including
 login and status, rejects it. A missing `desktop` field gives no trust assurance.
 Verification failures retain the `verify` stage. Each operation reuses successful
-signature checks only for unchanged launcher and payload identities. Every alias is
+native publisher checks only for unchanged file identities. Application seals are always revalidated. Every alias is
 checked for links escaping a desktop bundle before that reuse.
 Evidence describes one snapshot. Hosts launching a CLI themselves must revalidate it.
 Lightweight `resolve` is for path checks only.

@@ -1191,6 +1191,7 @@ fn desktop_trust_precedes_probes_and_cannot_be_bypassed_by_an_alias() {
         &[
             "discover",
             "codex",
+            "--probe",
             "--search-dir",
             cli.parent().unwrap().to_str().unwrap(),
         ],
@@ -1204,6 +1205,8 @@ fn desktop_trust_precedes_probes_and_cannot_be_bypassed_by_an_alias() {
             && entry.get("desktop").is_none()
     ));
 
+    // The ordinary copy ran, independently of the rejected desktop alias.
+    fs::remove_file(home.join("ran")).unwrap();
     let bin = home.join("outside");
     fs::create_dir(&bin).unwrap();
     symlink(&cli, bin.join("codex")).unwrap();

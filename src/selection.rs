@@ -35,15 +35,26 @@ impl Selection {
         verifier: &mut crate::app_bundle::Verifier,
     ) -> Result<Self, Error> {
         let selected = Self::snapshot(host, target, remembered)?;
-        let evidence = verifier.evidence(target, &selected.launcher);
         #[cfg(target_os = "macos")]
-        selected.recheck(host, target)?;
-        if evidence.rejected() {
-            return Err(Error::Message(
-                "desktop CLI signature or location could not be verified".into(),
-            )
-            .at_stage(crate::Stage::Verify));
+        {
+            let evidence = verifier.verify_selected(
+                target,
+                &selected.launcher,
+                &selected.identity,
+                &selected.payloads,
+            )?;
+            if evidence.desktop.is_some() {
+                selected.recheck(host, target)?;
+            }
+            if evidence.rejected() {
+                return Err(Error::Message(
+                    "desktop CLI signature or location could not be verified".into(),
+                )
+                .at_stage(crate::Stage::Verify));
+            }
         }
+        #[cfg(not(target_os = "macos"))]
+        let _ = verifier;
         Ok(selected)
     }
 
