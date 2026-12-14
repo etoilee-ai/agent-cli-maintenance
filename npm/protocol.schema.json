@@ -111,6 +111,16 @@
             }
           ]
         },
+        "desktop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DesktopEntry"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "launch": {
           "$ref": "#/$defs/LaunchInfo"
         },
@@ -312,6 +322,16 @@
         },
         "can_update": {
           "type": "boolean"
+        },
+        "desktop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DesktopEntry"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "launch": {
           "$ref": "#/$defs/LaunchInfo"
@@ -676,6 +696,54 @@
         "minimum",
         "channel_version",
         "expected_target"
+      ]
+    },
+    "DesktopEntry": {
+      "description": "Evidence about the selected entry. A verified executable can outlive its managing app.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/DesktopEntryKind"
+        },
+        "maintenance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApplicationMaintenance"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "publisher": {
+          "description": "Set only after verifying the native code and, for a wrapper, its sealed resources.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DesktopPublisher"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "publisher",
+        "maintenance"
+      ]
+    },
+    "DesktopEntryKind": {
+      "type": "string",
+      "enum": [
+        "native",
+        "wrapper"
+      ]
+    },
+    "DesktopPublisher": {
+      "type": "string",
+      "enum": [
+        "openai"
       ]
     },
     "Discovery": {
@@ -1404,6 +1472,16 @@
           "items": {
             "type": "string"
           }
+        },
+        "desktop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DesktopEntry"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "executable": {
           "type": [

@@ -42,11 +42,15 @@ def verify(home):
                      maintenance="parent_application")
         candidate = next(c for c in run("discover")["candidates"] if c["launch"]["executable"] == str(path))
         assert candidate.get("application_owner") == owner, candidate
+        desktop = candidate["desktop"]
+        assert desktop["publisher"] == "openai" and desktop["maintenance"] == "parent_application", candidate
+        assert desktop["kind"] == ("wrapper" if name == "ChatGPT" else "native"), candidate
         args = ["--search-dir", candidate["search_dir"], "--remembered-launcher", path]
         plan = run("plan", *args)
         assert plan["application_owner"] == owner and plan["target_key"] is None, plan
         assert not plan["plan"]["automatic"] and not plan["plan"]["commands"], plan
         result = run("check", *args, "--probe-timeout-ms", "30000")
+        assert result["desktop"] == plan["desktop"] == desktop
         assert result["application_owner"] == owner and not result["can_update"], result
         assert result["verification"]["installation"]["executable"] == str(path), result
         alias = home / "bin" / "codex"

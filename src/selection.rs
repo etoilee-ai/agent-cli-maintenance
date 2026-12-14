@@ -25,6 +25,44 @@ impl Selection {
         target: Target<'_>,
         remembered: Option<&Path>,
     ) -> Result<Self, Error> {
+        Self::verified(host, target, remembered, &mut Default::default())
+    }
+
+    pub(crate) fn verified(
+        host: &HostEnv,
+        target: Target<'_>,
+        remembered: Option<&Path>,
+        verifier: &mut crate::app_bundle::Verifier,
+    ) -> Result<Self, Error> {
+        let selected = Self::snapshot(host, target, remembered)?;
+        #[cfg(target_os = "macos")]
+        {
+            let evidence = verifier.verify_selected(
+                target,
+                &selected.launcher,
+                &selected.identity,
+                &selected.payloads,
+            )?;
+            if evidence.desktop.is_some() {
+                selected.recheck(host, target)?;
+            }
+            if evidence.rejected() {
+                return Err(Error::Message(
+                    "desktop CLI signature or location could not be verified".into(),
+                )
+                .at_stage(crate::Stage::Verify));
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = verifier;
+        Ok(selected)
+    }
+
+    fn snapshot(
+        host: &HostEnv,
+        target: Target<'_>,
+        remembered: Option<&Path>,
+    ) -> Result<Self, Error> {
         let recipe = target
             .recipe
             .ok_or_else(|| Error::Message("adapter has no maintenance recipe".into()))?;
@@ -167,7 +205,7 @@ impl Selection {
     }
 
     pub(crate) fn recheck(&self, host: &HostEnv, target: Target<'_>) -> Result<(), Error> {
-        if Self::discover(host, target).map_err(|_| Error::TargetChanged)? != *self {
+        if Self::snapshot(host, target, None).map_err(|_| Error::TargetChanged)? != *self {
             return Err(Error::TargetChanged);
         }
         Ok(())

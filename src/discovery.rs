@@ -28,14 +28,17 @@ pub(crate) fn collect(
     if probe && Maintenance::is_busy(host)? {
         return Err(Error::Busy);
     }
+    let mut verifier = crate::app_bundle::Verifier::default();
     let mut candidates: Vec<Candidate> = Vec::new();
     for path in cli::candidate_paths(host, target) {
         control.check()?;
         let (context, launch, requires_pin) = candidate_context(host, target, &path)?;
         let executable = path.executable;
+        let evidence = verifier.evidence(target, &executable);
         if launch.problem.is_none()
             && let Some(first) = candidates.iter_mut().find(|c| {
                 c.launch.problem.is_none()
+                    && c.desktop == evidence.desktop
                     && c.launch.resolved == launch.resolved
                     && c.launch.node == launch.node
                     && c.launch.method == launch.method
@@ -50,22 +53,22 @@ pub(crate) fn collect(
             CandidateProbe::Unavailable
         } else if !probe {
             CandidateProbe::NotRequested
+        } else if evidence.rejected() {
+            CandidateProbe::Unavailable
         } else {
             probe_version(
                 &context,
                 target,
                 &executable,
                 &launch,
+                &mut verifier,
                 interruptible,
                 control,
             )?
         };
         candidates.push(Candidate {
-            application_owner: if launch.problem.is_none() {
-                crate::app_bundle::owner(target, Some(&executable))
-            } else {
-                None
-            },
+            application_owner: evidence.owner,
+            desktop: evidence.desktop,
             launch,
             search_dir: path.search_dir,
             sources: path.sources,
@@ -142,6 +145,7 @@ fn probe_version(
     target: Target<'_>,
     path: &Path,
     launch: &LaunchInfo,
+    verifier: &mut crate::app_bundle::Verifier,
     interruptible: bool,
     control: &Control,
 ) -> Result<CandidateProbe, Error> {
@@ -149,7 +153,7 @@ fn probe_version(
     if Maintenance::is_busy(host)? {
         return Err(Error::Busy);
     }
-    let selection = match Selection::discover_for(host, target, Some(path)) {
+    let selection = match Selection::verified(host, target, Some(path), verifier) {
         Ok(value) => value,
         Err(Error::Message(_) | Error::Io(_) | Error::BrokenLauncher { .. }) => {
             return Ok(CandidateProbe::Failed {

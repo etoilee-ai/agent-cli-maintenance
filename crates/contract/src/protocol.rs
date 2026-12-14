@@ -4,6 +4,31 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Evidence about the selected entry. A verified executable can outlive its managing app.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct DesktopEntry {
+    pub kind: DesktopEntryKind,
+    /// Set only after verifying the native code and, for a wrapper, its sealed resources.
+    pub publisher: Option<DesktopPublisher>,
+    pub maintenance: Option<ApplicationMaintenance>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DesktopEntryKind {
+    Native,
+    Wrapper,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DesktopPublisher {
+    Openai,
+}
+
 #[derive(Debug, Serialize, Clone, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -158,6 +183,8 @@ pub struct UpdatePlan {
     /// Verified application responsible for updating this copy, independent of search source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_owner: Option<ApplicationOwner>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop: Option<DesktopEntry>,
     #[serde(flatten)]
     pub installation: Installation,
     /// Opaque equality precondition. Only an identifiable automatic target has a key.
@@ -234,6 +261,8 @@ pub struct Candidate {
     /// Verified application responsible for updating this copy, independent of search source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_owner: Option<ApplicationOwner>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop: Option<DesktopEntry>,
     pub launch: LaunchInfo,
     pub search_dir: Option<PathBuf>,
     pub sources: Vec<CandidateSource>,
@@ -276,6 +305,8 @@ pub struct Check {
     /// Verified application responsible for updating this copy, independent of search source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_owner: Option<ApplicationOwner>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop: Option<DesktopEntry>,
     pub launch: LaunchInfo,
     pub verification: Option<Verification>,
     pub authentication: Option<CliAuthentication>,

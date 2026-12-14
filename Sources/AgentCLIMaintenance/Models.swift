@@ -20,6 +20,7 @@ public struct Authentication: Decodable, Sendable {
 public struct Candidate: Decodable, Sendable {
     public let aliases: [String]
     public let applicationOwner: ApplicationOwner?
+    public let desktop: DesktopEntry?
     public let launch: LaunchInfo
     public let probe: CandidateProbe
     public let requiresPin: Bool
@@ -88,6 +89,7 @@ public struct Check: Decodable, Sendable {
     public let applicationOwner: ApplicationOwner?
     public let authentication: CliAuthentication?
     public let canUpdate: Bool
+    public let desktop: DesktopEntry?
     public let launch: LaunchInfo
     public let manualReason: CliUpdateReason?
     public let probe: CliProbeError?
@@ -178,6 +180,25 @@ public struct CliUpdateReason: RawRepresentable, Decodable, Hashable, Sendable {
     public static let missingManager = Self(rawValue: "missing_manager")
     public static let unsupported = Self(rawValue: "unsupported")
     public static let requiresElevation = Self(rawValue: "requires_elevation")
+}
+
+public struct DesktopEntry: Decodable, Sendable {
+    public let kind: DesktopEntryKind
+    public let maintenance: ApplicationMaintenance?
+    public let publisher: DesktopPublisher?
+}
+
+public struct DesktopEntryKind: RawRepresentable, Decodable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let native = Self(rawValue: "native")
+    public static let wrapper = Self(rawValue: "wrapper")
+}
+
+public struct DesktopPublisher: RawRepresentable, Decodable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let openai = Self(rawValue: "openai")
 }
 
 public struct Discovery: Decodable, Sendable {
@@ -418,6 +439,7 @@ public struct Update: Decodable, Sendable {
 public struct UpdatePlan: Decodable, Sendable {
     public let applicationOwner: ApplicationOwner?
     public let args: [String]
+    public let desktop: DesktopEntry?
     public let executable: String?
     public let method: CliUpdateMethod?
     public let plan: CliUpdatePlan

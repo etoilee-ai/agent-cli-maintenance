@@ -66,6 +66,7 @@ pub(crate) fn collect(
     }
     let mut check = Check {
         application_owner: None,
+        desktop: None,
         launch,
         verification: None,
         authentication: None,
@@ -86,13 +87,15 @@ pub(crate) fn collect(
         }
         return Ok(check);
     }
-    let selection =
-        Selection::discover_for(host, target, remembered).map_err(|error| match error {
+    let mut verifier = crate::app_bundle::Verifier::default();
+    let selection = Selection::verified(host, target, remembered, &mut verifier).map_err(
+        |error| match error {
             Error::Message(_) | Error::BrokenLauncher { .. } | Error::LauncherChanged(_) => {
                 Error::TargetChanged
             }
             other => other,
-        })?;
+        },
+    )?;
     if check.launch.executable.as_ref() != Some(&selection.launcher)
         || check.launch.resolved.as_deref() != Some(selection.resolved())
     {
@@ -135,7 +138,7 @@ pub(crate) fn collect(
         },
     }
     control.check()?;
-    let plan = crate::plan_update(host, target);
+    let plan = crate::planned_update::with_verifier(host, target, &mut verifier);
     if plan.installation.executable != check.launch.executable
         || plan.installation.method != check.launch.method
         || crate::launch::resolve(host, target, None)? != check.launch
@@ -146,5 +149,6 @@ pub(crate) fn collect(
     check.can_update = plan.installation.plan.automatic && plan.target_key.is_some();
     check.manual_reason = plan.installation.plan.reason;
     check.application_owner = plan.application_owner;
+    check.desktop = plan.desktop;
     Ok(check)
 }

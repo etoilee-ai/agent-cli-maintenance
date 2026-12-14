@@ -15,6 +15,7 @@ export type Authentication = {
 export type Candidate = {
   "aliases": Array<string>;
   "application_owner"?: (ApplicationOwner | null);
+  "desktop"?: (DesktopEntry | null);
   "launch": LaunchInfo;
   "probe": CandidateProbe;
   "requires_pin": boolean;
@@ -56,6 +57,7 @@ export type Check = {
   "application_owner"?: (ApplicationOwner | null);
   "authentication": (CliAuthentication | null);
   "can_update": boolean;
+  "desktop"?: (DesktopEntry | null);
   "launch": LaunchInfo;
   "manual_reason": (CliUpdateReason | null);
   "probe": (CliProbeError | null);
@@ -126,6 +128,16 @@ export type CommandRequest = {
   "search_dirs"?: Array<string>;
   "timeouts"?: (TimeoutOptions | null);
 };
+
+export type DesktopEntry = {
+  "kind": DesktopEntryKind;
+  "maintenance": (ApplicationMaintenance | null);
+  "publisher": (DesktopPublisher | null);
+};
+
+export type DesktopEntryKind = "native" | "wrapper";
+
+export type DesktopPublisher = "openai";
 
 export type Discovery = {
   "candidates": Array<Candidate>;
@@ -261,6 +273,7 @@ export type Update = {
 export type UpdatePlan = {
   "application_owner"?: (ApplicationOwner | null);
   "args": Array<string>;
+  "desktop"?: (DesktopEntry | null);
   "executable": string | null;
   "method"?: (CliUpdateMethod | null);
   "plan": CliUpdatePlan;
