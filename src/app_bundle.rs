@@ -40,7 +40,6 @@ mod mac {
 
     const DIRECT: &str = "Contents/Resources/codex";
     const SCRIPT: &str = "Contents/Resources/codex-cli/bin/codex";
-    const WRAPPER: &str = "Contents/Resources/codex-cli/bin";
     const PAYLOAD: &str = "Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
     const ID: &str = "com.openai.codex";
 
