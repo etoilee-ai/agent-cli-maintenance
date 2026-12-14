@@ -48,8 +48,10 @@ public struct DesktopDiscovery: Sendable {
     private func codex() throws -> [Candidate] {
         var result: [Candidate] = []
         var payloads: [Candidate] = []
+        var visited = Set<String>()
         for location in applications {
             let base = location.resolvingSymlinksInPath()
+            guard visited.insert(base.path).inserted else { continue }
             for app in [Application.chatGPT, .codex] {
                 try Task.checkCancellation()
                 let bundle = base.appendingPathComponent(app.rawValue + ".app")
@@ -86,8 +88,13 @@ public struct DesktopDiscovery: Sendable {
             }
             result += candidates.sorted {
                 let order = ($0.declaredVersion ?? "").compare($1.declaredVersion ?? "", options: .numeric)
-                return order == .orderedSame ? $0.executable.path.utf8.lexicographicallyPrecedes($1.executable.path.utf8)
-                    : order == .orderedDescending
+                // Rust Path sorts component by component, including prefix ties like a and a-1.
+                if order == .orderedSame {
+                    return $0.executable.pathComponents.lexicographicallyPrecedes($1.executable.pathComponents) {
+                        $0.utf8.lexicographicallyPrecedes($1.utf8)
+                    }
+                }
+                return order == .orderedDescending
             }
         }
         return result

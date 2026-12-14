@@ -23,6 +23,9 @@ private struct Fixture {
         direct = apps.appendingPathComponent("Codex.app/Contents/Resources/codex")
         claude = home.appendingPathComponent("Library/Application Support/Claude")
         for url in [nested, wrapper, direct] { try script(url) }
+        let cliInfo = nested.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "codex", "CFBundleExecutable": "codex"],
+                                            format: .xml, options: 0).write(to: cliInfo)
         try slot("claude-code-fixed/a", "2.1.1")
         try slot("claude-code/new/build", "2.1.10")
         try slot("claude-code/old/build", "2.1.9")
@@ -66,6 +69,20 @@ private struct Fixture {
     let after = try await f.discovery.discover(.codex)
     #expect(after.map(\.executable) == [f.nested])
     #expect(!files.fileExists(atPath: f.home.appendingPathComponent("ran").path))
+}
+
+@Test func duplicateRootsAndEqualVersionOrdering() async throws {
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let alias = f.home.appendingPathComponent("apps-alias")
+    try files.createSymbolicLink(at: alias, withDestinationURL: f.apps)
+    let discovery = DesktopDiscovery(home: f.home, applications: [f.apps, alias])
+    let entries = try await discovery.discover(.codex)
+    #expect(entries.map(\.executable) == [f.wrapper, f.direct, f.nested])
+    try f.slot("claude-code-fixed/a-1", "2.1.1")
+    let slots = try await discovery.discover(.claudeCode)
+    let names = slots.prefix(2).map { $0.bundle.deletingLastPathComponent().lastPathComponent }
+    #expect(names == ["a", "a-1"])
 }
 
 @Test func verificationBindsOnlyTheSelectedFile() async throws {

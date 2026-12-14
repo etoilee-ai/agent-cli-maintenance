@@ -133,7 +133,10 @@ extension DesktopDiscovery {
         guard SecStaticCodeCreateWithPath(path as CFURL, [], &code) == errSecSuccess, let code,
               SecRequirementCreateWithString(requirement as CFString, [], &rule) == errSecSuccess, let rule
         else { return false }
-        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSNoNetworkAccess)
+        // Match security-framework-sys's kSecCSNoNetworkAccess. Some macOS SDKs
+        // omit the symbolic constant from the Swift overlay.
+        let offline: UInt32 = 1 << 29
+        let flags = SecCSFlags(rawValue: UInt32(kSecCSCheckAllArchitectures) | offline)
         return SecStaticCodeCheckValidity(code, flags, rule) == errSecSuccess
         #else
         return false

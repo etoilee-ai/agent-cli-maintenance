@@ -107,7 +107,8 @@ A verified Claude slot identifies the maintenance channel even when the desktop 
 
 By default each call verifies the publisher. For a direct standalone Codex executable,
 pass `reusing: evidence` to reuse its native signature check while the file is unchanged.
-The verifier always checks the outer application seal. Claude and nested Codex CLI
+For Codex, verification still checks the outer application seal. The Claude maintenance
+channel does not attest to an installed desktop app. Claude and nested Codex CLI
 bundles receive fresh validation because they can seal additional resources.
 Discard the evidence on replacement. File identity
 checks are snapshots and cannot enforce a future launch. Use OS launch constraints in
