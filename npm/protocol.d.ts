@@ -146,8 +146,15 @@ export type CommandRequest = {
   "timeouts"?: (TimeoutOptions | null);
 };
 
+export type DesktopDiagnostic = {
+  "os_status"?: number | null;
+  "stage": DesktopVerificationStage;
+  "target": DesktopVerificationTarget;
+};
+
 export type DesktopEntry = {
   "claude_desktop"?: (ClaudeDesktop | null);
+  "diagnostic"?: (DesktopDiagnostic | null);
   "kind": DesktopEntryKind;
   "maintenance": (ApplicationMaintenance | null);
   "publisher": (DesktopPublisher | null);
@@ -156,6 +163,10 @@ export type DesktopEntry = {
 export type DesktopEntryKind = "native" | "wrapper";
 
 export type DesktopPublisher = "openai";
+
+export type DesktopVerificationStage = "path_validation" | "metadata" | "identity" | "code_creation" | "requirement_creation" | "signature_validation";
+
+export type DesktopVerificationTarget = "native" | "parent_application";
 
 export type Discovery = {
   "candidates": Array<Candidate>;
@@ -167,6 +178,7 @@ export type ErrorCode = "manual_required" | "target_changed" | "manual_login" | 
 
 export type ErrorResponse = {
   "category": ErrorCategory;
+  "desktop_diagnostic"?: (DesktopDiagnostic | null);
   "detail": string;
   "error": ErrorCode;
   "install_diagnostic"?: (InstallDiagnostic | null);

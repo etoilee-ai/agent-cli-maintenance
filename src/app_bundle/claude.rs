@@ -1,5 +1,5 @@
 //! Only inspect the two known Desktop download layouts. Sessions and VMs are private.
-use super::{Evidence, Verifier};
+use super::{DesktopDiagnostic, Evidence, Stage, Verifier, failure};
 use crate::{
     ApplicationMaintenance, ClaudeDesktop, ClaudeLayout, ClaudePublisher, DesktopEntry,
     DesktopEntryKind, HostEnv,
@@ -180,7 +180,7 @@ fn evaluate(
     host: &HostEnv,
     path: &Path,
     real: &Path,
-    verify: impl FnOnce(&Path, &'static str, &'static str) -> bool,
+    verify: impl FnOnce(&Path, &'static str, &'static str) -> Result<(), DesktopDiagnostic>,
 ) -> Evidence {
     if !managed(host, path) && !managed(host, real) {
         return Evidence::default();
@@ -192,17 +192,23 @@ fn evaluate(
             .and_then(|home| metadata(&home.join(ROOT), real))
     };
     let mut desktop = DesktopEntry {
+        diagnostic: None,
         kind: DesktopEntryKind::Native,
         publisher: None,
         maintenance: None,
         claude_desktop: read_info(),
     };
-    if let Some(slot) = desktop.claude_desktop.as_mut()
-        && verify(real, "Q6L2SF6YDW", ID)
-        && read_info().as_ref() == Some(slot)
-    {
-        slot.publisher = Some(ClaudePublisher::Anthropic);
-        desktop.maintenance = Some(ApplicationMaintenance::ParentApplication);
+    if let Some(slot) = desktop.claude_desktop.as_mut() {
+        match verify(real, "Q6L2SF6YDW", ID) {
+            Err(reason) => desktop.diagnostic = Some(reason),
+            Ok(()) if read_info().as_ref() == Some(slot) => {
+                slot.publisher = Some(ClaudePublisher::Anthropic);
+                desktop.maintenance = Some(ApplicationMaintenance::ParentApplication);
+            }
+            Ok(()) => desktop.diagnostic = Some(failure(Stage::Identity)),
+        }
+    } else {
+        desktop.diagnostic = Some(failure(Stage::Metadata));
     }
     Evidence {
         codex_layout: None,
@@ -264,8 +270,18 @@ mod tests {
                 (team, identifier),
                 ("Q6L2SF6YDW", "com.anthropic.claude-code")
             );
-            true
+            Ok(())
         });
+        let failure = DesktopDiagnostic {
+            os_status: Some(-67061),
+            ..failure(Stage::SignatureValidation)
+        };
+        let refused = evaluate(&host, &a, &a, |_, _, _| Err(failure));
+        assert!(refused.rejected());
+        let desktop = refused.desktop.unwrap();
+        assert_eq!(desktop.diagnostic, Some(failure));
+        assert!(desktop.maintenance.is_none());
+        assert!(desktop.claude_desktop.unwrap().publisher.is_none());
         assert!(!result.rejected());
         let json = serde_json::to_value(&result.desktop).unwrap();
         assert!(json["publisher"].is_null());

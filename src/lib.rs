@@ -96,6 +96,8 @@ pub enum Error {
     JoinPaths(#[from] std::env::JoinPathsError),
     #[error("{0}")]
     Message(String),
+    #[error("desktop CLI signature or location could not be verified")]
+    DesktopVerification(DesktopDiagnostic),
     #[error("CLI selection changed; request a new plan or verification")]
     TargetChanged,
     #[error("normal discovery no longer selects the remembered launcher")]

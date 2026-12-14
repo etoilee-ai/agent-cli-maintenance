@@ -50,10 +50,13 @@ impl Selection {
                 selected.recheck(host, target)?;
             }
             if evidence.rejected() {
-                return Err(Error::Message(
-                    "desktop CLI signature or location could not be verified".into(),
-                )
-                .at_stage(crate::Stage::Verify));
+                let diagnostic = evidence
+                    .desktop
+                    .and_then(|entry| entry.diagnostic)
+                    .unwrap_or_else(|| {
+                        crate::app_bundle::failure(crate::DesktopVerificationStage::PathValidation)
+                    });
+                return Err(Error::DesktopVerification(diagnostic).at_stage(crate::Stage::Verify));
             }
         }
         #[cfg(not(target_os = "macos"))]

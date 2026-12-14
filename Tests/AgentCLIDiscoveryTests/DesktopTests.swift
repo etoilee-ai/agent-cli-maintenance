@@ -52,6 +52,43 @@ private struct Fixture {
     var discovery: DesktopDiscovery { DesktopDiscovery(home: home, applications: [apps]) }
 }
 
+private extension DesktopDiscovery {
+    static func verify(_ candidate: Candidate, reusing previous: Verified? = nil,
+                       signed: (URL, String) -> Bool) -> Verified? {
+        verifyDetailed(candidate, reusing: previous) { path, rule, target in
+            signed(path, rule) ? nil : Diagnostic(.signatureValidation, target)
+        }?.verified
+    }
+}
+
+@Test func verificationReportsTheFailedStepWithoutInferringPermissions() async throws {
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let slots = try await f.discovery.discover(.claudeCode)
+    let slot = try #require(slots.first)
+    let failed = try await DesktopDiscovery.verifyOnQueue(slot) { _, _, target in
+        DesktopDiscovery.Diagnostic(.signatureValidation, target, -67061)
+    }
+    #expect(failed.verified == nil)
+    #expect(failed.diagnostic == DesktopDiscovery.Diagnostic(.signatureValidation, .native, -67061))
+    let unsigned = try await DesktopDiscovery.verifyNativeDetailed(slot)
+    #expect(unsigned.verified == nil)
+    #expect(unsigned.diagnostic?.target == .native)
+    let entries = try await f.discovery.discover(.codex)
+    let direct = try #require(entries.first { $0.executable == f.direct })
+    let partial = try await DesktopDiscovery.verifyOnQueue(direct) { _, _, target in
+        target == .native ? nil : DesktopDiscovery.Diagnostic(.codeCreation, target, -1)
+    }
+    #expect(partial.verified != nil)
+    #expect(partial.verified?.managedBy == nil)
+    #expect(partial.diagnostic?.target == .parentApplication)
+    try files.removeItem(at: slot.bundle.appendingPathComponent("Contents/Info.plist"))
+    let missing = try await DesktopDiscovery.verifyNativeDetailed(slot)
+    #expect(missing.verified == nil)
+    #expect(missing.diagnostic?.stage == .metadata)
+    #expect(missing.diagnostic?.osStatus == nil)
+}
+
 @Test func desktopLayoutsAreReadOnlyAndIndependent() async throws {
     let f = try Fixture()
     defer { try? files.removeItem(at: f.home) }
@@ -82,8 +119,8 @@ private struct Fixture {
     defer { try? files.removeItem(at: f.home) }
     let entries = try await f.discovery.discover(.codex)
     let wrapper = try #require(entries.first { $0.layout == .wrapper })
-    let result = try await DesktopDiscovery.verifyOnQueue(wrapper, queue: UnexpectedQueue()) { _, _ in false }
-    #expect(result == nil)
+    let result = try await DesktopDiscovery.verifyOnQueue(wrapper, queue: UnexpectedQueue()) { _, _, _ in nil }
+    #expect(result.verified == nil)
     let cancelled = Task {
         withUnsafeCurrentTask { $0?.cancel() }
         return try await DesktopDiscovery.verifyNative(wrapper)
@@ -113,17 +150,17 @@ private struct Fixture {
     let (started, signal) = AsyncStream<Void>.makeStream()
     let task = Task {
         defer { signal.finish() }
-        return try await DesktopDiscovery.verifyOnQueue(direct, queue: queue) { url, _ in
+        return try await DesktopDiscovery.verifyOnQueue(direct, queue: queue) { url, _, _ in
             #expect(OperationQueue.current === queue)
             if url == direct.bundle {
                 Issue.record("Parent validation began after cancellation")
-                return false
+                return nil
             }
             signal.yield(())
             if release.wait(timeout: .now() + 10) == .timedOut {
                 Issue.record("Cancellation did not release the caller")
             }
-            return true
+            return nil
         }
     }
     var iterator = started.makeAsyncIterator()

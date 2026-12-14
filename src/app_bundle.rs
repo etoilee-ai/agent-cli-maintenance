@@ -26,6 +26,20 @@ impl Evidence {
 mod claude;
 
 #[cfg(target_os = "macos")]
+use crate::{
+    DesktopDiagnostic, DesktopVerificationStage as Stage, DesktopVerificationTarget as Subject,
+};
+
+#[cfg(target_os = "macos")]
+pub(crate) fn failure(stage: Stage) -> DesktopDiagnostic {
+    DesktopDiagnostic {
+        stage,
+        target: Subject::Native,
+        os_status: None,
+    }
+}
+
+#[cfg(target_os = "macos")]
 pub(crate) use claude::managed;
 
 #[cfg(target_os = "macos")]
@@ -112,26 +126,39 @@ mod mac {
         })
     }
 
-    fn signed(path: &Path, bundle: bool, requirement: &str) -> bool {
-        let Some(url) = CFURL::from_path(path, bundle) else {
-            return false;
+    fn signed(path: &Path, bundle: bool, requirement: &str) -> Result<(), DesktopDiagnostic> {
+        let failure = |stage, os_status| DesktopDiagnostic {
+            target: if bundle {
+                Subject::ParentApplication
+            } else {
+                Subject::Native
+            },
+            stage,
+            os_status,
         };
-        let Ok(code) = SecStaticCode::from_path(&url, Flags::NONE) else {
-            return false;
-        };
-        let Ok(rule) = requirement.parse() else {
-            return false;
-        };
+        let url =
+            CFURL::from_path(path, bundle).ok_or_else(|| failure(Stage::PathValidation, None))?;
+        let code = SecStaticCode::from_path(&url, Flags::NONE)
+            .map_err(|e| failure(Stage::CodeCreation, Some(e.code())))?;
+        let rule = requirement
+            .parse()
+            .map_err(|e: security_framework::base::Error| {
+                failure(Stage::RequirementCreation, Some(e.code()))
+            })?;
         code.check_validity(
             Flags::NO_NETWORK_ACCESS | Flags::CHECK_ALL_ARCHITECTURES,
             &rule,
         )
-        .is_ok()
+        .map_err(|e| failure(Stage::SignatureValidation, Some(e.code())))
     }
 
     // Require an Apple-issued Developer ID Application certificate and the exact
     // executable identifier. A team may ship several unrelated signed binaries.
-    pub(super) fn developer_id(path: &Path, team: &str, identifier: &str) -> bool {
+    pub(super) fn developer_id(
+        path: &Path,
+        team: &str,
+        identifier: &str,
+    ) -> Result<(), DesktopDiagnostic> {
         signed(
             path,
             false,
@@ -293,6 +320,7 @@ mod mac {
             codex_layout: Some(path.to_owned()),
             owner: None,
             desktop: Some(DesktopEntry {
+                diagnostic: Some(failure(Stage::PathValidation)),
                 kind: layout(path).map_or(DesktopEntryKind::Native, |(_, _, kind)| kind),
                 publisher: None,
                 maintenance: None,
@@ -306,6 +334,7 @@ mod mac {
             return Evidence::default();
         };
         let mut entry = DesktopEntry {
+            diagnostic: None,
             kind,
             publisher: None,
             maintenance: None,
@@ -313,19 +342,22 @@ mod mac {
         };
         let mut owner = None;
         let native = payload(real).unwrap_or_else(|| real.to_owned());
-        if crate::cli::runnable(&native)
-            && native.canonicalize().ok().as_ref() == Some(&native)
-            && verifier.publisher(&native, "2DC432GLL2", "codex")
-        {
+        if !crate::cli::runnable(&native) || native.canonicalize().ok().as_ref() != Some(&native) {
+            entry.diagnostic = Some(failure(Stage::PathValidation));
+        } else if let Err(reason) = verifier.publisher(&native, "2DC432GLL2", "codex") {
+            entry.diagnostic = Some(reason);
+        } else {
             // Both reviewed apps use the same bundle identifier. Verify the signed name
             // and sealed resources separately from the publisher of the native code.
-            if signed(
+            if let Err(reason) = signed(
                 root,
                 true,
                 &format!(
                     r#"anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2" and identifier "{ID}" and info[CFBundleIdentifier] = "{ID}" and info[CFBundleName] = "{name}""#
                 ),
             ) {
+                entry.diagnostic = Some(reason);
+            } else {
                 owner = Some(ApplicationOwner {
                     name: name.into(),
                     bundle_id: ID.into(),
@@ -444,7 +476,12 @@ struct PublisherKey {
 
 #[cfg(target_os = "macos")]
 impl Verifier {
-    fn publisher(&mut self, path: &Path, team: &'static str, identifier: &'static str) -> bool {
+    fn publisher(
+        &mut self,
+        path: &Path,
+        team: &'static str,
+        identifier: &'static str,
+    ) -> Result<(), DesktopDiagnostic> {
         self.publisher_with(path, team, identifier, || {
             mac::developer_id(path, team, identifier)
         })
@@ -455,15 +492,15 @@ impl Verifier {
         path: &Path,
         team: &'static str,
         identifier: &'static str,
-        validate: impl FnOnce() -> bool,
-    ) -> bool {
+        validate: impl FnOnce() -> Result<(), DesktopDiagnostic>,
+    ) -> Result<(), DesktopDiagnostic> {
         use std::os::unix::fs::MetadataExt;
         // Only the direct Mach-O has no CLI bundle seal. A plist snapshot
         // cannot stand in for fresh verification of other sealed resources.
         let direct = path.ends_with(mac::DIRECT);
         let plist = PlistIdentity::read(path);
         if !direct && plist.is_none() {
-            return false;
+            return Err(failure(Stage::Metadata));
         }
         let read = || {
             let file = crate::identity::file_identity(path).ok()?;
@@ -475,17 +512,20 @@ impl Verifier {
                 identifier,
             })
         };
-        let Some(key) = read() else { return false };
+        let Some(key) = read() else {
+            return Err(failure(Stage::Identity));
+        };
         if direct && self.checked.contains(&key) {
-            return true;
+            return Ok(());
         }
-        if !validate() || read().as_ref() != Some(&key) || PlistIdentity::read(path) != plist {
-            return false;
+        validate()?;
+        if read().as_ref() != Some(&key) || PlistIdentity::read(path) != plist {
+            return Err(failure(Stage::Identity));
         }
         if direct {
             self.checked.insert(key);
         }
-        true
+        Ok(())
     }
 
     fn evaluate(&mut self, host: &HostEnv, path: &Path, snapshot: &Snapshot) -> Evidence {
@@ -504,7 +544,11 @@ impl Verifier {
                 || Snapshot::read(path).as_ref() != Some(snapshot)
                 || blocked_link(host, path))
         {
-            return mac::rejected(path);
+            let mut invalid = mac::rejected(path);
+            if let Some(desktop) = &mut invalid.desktop {
+                desktop.diagnostic = Some(failure(Stage::Identity));
+            }
+            return invalid;
         }
         result
     }
@@ -623,8 +667,16 @@ mod tests {
         let direct = root.join("Codex.app/Contents/Resources/codex");
         fs::create_dir_all(direct.parent().unwrap()).unwrap();
         fs::write(&direct, b"direct").unwrap();
-        assert!(verifier.publisher_with(&direct, "team", "codex", || true));
-        assert!(verifier.publisher_with(&direct, "team", "codex", || unreachable!()));
+        assert!(
+            verifier
+                .publisher_with(&direct, "team", "codex", || Ok(()))
+                .is_ok()
+        );
+        assert!(
+            verifier
+                .publisher_with(&direct, "team", "codex", || unreachable!())
+                .is_ok()
+        );
         for relative in [
             "claude.app/Contents/MacOS/claude",
             "Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
@@ -636,19 +688,37 @@ mod tests {
             let plist = contents.join("Info.plist");
             fs::write(&plist, b"metadata").unwrap();
             let snapshot = Snapshot::read(&cli).unwrap();
-            assert!(verifier.publisher_with(&cli, "team", "cli", || true));
+            assert!(
+                verifier
+                    .publisher_with(&cli, "team", "cli", || Ok(()))
+                    .is_ok()
+            );
             fs::write(contents.join("resource"), b"changed").unwrap();
-            assert!(!verifier.publisher_with(&cli, "team", "cli", || false));
-            assert!(!verifier.publisher_with(&cli, "team", "cli", || {
-                let copy = contents.join("replacement");
-                fs::copy(&plist, &copy).unwrap();
-                fs::rename(copy, &plist).unwrap();
-                true
-            }));
+            assert!(
+                verifier
+                    .publisher_with(&cli, "team", "cli", || Err(failure(
+                        Stage::SignatureValidation
+                    )))
+                    .is_err()
+            );
+            assert!(
+                verifier
+                    .publisher_with(&cli, "team", "cli", || {
+                        let copy = contents.join("replacement");
+                        fs::copy(&plist, &copy).unwrap();
+                        fs::rename(copy, &plist).unwrap();
+                        Ok(())
+                    })
+                    .is_err()
+            );
             assert!(Snapshot::confirm(Some(&snapshot), &cli, Some(&cli)).is_err());
             fs::rename(&plist, contents.join("external")).unwrap();
             symlink("external", &plist).unwrap();
-            assert!(!verifier.publisher_with(&cli, "team", "cli", || true));
+            assert!(
+                verifier
+                    .publisher_with(&cli, "team", "cli", || Ok(()))
+                    .is_err()
+            );
         }
     }
 

@@ -75,6 +75,10 @@ impl Error {
         };
         ErrorResponse {
             error: code,
+            desktop_diagnostic: match error {
+                Self::DesktopVerification(diagnostic) => Some(*diagnostic),
+                _ => None,
+            },
             install_diagnostic: self.install_diagnostic(),
             launch_problem: matches!(error, Self::BrokenLauncher { .. })
                 .then_some(LaunchProblem::BrokenLauncher),
@@ -105,6 +109,26 @@ impl Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_failure_keeps_status_and_preserves_legacy_error_fields() {
+        let error = Error::DesktopVerification(DesktopDiagnostic {
+            target: DesktopVerificationTarget::Native,
+            stage: DesktopVerificationStage::SignatureValidation,
+            os_status: Some(-67061),
+        })
+        .at_stage(Stage::Verify);
+        let response = serde_json::to_value(error.response()).unwrap();
+        assert_eq!(response["stage"], "verify");
+        assert_eq!(response["error"], "failed");
+        assert_eq!(
+            response["desktop_diagnostic"],
+            serde_json::json!({
+                "target":"native", "stage":"signature_validation", "os_status":-67061
+            })
+        );
+        assert!(Error::Busy.response().desktop_diagnostic.is_none());
+    }
 
     #[test]
     fn cleanup_overrides_operation_context_without_losing_the_cause() {
