@@ -9,7 +9,7 @@ Update the npm package, both Rust crate versions, the maintenance crate's contra
 - `changes` determines whether the installed-host tests must run a real npm CLI upgrade.
 - `build` and `desktop` build and test the native CLI and the independent desktop controller and window on macOS arm64, macOS x64 and Windows x64.
 - `pack-rust` verifies the Rust crates. `pack` packages the npm tarball and Swift tools from the tested native binaries.
-- Both `embedded-swift` jobs (macOS arm64 and x64 with Node.js 24) verify the signed Swift app and compare the bundled helper with the npm executable.
+- Both `embedded-swift` jobs (macOS arm64 and x64 with Node.js 24) compare the helper from the Swift tools archive byte for byte with the installed npm executable. They then build, sign and verify the Swift app.
 - All six `installed-host` jobs test the installed candidate on the three platforms with Node.js 20 and 24.
 
 A failed, skipped or cancelled prerequisite fails the gate, as does a missing or invalid upgrade decision from `changes`.
