@@ -200,25 +200,16 @@ mod mac {
                     let (Ok(base), Ok(real)) = (root.canonicalize(), pending.canonicalize()) else {
                         return true;
                     };
-                    let endpoint = layout(&real);
-                    if root == prefix && protected_depth.is_none() && desktop_root(&base) {
-                        // A root alias can change the depth of the bundle. Start the
-                        // remaining walk at its physical location. Allow ordinary
-                        // parent traversal to a standalone file only while no link
-                        // *inside* the bundle has been followed.
-                        if let Some((app, _, _)) = endpoint {
-                            if app != base {
-                                return true;
-                            }
-                            protected_depth = Some(base.components().count());
-                        } else if real.starts_with(&base) {
-                            return true;
-                        }
-                        next = Some(base.join(parts.as_path()));
-                        break;
-                    }
-                    if !endpoint.is_some_and(|(app, _, _)| app == base) {
-                        return true;
+                    // Use canonical paths only for comparison. Expand even a root
+                    // alias one hop at a time below, since its destination may
+                    // itself cross a link inside a different application.
+                    match layout(&real) {
+                        Some((app, _, _)) if app == base => {}
+                        None if root == prefix
+                            && protected_depth.is_none()
+                            && desktop_root(&base)
+                            && !real.starts_with(&base) => {}
+                        _ => return true,
                     }
                 }
                 prefix.pop();
@@ -489,6 +480,15 @@ mod tests {
         fs::write(&cli, b"unsigned").unwrap();
         symlink(&bundle, home.join("Codex.app")).unwrap();
         symlink(&cli, home.join("installed/return")).unwrap();
+        let bridge = home.join("first/Codex.app/Contents/bridge");
+        fs::create_dir_all(bridge.parent().unwrap()).unwrap();
+        symlink(&bundle, &bridge).unwrap();
+        let alias_root = home.join("aliases/Codex.app");
+        fs::create_dir_all(alias_root.parent().unwrap()).unwrap();
+        symlink(&bridge, &alias_root).unwrap();
+        let crossed = alias_root.join("Contents/Resources/codex");
+        assert_eq!(crossed.canonicalize().unwrap(), cli);
+        assert!(blocked_link(&crossed));
         let escape = home.join("Codex.app/../return");
         assert_eq!(escape.canonicalize().unwrap(), cli);
         assert!(blocked_link(&escape));
