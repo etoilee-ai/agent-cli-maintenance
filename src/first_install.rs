@@ -225,6 +225,13 @@ impl Maintenance<'_> {
         // The host may cancel or replace its selection inside the callback.
         control.check().map_err(auth_error)?;
         selection.recheck(self.host, target).map_err(auth_error)?;
+        #[cfg(target_os = "macos")]
+        {
+            selection
+                .revalidate_bundle(self.host, target)
+                .map_err(auth_error)?;
+            control.check().map_err(auth_error)?;
+        }
         let authentication =
             match selection.status_blocking(self.host, target, shutdown, stopping, interruptible) {
                 Err(Error::TimedOut) => CliAuthentication::Unknown,

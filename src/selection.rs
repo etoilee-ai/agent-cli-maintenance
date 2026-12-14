@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 pub(crate) struct Selection {
     pub(crate) launcher: PathBuf,
     identity: FileIdentity,
+    #[cfg(target_os = "macos")]
+    plist: Option<crate::app_bundle::PlistIdentity>,
     entry: Option<FileIdentity>,
     node: Option<(PathBuf, FileIdentity)>,
     payloads: Vec<(PathBuf, Option<FileIdentity>)>,
@@ -108,6 +110,8 @@ impl Selection {
         let native = crate::cli_update_plan::native_launcher(host, &launcher, target);
         Ok(Self {
             launcher,
+            #[cfg(target_os = "macos")]
+            plist: crate::app_bundle::PlistIdentity::read(&identity.0),
             identity,
             entry,
             payloads,
@@ -138,6 +142,14 @@ impl Selection {
             .iter()
             .map(|(path, file)| (NativePath(path), file.as_ref().map(identity_key)))
             .collect();
+        #[cfg(target_os = "macos")]
+        let payloads = {
+            let mut files = payloads;
+            if let Some(plist) = &self.plist {
+                files.push((NativePath(&plist.file.0), Some(identity_key(&plist.file))));
+            }
+            files
+        };
         let command = crate::LoginCommand {
             program: self.program().to_owned(),
             args: recipe
@@ -200,6 +212,21 @@ impl Selection {
         } else {
             &self.launcher
         }
+    }
+
+    // Between two provider invocations a bundle resource can change even
+    // when the selected executable and Info.plist still match.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn revalidate_bundle(
+        &self,
+        host: &HostEnv,
+        target: Target<'_>,
+    ) -> Result<(), Error> {
+        if self.plist.is_some() && Self::discover_for(host, target, Some(&self.launcher))? != *self
+        {
+            return Err(Error::TargetChanged);
+        }
+        Ok(())
     }
 
     pub(crate) fn recheck(&self, host: &HostEnv, target: Target<'_>) -> Result<(), Error> {
