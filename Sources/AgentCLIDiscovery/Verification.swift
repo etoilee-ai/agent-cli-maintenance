@@ -124,22 +124,36 @@ extension DesktopDiscovery {
     /// Returns the same evidence plus a diagnostic when available. Cancellation still throws.
     public static func verifyNativeDetailed(_ candidate: Candidate,
                                             reusing previous: Verified? = nil) async throws -> VerificationResult {
-        try await verifyOnQueue(candidate, reusing: previous, validate: validateSignature)
+        try await verifyOnQueue(candidate, reusing: previous)
     }
+
+    typealias Validator = @Sendable (URL, String, Diagnostic.Target) -> Diagnostic?
+    typealias Sample = (result: VerificationResult, timing: VerificationTiming?)
 
     static func verifyOnQueue(_ candidate: Candidate, reusing previous: Verified? = nil,
                               queue: OperationQueue = signatureQueue,
-                              validate: @escaping @Sendable (URL, String, Diagnostic.Target) -> Diagnostic?) async throws -> VerificationResult {
+                              validate: Validator? = nil) async throws -> VerificationResult {
+        try await runVerification(candidate, reusing: previous, queue: queue, validate: validate).result
+    }
+
+    static func runVerification(_ candidate: Candidate, reusing previous: Verified? = nil,
+                                queue: OperationQueue = signatureQueue, timed: Bool = false,
+                                validate: Validator? = nil) async throws -> Sample {
         try Task.checkCancellation()
-        guard candidate.layout != .wrapper else { return VerificationResult(verified: nil, diagnostic: nil) }
-        let (results, output) = AsyncStream<VerificationResult>.makeStream()
+        guard candidate.layout != .wrapper else { return (VerificationResult(verified: nil, diagnostic: nil), nil) }
+        let (results, output) = AsyncStream<Sample>.makeStream()
         let operation = BlockOperation()
         operation.qualityOfService = signatureQoS(Task.currentPriority)
+        let submitted = timed ? DispatchTime.now().uptimeNanoseconds : nil
         operation.addExecutionBlock { [weak operation] in
             guard let operation, !operation.isCancelled else { return }
-            if let value = verifyDetailed(candidate, reusing: previous, cancelled: { operation.isCancelled }, validate: validate) {
-                output.yield(value)
+            let recorder = submitted.map(VerificationTiming.Recorder.init)
+            let value = verifyDetailed(candidate, reusing: previous, recorder: recorder,
+                                       cancelled: { operation.isCancelled }) { path, rule, target in
+                if let validate { return validate(path, rule, target) }
+                return validateSignature(path, rule, target, recorder: recorder)
             }
+            if let value { output.yield((value, recorder?.snapshot)) }
         }
         operation.completionBlock = { output.finish() }
         // An in-flight Security call cannot be interrupted. Stop waiting on
@@ -158,10 +172,12 @@ extension DesktopDiscovery {
     }
 
     static func verifyDetailed(_ candidate: Candidate, reusing previous: Verified? = nil,
+                       recorder: VerificationTiming.Recorder? = nil,
                        cancelled: () -> Bool = { false },
                        validate: (URL, String, Diagnostic.Target) -> Diagnostic?) -> VerificationResult? {
         let path = candidate.executable
         guard candidate.layout != .wrapper else { return VerificationResult(verified: nil, diagnostic: nil) }
+        recorder?.start()
         guard let before = FileIdentity(path) else { return .failure(Diagnostic(.pathValidation)) }
         // Pin the actual file across Security's lookup. A path-only before/after
         // comparison cannot detect an ancestor renamed away and restored.
@@ -169,22 +185,29 @@ extension DesktopDiscovery {
         guard fd >= 0 else { return .failure(Diagnostic(.pathValidation)) }
         defer { _ = close(fd) }
         guard FileIdentity(descriptor: fd) == before else { return .failure(Diagnostic(.identity)) }
+        recorder?.mark(.identity)
         #if canImport(Darwin)
+        recorder?.start()
         guard let guardPath = PathGuard(path, expected: before) else { return .failure(Diagnostic(.pathValidation)) }
+        recorder?.mark(.pathGuard)
         let pinned = path
         #else
         // Non-macOS test hosts have no Security framework or bundle verification.
         let pinned = URL(fileURLWithPath: "/dev/fd/\(fd)", isDirectory: false)
         #endif
+        recorder?.start()
         let claude = candidate.application == .claude
         let bundled = claude || candidate.wrapper != nil
         let nativeBundle = path.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let metadata = bundled ? Metadata(nativeBundle) : nil
         if bundled && metadata == nil { return .failure(Diagnostic(.metadata)) }
+        recorder?.mark(.metadata)
         #if canImport(Darwin)
         // Main executables in both CLI bundles can seal external plists.
+        recorder?.start()
         let plistGuard = metadata.flatMap { PathGuard($0.url, expected: $0.identity, executable: false) }
         if bundled && plistGuard == nil { return .failure(Diagnostic(.pathValidation)) }
+        recorder?.mark(.plistGuard)
         #endif
         let team = claude ? "Q6L2SF6YDW" : "2DC432GLL2"
         let identifier = claude ? "com.anthropic.claude-code" : "codex"
@@ -204,7 +227,9 @@ extension DesktopDiscovery {
         let owner: Application?
         var diagnostic: Diagnostic?
         if claude {
+            recorder?.start()
             guard version(candidate.bundle) == candidate.declaredVersion else { return .failure(Diagnostic(.metadata)) }
+            recorder?.mark(.version)
             owner = .claude
         } else {
             let seal = developer + " and identifier \"com.openai.codex\""
@@ -214,25 +239,31 @@ extension DesktopDiscovery {
             diagnostic = validate(candidate.bundle, seal, .parentApplication)
             owner = diagnostic == nil ? candidate.application : nil
         }
+        recorder?.start()
         guard metadata?.isCurrent != false, FileIdentity(descriptor: fd) == before, FileIdentity(path) == before else { return .failure(Diagnostic(.identity)) }
         #if canImport(Darwin)
         guard guardPath.unchanged, plistGuard?.unchanged != false else { return .failure(Diagnostic(.identity)) }
         #endif
+        recorder?.mark(.finalChecks)
         let verified = Verified(executable: path, teamIdentifier: team, signingIdentifier: identifier,
                         managedBy: owner, identity: before, metadata: metadata)
         return VerificationResult(verified: verified, diagnostic: diagnostic)
     }
 
     private static func validateSignature(_ path: URL, _ requirement: String,
-                                          _ target: Diagnostic.Target) -> Diagnostic? {
+                                          _ target: Diagnostic.Target, recorder: VerificationTiming.Recorder?) -> Diagnostic? {
         #if canImport(Security)
         var code: SecStaticCode?
         var rule: SecRequirement?
+        recorder?.start()
         let creation = SecStaticCodeCreateWithPath(path as CFURL, [], &code)
+        recorder?.mark(.codeCreation)
         guard creation == errSecSuccess, let code else {
             return Diagnostic(.codeCreation, target, creation == errSecSuccess ? nil : creation)
         }
+        recorder?.start()
         let compilation = SecRequirementCreateWithString(requirement as CFString, [], &rule)
+        recorder?.mark(.requirementCreation)
         guard compilation == errSecSuccess, let rule else {
             return Diagnostic(.requirementCreation, target, compilation == errSecSuccess ? nil : compilation)
         }
@@ -240,7 +271,9 @@ extension DesktopDiscovery {
         // omit the symbolic constant from the Swift overlay.
         let offline: UInt32 = 1 << 29
         let flags = SecCSFlags(rawValue: UInt32(kSecCSCheckAllArchitectures) | offline)
+        recorder?.start()
         let status = SecStaticCodeCheckValidity(code, flags, rule)
+        recorder?.mark(.validity)
         return status == errSecSuccess ? nil : Diagnostic(.signatureValidation, target, status)
         #else
         return Diagnostic(.codeCreation, target)
