@@ -201,11 +201,10 @@ pub(crate) fn resolve(
         return Ok(facts);
     }
     #[cfg(target_os = "macos")]
-    if target.cli == crate::providers::CODEX.cli
-        && let Some(inner) = facts
-            .resolved
-            .as_deref()
-            .and_then(crate::app_bundle::payload)
+    if let Some(inner) = facts
+        .resolved
+        .as_deref()
+        .and_then(crate::app_bundle::payload)
         && !cli::runnable(&inner)
     {
         facts.problem = Some(LaunchProblem::BrokenLauncher);

@@ -34,7 +34,7 @@ pub(crate) fn collect(
         control.check()?;
         let (context, launch, requires_pin) = candidate_context(host, target, &path)?;
         let executable = path.executable;
-        let evidence = verifier.evidence(host, target, &executable);
+        let evidence = verifier.evidence(host, &executable);
         if launch.problem.is_none()
             && let Some(first) = candidates.iter_mut().find(|c| {
                 c.launch.problem.is_none()

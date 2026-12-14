@@ -39,7 +39,6 @@ impl Selection {
         {
             let evidence = verifier.verify_selected(
                 host,
-                target,
                 &selected.launcher,
                 &selected.identity,
                 &selected.payloads,
@@ -94,9 +93,7 @@ impl Selection {
             vec![]
         };
         #[cfg(target_os = "macos")]
-        let payloads = if target.cli == crate::providers::CODEX.cli
-            && let Some(inner) = crate::app_bundle::payload(&identity.0)
-        {
+        let payloads = if let Some(inner) = crate::app_bundle::payload(&identity.0) {
             let id = file_identity(&inner).map_err(|source| Error::BrokenLauncher {
                 launcher: launcher.clone(),
                 entry: inner.clone(),

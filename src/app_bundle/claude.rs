@@ -356,6 +356,16 @@ mod tests {
                 .iter()
                 .any(|p| p.executable == cli)
         );
+        let mut codex = crate::providers::CODEX;
+        codex.name = target.name;
+        assert!(
+            super::super::directories(&host, codex, &|| Ok(()))
+                .unwrap()
+                .iter()
+                .any(|d| d.ends_with("Codex.app/Contents/Resources"))
+        );
+        target.cli.program = "custom";
+        target.name = "Voice custom provider";
         let invalid = root.join("claude-code-fixed/a/claude");
         fs::copy(&cli, &invalid).unwrap();
         let alias = host.home.join("claude");
