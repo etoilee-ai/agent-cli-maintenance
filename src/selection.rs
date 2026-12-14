@@ -94,7 +94,7 @@ impl Selection {
             vec![]
         };
         #[cfg(target_os = "macos")]
-        let payloads = if target.cli == crate::providers::CODEX.cli
+        let payloads = if crate::app_bundle::codex(target)
             && let Some(inner) = crate::app_bundle::payload(&identity.0)
         {
             let id = file_identity(&inner).map_err(|source| Error::BrokenLauncher {
