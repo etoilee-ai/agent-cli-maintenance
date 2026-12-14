@@ -76,7 +76,7 @@ func localClaudeDesktopBenchmark() async throws {
             $0.desktop?.claudeDesktop?.publisher == .anthropic && $0.desktop?.maintenance == .parentApplication &&
             $0.probe.status == .notRequested
         }
-        guard Set(verified.compactMap { $0.launch.resolved }) == paths
+        guard Set(verified.compactMap(\.launch.resolved).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }) == paths
         else { throw BenchmarkFailure.unverified }
     }
     do {

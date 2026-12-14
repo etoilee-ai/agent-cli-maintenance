@@ -304,6 +304,12 @@ private struct Fixture {
 }
 #endif
 
+// Compare both spellings of a Darwin temporary home (/var and /private/var)
+// using the same Foundation normalization. Keep saved launcher paths literal.
+private func normalized(_ path: String) -> String {
+    URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+}
+
 @Test(.enabled(if: tool != nil))
 func desktopDiscoveryComparison() async throws {
     let f = try Fixture()
@@ -312,10 +318,6 @@ func desktopDiscoveryComparison() async throws {
     let client = MaintenanceClient(executable: helper, environment: ["HOME": f.home.path, "PATH": "/usr/bin:/bin"])
     for (provider, local) in [(Provider.codex, DesktopDiscovery.Provider.codex), (.claudeCode, .claudeCode)] {
         let inventory = try await f.discovery.discover(local)
-        // Darwin can report temporary homes under either /var or /private/var.
-        func normalized(_ path: String) -> String {
-            URL(fileURLWithPath: path).resolvingSymlinksInPath().path
-        }
         let rust = try await client.discover(provider).value.candidates.filter {
             $0.launch.executable.map(normalized)?.hasPrefix(normalized(f.home.path) + "/") == true
         }
@@ -409,15 +411,15 @@ private func identicalClaudeCopies(_ f: Fixture) async throws -> [DesktopDiscove
 // Also run from the signed helper job on both macOS architectures.
 private func compareClaudeCopies(_ f: Fixture, _ client: MaintenanceClient) async throws {
     let slots = try await identicalClaudeCopies(f)
-    let home = f.home.resolvingSymlinksInPath().path + "/"
+    let home = normalized(f.home.path) + "/"
     let rows = try await client.discover(.claudeCode).value.candidates.filter {
-        $0.launch.resolved?.hasPrefix(home) == true
+        $0.launch.resolved.map(normalized)?.hasPrefix(home) == true
     }
     let standalone = try #require(rows.first)
-    #expect(standalone.launch.resolved == home + ".local/bin/claude")
+    #expect(standalone.launch.resolved.map(normalized) == home + ".local/bin/claude")
     #expect(standalone.desktop == nil)
     let copies = Array(rows.dropFirst())
-    #expect(copies.map { $0.launch.resolved } == slots.map { Optional($0.executable.resolvingSymlinksInPath().path) })
+    #expect(copies.compactMap(\.launch.resolved).map(normalized) == slots.map { normalized($0.executable.path) })
     #expect(copies.map { $0.desktop?.claudeDesktop?.declaredVersion } == slots.map(\.declaredVersion))
     #expect(copies.compactMap { $0.desktop?.claudeDesktop?.layout.rawValue } == slots.map { $0.layout.rawValue })
     #expect(copies.allSatisfy {
