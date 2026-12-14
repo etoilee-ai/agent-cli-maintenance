@@ -61,6 +61,33 @@ private extension DesktopDiscovery {
     }
 }
 
+@Test func timingIsOptInAndCountsOnlySystemChecks() async throws {
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let slots = try await f.discovery.discover(.claudeCode)
+    let slot = try #require(slots.first)
+    let plain = try await DesktopDiscovery.runVerification(slot) { _, _, _ in nil }
+    #expect(plain.timing == nil)
+    let sample = try await DesktopDiscovery.runVerification(slot, timed: true) { _, _, _ in nil }
+    #expect(plain.result.verified?.executable == slot.executable)
+    #expect(sample.result.verified?.executable == slot.executable)
+    let timing = try #require(sample.timing)
+    #expect(timing.validityCalls == 0)
+    #expect(timing.nanoseconds[.validity] == nil)
+    for phase in [VerificationTiming.Phase.queue, .identity, .metadata, .version, .finalChecks] {
+        #expect(timing.nanoseconds[phase] != nil)
+    }
+    #if canImport(Darwin)
+    #expect(timing.nanoseconds[.pathGuard] != nil)
+    #expect(timing.nanoseconds[.plistGuard] != nil)
+    #endif
+    let failure = DesktopDiscovery.Diagnostic(.signatureValidation, .native, -1)
+    let failed = try await DesktopDiscovery.runVerification(slot, timed: true) { _, _, _ in failure }
+    #expect(failed.result.diagnostic == failure)
+    #expect(failed.timing?.nanoseconds[.version] == nil)
+    #expect(failed.timing?.nanoseconds[.finalChecks] == nil)
+}
+
 @Test func verificationReportsTheFailedStepWithoutInferringPermissions() async throws {
     let f = try Fixture()
     defer { try? files.removeItem(at: f.home) }
@@ -478,9 +505,13 @@ func signedDesktopSample() async throws {
     let name = try #require(ProcessInfo.processInfo.environment["DESKTOP_SAMPLE_APP"])
     let candidate = try #require(native.first { $0.application.rawValue == name })
     let start = DispatchTime.now().uptimeNanoseconds
-    let verified = try await DesktopDiscovery.verifyNative(candidate)
+    let sample = try await DesktopDiscovery.runVerification(candidate, timed: true)
     let elapsed = DispatchTime.now().uptimeNanoseconds - start
-    let evidence = try #require(verified)
+    let evidence = try #require(sample.result.verified)
+    #expect(sample.timing?.validityCalls == 2)
+    for phase in [VerificationTiming.Phase.codeCreation, .requirementCreation, .validity] {
+        #expect(sample.timing?.nanoseconds[phase] != nil)
+    }
     #expect(evidence.managedBy?.rawValue == name)
     #expect(evidence.teamIdentifier == "2DC432GLL2")
     print("Desktop signed native + parent seal: \(name) \(elapsed / 1000)us")

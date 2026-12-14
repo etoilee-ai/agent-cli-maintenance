@@ -198,6 +198,32 @@ Neither requests probes, login or updates. The default benchmark only uses Swift
 inventory and native verification. Ordinary CI needs no personal installation.
 
 Each group prints microseconds for its first timed call and nearest-rank p50,
-p95, minimum and maximum over 20 serial warm calls. Inventory runs once before
+p95, minimum and maximum over 20 serial warm calls by default. Set
+`CLAUDE_DESKTOP_BENCHMARK_SAMPLES` to an integer from 1 through 1000 for each
+group. Small runs are useful for smoke tests. With 20 samples, p95 is the second
+slowest call. Repeat longer runs to check how often a spike recurs.
+
+Inventory runs once before
 timing to identify the sample. First-call results can include OS cache effects.
 Compare equivalent work on the same machine. There is no performance threshold.
+
+Only the per-slot Swift verification group enables internal timing. Output uses
+slot numbers and layouts, and omits paths. Read the p95 and max sample lines
+first. Each pairs one observed end-to-end duration with its own phases. Separate
+phase percentiles can come from different calls and should never be summed.
+
+| Field | What it measures |
+| --- | --- |
+| `queue` | Operation submission setup through worker start, including scheduling and any backlog |
+| `identity`, `pathGuard` | Executable identity and open file checks, then path guard setup |
+| `metadata`, `plistGuard` | Bundle metadata lookup and plist guard setup |
+| `codeCreation`, `requirementCreation`, `validity` | Security.framework code creation, requirement compilation and signature validation |
+| `validityCalls` | Actual calls to `SecStaticCodeCheckValidity`. Expect one per successful Claude slot per pass, including identical copies at different paths |
+| `version`, `finalChecks` | Declared version reread, then identity and path guard rechecks |
+
+Total time includes uninstrumented work such as resuming the caller. This serial
+run gives a baseline for queue delay under light load. It cannot measure
+contention in a busy host. If validity dominates, compare repeated runs on the
+same signed build before changing concurrency. The helper and SDK groups time
+whole requests across candidates. Their percentiles cannot isolate transport
+cost or identify which Security call was slow.

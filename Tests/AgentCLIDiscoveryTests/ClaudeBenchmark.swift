@@ -1,23 +1,73 @@
-import AgentCLIDiscovery
+@testable import AgentCLIDiscovery
 @testable import AgentCLIMaintenance
 import Foundation
 import Testing
 
-private enum BenchmarkFailure: Error { case empty, changed, unverified, helper }
+private enum BenchmarkFailure: Error { case empty, changed, unverified, helper, sampleCount, missingTiming }
 
-private func measure<T>(_ label: String, validate: (T) throws -> Void,
-                        run: () async throws -> T) async throws {
-    var samples: [UInt64] = []
-    for _ in 0...20 {
+private func warmCount(_ input: String?) throws -> Int {
+    guard let input else { return 20 }
+    guard let count = Int(input), (1...1000).contains(count) else { throw BenchmarkFailure.sampleCount }
+    return count
+}
+
+// Zero-based nearest rank among warm samples only.
+private func rank(_ percentile: Int, _ count: Int) -> Int { (percentile * count - 1) / 100 }
+
+@Test func benchmarkSampleBoundsAndRanks() throws {
+    #expect(try warmCount(nil) == 20)
+    #expect(try warmCount("1000") == 1000)
+    for invalid in ["", "0", "-1", "1001", "x"] {
+        #expect(throws: BenchmarkFailure.self) { try warmCount(invalid) }
+    }
+    #expect(rank(95, 1) == 0)
+    #expect(rank(50, 20) == 9)
+    #expect(rank(95, 20) == 18)
+    #expect(rank(95, 21) == 19)
+}
+
+private struct Sample {
+    let elapsed: UInt64
+    let timing: VerificationTiming?
+}
+
+private func measure<T>(_ label: String, warm: Int, timing: (T) -> VerificationTiming? = { _ in nil },
+                        validate: (T) throws -> Void, run: () async throws -> T) async throws {
+    var samples: [Sample] = []
+    for _ in 0...warm {
         let start = DispatchTime.now().uptimeNanoseconds
         let value = try await run()
         let elapsed = DispatchTime.now().uptimeNanoseconds - start
         try validate(value)
-        samples.append(elapsed / 1000)
+        samples.append(Sample(elapsed: elapsed, timing: timing(value)))
     }
     let first = samples.removeFirst()
-    samples.sort()
-    print("\(label) us first=\(first) warm=20 min=\(samples[0]) p50=\(samples[9]) p95=\(samples[18]) max=\(samples[19])")
+    samples.sort { $0.elapsed < $1.elapsed }
+    let median = rank(50, warm)
+    let tail = rank(95, warm)
+    func summary(_ name: String, _ initial: UInt64, _ sorted: [UInt64]) {
+        print("\(name) us first=\(initial / 1000) warm=\(warm) min=\(sorted[0] / 1000) "
+              + "p50=\(sorted[median] / 1000) p95=\(sorted[tail] / 1000) max=\(sorted[warm - 1] / 1000)")
+    }
+    summary(label, first.elapsed, samples.map(\.elapsed))
+    guard let initial = first.timing else { return }
+    let timings = samples.compactMap(\.timing)
+    guard timings.count == warm else { throw BenchmarkFailure.missingTiming }
+    print("\(label) validityCalls first=\(initial.validityCalls) warmTotal=\(timings.map(\.validityCalls).reduce(0, +))")
+    for phase in VerificationTiming.Phase.allCases {
+        guard let value = initial.nanoseconds[phase] else { continue }
+        let durations = timings.compactMap { $0.nanoseconds[phase] }
+        guard durations.count == warm else { throw BenchmarkFailure.missingTiming }
+        summary("\(label) \(phase.rawValue)", value, durations.sorted())
+    }
+    // Keep the stages of the same slow call together. Marginal p95s cannot be added.
+    for (name, index) in [("p95", tail), ("max", warm - 1)] {
+        let detail = VerificationTiming.Phase.allCases.compactMap { phase in
+            timings[index].nanoseconds[phase].map { "\(phase.rawValue)=\($0 / 1000)" }
+        }
+        print("\(label) \(name) sample us total=\(samples[index].elapsed / 1000) "
+              + "validityCalls=\(timings[index].validityCalls) " + detail.joined(separator: " "))
+    }
 }
 
 private let benchmarkHome = ProcessInfo.processInfo.environment["CLAUDE_DESKTOP_BENCHMARK_HOME"]
@@ -26,6 +76,7 @@ private let benchmarkHome = ProcessInfo.processInfo.environment["CLAUDE_DESKTOP_
 @Test(.enabled(if: benchmarkHome?.hasPrefix("/") == true))
 func localClaudeDesktopBenchmark() async throws {
     guard let benchmarkHome else { return }
+    let warm = try warmCount(ProcessInfo.processInfo.environment["CLAUDE_DESKTOP_BENCHMARK_SAMPLES"])
     let discovery = DesktopDiscovery(home: URL(fileURLWithPath: benchmarkHome))
     let slots = try await discovery.discover(.claudeCode)
     guard !slots.isEmpty else { throw BenchmarkFailure.empty }
@@ -40,10 +91,10 @@ func localClaudeDesktopBenchmark() async throws {
         guard let evidence, evidence.managedBy == .claude, evidence.isCurrent
         else { throw BenchmarkFailure.unverified }
     }
-    try await measure("Swift inventory", validate: inventory) { try await discovery.discover(.claudeCode) }
+    try await measure("Swift inventory", warm: warm, validate: inventory) { try await discovery.discover(.claudeCode) }
     for all in [false, true] {
         let label = all ? "Swift inventory + all" : "Swift inventory + first"
-        try await measure(label, validate: { (sample: ([DesktopDiscovery.Candidate], [DesktopDiscovery.Verified?])) in
+        try await measure(label, warm: warm, validate: { (sample: ([DesktopDiscovery.Candidate], [DesktopDiscovery.Verified?])) in
             try inventory(sample.0)
             for item in sample.1 { try verified(item) }
         }) {
@@ -56,8 +107,12 @@ func localClaudeDesktopBenchmark() async throws {
         }
     }
     for (index, item) in slots.enumerated() {
-        try await measure("Swift verification #\(index + 1) \(item.layout.rawValue)", validate: verified) {
-            try await DesktopDiscovery.verifyNative(item)
+        let label = "Swift verification #\(index + 1) \(item.layout.rawValue)"
+        try await measure(label, warm: warm, timing: { $0.timing }, validate: { (sample: DesktopDiscovery.Sample) in
+            try verified(sample.result.verified)
+            guard sample.timing != nil else { throw BenchmarkFailure.missingTiming }
+        }) {
+            try await DesktopDiscovery.runVerification(item, timed: true)
         }
     }
 
@@ -80,10 +135,10 @@ func localClaudeDesktopBenchmark() async throws {
         else { throw BenchmarkFailure.unverified }
     }
     do {
-        try await measure("Helper + Swift transport", validate: check) {
+        try await measure("Helper + Swift transport", warm: warm, validate: check) {
             try await client.request(Discovery.self, ["discover", "claude-code"]).value
         }
-        try await measure("SDK discover", validate: check) { try await client.discover(.claudeCode).value }
+        try await measure("SDK discover", warm: warm, validate: check) { try await client.discover(.claudeCode).value }
     } catch let failure as BenchmarkFailure {
         throw failure
     } catch is CancellationError {
