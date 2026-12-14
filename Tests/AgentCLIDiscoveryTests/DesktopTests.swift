@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCLIDiscovery
 import AgentCLIMaintenance
 
-private let files = FileManager.default
+private var files: FileManager { .default }
 private let tool = ProcessInfo.processInfo.environment["MAINTENANCE_EMBEDDED_TOOL"]
 
 private struct Fixture {
