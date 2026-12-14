@@ -1,5 +1,5 @@
 //! Application paths constrain maintenance. Only a valid signed bundle establishes ownership.
-use crate::{ApplicationOwner, DesktopEntry, Target};
+use crate::{ApplicationOwner, DesktopEntry, HostEnv};
 use std::path::Path;
 
 #[derive(Default)]
@@ -10,16 +10,28 @@ pub(crate) struct Evidence {
 
 impl Evidence {
     pub fn rejected(&self) -> bool {
-        self.desktop
-            .as_ref()
-            .is_some_and(|entry| entry.publisher.is_none())
+        self.desktop.as_ref().is_some_and(|entry| {
+            entry.publisher.is_none()
+                && entry
+                    .claude_desktop
+                    .as_ref()
+                    .is_none_or(|slot| slot.publisher.is_none())
+        })
     }
 }
 
 #[cfg(target_os = "macos")]
+mod claude;
+
+#[cfg(target_os = "macos")]
+pub(crate) use claude::managed;
+
+#[cfg(target_os = "macos")]
 mod mac {
     use super::*;
-    use crate::{ApplicationMaintenance, DesktopEntryKind, DesktopPublisher, HostEnv, providers};
+    use crate::{
+        ApplicationMaintenance, DesktopEntryKind, DesktopPublisher, HostEnv, Target, providers,
+    };
     use core_foundation::url::CFURL;
     use security_framework::os::macos::code_signing::{Flags, SecStaticCode};
     use std::path::PathBuf;
@@ -30,10 +42,17 @@ mod mac {
     const ID: &str = "com.openai.codex";
 
     pub(super) fn codex(target: Target<'_>) -> bool {
-        target.cli == providers::CODEX.cli
+        target.cli.program == providers::CODEX.cli.program
     }
 
-    pub(crate) fn directories(host: &HostEnv, target: Target<'_>) -> Vec<PathBuf> {
+    pub(crate) fn directories(
+        host: &HostEnv,
+        target: Target<'_>,
+        check: &dyn Fn() -> Result<(), crate::Error>,
+    ) -> Result<Vec<PathBuf>, crate::Error> {
+        if target.cli.program == providers::CLAUDE_CODE.cli.program {
+            return claude::directories(host, check);
+        }
         let mut dirs = Vec::new();
         if codex(target) {
             for root in [
@@ -47,17 +66,28 @@ mod mac {
                 }
             }
         }
-        dirs
+        Ok(dirs)
     }
 
     // The wrapper and its payload are separate files. Bind both across login and probes.
     pub(crate) fn payload(path: &Path) -> Option<PathBuf> {
-        let bin = path.parent()?;
-        if !bin.ends_with(WRAPPER) || !path.ends_with("codex") {
+        let (root, _, kind) = layout(path)?;
+        (kind == DesktopEntryKind::Wrapper).then(|| root.join(PAYLOAD))
+    }
+
+    // A renamed app loses verified ownership, but replacement of an existing
+    // paired payload must still invalidate login keys and selection snapshots.
+    // Only recognized wrappers require a payload for launch resolution.
+    pub(crate) fn bound_payload(path: &Path) -> Option<PathBuf> {
+        if let Some(required) = payload(path) {
+            return Some(required);
+        }
+        if !path.ends_with("Contents/Resources/codex-cli/bin/codex") {
             return None;
         }
-        let root = bin.ancestors().nth(4)?;
-        (root.extension()? == "app").then(|| root.join(PAYLOAD))
+        let root = path.ancestors().nth(5)?;
+        let inner = root.join(PAYLOAD);
+        (root.extension()? == "app" && inner.is_file()).then_some(inner)
     }
 
     pub(crate) fn inside(path: &Path) -> bool {
@@ -154,7 +184,7 @@ mod mac {
 
     // Inspect every link before following it. Looking at just the first and last
     // spelling misses PATH -> desktop entry -> external file, including directory links.
-    pub(crate) fn blocked_link(path: &Path) -> bool {
+    pub(crate) fn blocked_link(host: &HostEnv, path: &Path) -> bool {
         let mut pending = path.to_owned();
         // Merely crossing a directory named Codex.app/.. on an ordinary PATH
         // route does not enter the trust boundary. Following an internal link does.
@@ -182,6 +212,9 @@ mod mac {
                 prefix.push(part);
                 if !prefix.is_symlink() {
                     continue;
+                }
+                if claude::managed(host, &prefix) {
+                    return true;
                 }
                 let Ok(link) = prefix.read_link() else {
                     return true;
@@ -233,6 +266,7 @@ mod mac {
                 kind: layout(path).map_or(DesktopEntryKind::Native, |(_, _, kind)| kind),
                 publisher: None,
                 maintenance: None,
+                claude_desktop: None,
             }),
         }
     }
@@ -245,6 +279,7 @@ mod mac {
             kind,
             publisher: None,
             maintenance: None,
+            claude_desktop: None,
         };
         let mut owner = None;
         let native = payload(real).unwrap_or_else(|| real.to_owned());
@@ -281,7 +316,7 @@ mod mac {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use mac::{blocked_link, directories, inside, payload};
+pub(crate) use mac::{blocked_link, bound_payload, directories, inside, payload};
 
 // Request-local only. Never retain this across operations or share between clients.
 #[derive(Default)]
@@ -301,8 +336,8 @@ struct Snapshot {
 impl Snapshot {
     fn read(path: &Path) -> Option<Self> {
         let launcher = crate::identity::file_identity(path).ok()?;
-        let inner =
-            payload(&launcher.0).and_then(|inner| crate::identity::file_identity(&inner).ok());
+        let inner = bound_payload(&launcher.0)
+            .and_then(|inner| crate::identity::file_identity(&inner).ok());
         Some(Self { launcher, inner })
     }
 }
@@ -341,14 +376,19 @@ impl Verifier {
         true
     }
 
-    fn evaluate(&mut self, path: &Path, snapshot: &Snapshot) -> Evidence {
-        if blocked_link(path) {
+    fn evaluate(&mut self, host: &HostEnv, path: &Path, snapshot: &Snapshot) -> Evidence {
+        if blocked_link(host, path) {
             return mac::rejected(path);
         }
-        let result = mac::evidence(&snapshot.launcher.0, self);
+        // Discovery uses the program name. Trust is always a property of the
+        // selected location, including overrides and renamed host adapters.
+        let mut result = claude::evidence(host, path, &snapshot.launcher.0, self);
+        if result.desktop.is_none() {
+            result = mac::evidence(&snapshot.launcher.0, self);
+        }
         if result.desktop.is_some()
             && !result.rejected()
-            && (Snapshot::read(path).as_ref() != Some(snapshot) || blocked_link(path))
+            && (Snapshot::read(path).as_ref() != Some(snapshot) || blocked_link(host, path))
         {
             return mac::rejected(path);
         }
@@ -357,15 +397,12 @@ impl Verifier {
 
     pub fn verify_selected(
         &mut self,
-        target: Target<'_>,
+        host: &HostEnv,
         path: &Path,
         identity: &crate::identity::FileIdentity,
         payloads: &[(std::path::PathBuf, Option<crate::identity::FileIdentity>)],
     ) -> Result<Evidence, crate::Error> {
-        if !mac::codex(target) {
-            return Ok(Evidence::default());
-        }
-        let inner = payload(&identity.0)
+        let inner = bound_payload(&identity.0)
             .map(|expected| {
                 payloads
                     .iter()
@@ -381,22 +418,22 @@ impl Verifier {
         if Snapshot::read(path).as_ref() != Some(&captured) {
             return Err(crate::Error::TargetChanged);
         }
-        Ok(self.evaluate(path, &captured))
+        Ok(self.evaluate(host, path, &captured))
     }
 }
 
 impl Verifier {
-    pub fn evidence(&mut self, target: Target<'_>, path: &Path) -> Evidence {
+    pub fn evidence(&mut self, host: &HostEnv, path: &Path) -> Evidence {
         #[cfg(target_os = "macos")]
-        if mac::codex(target) {
+        {
             if let Some(snapshot) = Snapshot::read(path) {
-                return self.evaluate(path, &snapshot);
+                return self.evaluate(host, path, &snapshot);
             }
-            if blocked_link(path) {
+            if blocked_link(host, path) {
                 return mac::rejected(path);
             }
         }
-        let _ = (target, path);
+        let _ = (host, path);
         Evidence::default()
     }
 }
@@ -405,6 +442,60 @@ impl Verifier {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn bind_payload_only_for_a_recognized_openai_wrapper() {
+        let path = |app: &str| Path::new(app).join("Contents/Resources/codex-cli/bin/codex");
+        assert!(payload(&path("Other.app")).is_none());
+        for app in ["ChatGPT.app", "Codex.app"] {
+            assert_eq!(
+                payload(&path(app)).unwrap(),
+                Path::new(app)
+                    .join("Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
+            );
+        }
+    }
+
+    #[test]
+    fn renamed_app_tracks_an_existing_payload_without_claiming_ownership() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let mut host = HostEnv {
+            home: temp.path().canonicalize().unwrap(),
+            ..Default::default()
+        };
+        let base = host
+            .home
+            .join("Codex Beta.app/Contents/Resources/codex-cli");
+        let script = base.join("bin/codex");
+        let inner = base.join("CodexCLI.app/Contents/MacOS/codex");
+        fs::create_dir_all(script.parent().unwrap()).unwrap();
+        fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(payload(&script).is_none() && bound_payload(&script).is_none());
+        let target = crate::providers::CODEX;
+        host.vars
+            .insert(target.cli.override_variable.into(), script.clone().into());
+        let select = || {
+            crate::selection::Selection::verified(&host, target, None, &mut Verifier::default())
+                .unwrap()
+        };
+        let alone = select();
+        fs::create_dir_all(inner.parent().unwrap()).unwrap();
+        fs::write(&inner, b"first").unwrap();
+        assert!(alone.recheck(&host, target).is_err());
+        let paired = select();
+        let key = paired.login_binding(&host, target).unwrap().0;
+        assert!(
+            Verifier::default()
+                .evidence(&host, &script)
+                .desktop
+                .is_none()
+        );
+        fs::write(&inner, b"replaced").unwrap();
+        assert!(paired.recheck(&host, target).is_err());
+        assert_ne!(select().login_binding(&host, target).unwrap().0, key);
+    }
 
     #[test]
     fn reject_each_escape_even_if_the_chain_returns_to_the_bundle() {
@@ -419,11 +510,11 @@ mod tests {
         symlink(&inner, &outside).unwrap();
         symlink("../../../outside", &cli).unwrap();
         assert_eq!(cli.canonicalize().unwrap(), inner);
-        assert!(blocked_link(&cli));
+        assert!(blocked_link(&HostEnv::default(), &cli));
         let script = resources.join("codex-cli/bin/codex");
         fs::create_dir_all(script.parent().unwrap()).unwrap();
         symlink(&outside, &script).unwrap();
-        let rejected = Verifier::default().evidence(crate::providers::CODEX, &script);
+        let rejected = Verifier::default().evidence(&HostEnv::default(), &script);
         assert!(rejected.rejected());
         assert_eq!(
             rejected.desktop.unwrap().kind,
@@ -432,12 +523,12 @@ mod tests {
         fs::remove_file(&outside).unwrap();
         assert!(
             Verifier::default()
-                .evidence(crate::providers::CODEX, &cli)
+                .evidence(&HostEnv::default(), &cli)
                 .rejected()
         );
         fs::remove_file(&cli).unwrap();
         symlink(&inner, &cli).unwrap();
-        assert!(!blocked_link(&cli));
+        assert!(!blocked_link(&HostEnv::default(), &cli));
     }
 
     #[test]
@@ -453,7 +544,7 @@ mod tests {
         symlink(&inner, home.join("return")).unwrap();
         symlink("root/../return", &cli).unwrap();
         assert_eq!(cli.canonicalize().unwrap(), inner);
-        assert!(blocked_link(&cli));
+        assert!(blocked_link(&HostEnv::default(), &cli));
 
         fs::remove_file(&cli).unwrap();
         symlink(&inner, &cli).unwrap();
@@ -461,9 +552,9 @@ mod tests {
         if !alternate.exists() {
             fs::create_dir_all(alternate.parent().unwrap()).unwrap();
             symlink(&inner, &alternate).unwrap();
-            assert!(blocked_link(&alternate));
+            assert!(blocked_link(&HostEnv::default(), &alternate));
         } else {
-            assert!(!blocked_link(&alternate));
+            assert!(!blocked_link(&HostEnv::default(), &alternate));
         }
     }
 
@@ -477,8 +568,11 @@ mod tests {
         let alias = home.join("codex");
         symlink("Codex.app/../bin/codex", &alias).unwrap();
         assert_eq!(alias.canonicalize().unwrap(), home.join("bin/codex"));
-        assert!(!blocked_link(&alias));
-        assert!(!blocked_link(&home.join("Codex.app/../bin/codex")));
+        assert!(!blocked_link(&HostEnv::default(), &alias));
+        assert!(!blocked_link(
+            &HostEnv::default(),
+            &home.join("Codex.app/../bin/codex")
+        ));
     }
 
     #[test]
@@ -499,38 +593,38 @@ mod tests {
         symlink(&bridge, &alias_root).unwrap();
         let crossed = alias_root.join("Contents/Resources/codex");
         assert_eq!(crossed.canonicalize().unwrap(), cli);
-        assert!(blocked_link(&crossed));
+        assert!(blocked_link(&HostEnv::default(), &crossed));
         for name in ["Codex.app", "ChatGPT.app"] {
             let inner_alias = bridge.with_file_name(name);
             symlink(&bundle, &inner_alias).unwrap();
             fs::remove_file(&alias_root).unwrap();
             symlink(&inner_alias, &alias_root).unwrap();
             assert_eq!(crossed.canonicalize().unwrap(), cli);
-            assert!(blocked_link(&crossed));
+            assert!(blocked_link(&HostEnv::default(), &crossed));
         }
         let escape = home.join("Codex.app/../return");
         assert_eq!(escape.canonicalize().unwrap(), cli);
-        assert!(blocked_link(&escape));
+        assert!(blocked_link(&HostEnv::default(), &escape));
         fs::create_dir(home.join("installed/bin")).unwrap();
         fs::write(home.join("installed/bin/codex"), b"standalone").unwrap();
         let standalone = home.join("standalone");
         symlink("Codex.app/Contents/../../bin/codex", &standalone).unwrap();
-        assert!(!blocked_link(&standalone));
+        assert!(!blocked_link(&HostEnv::default(), &standalone));
         let alias = home.join("codex");
         symlink("Codex.app/Contents/Resources/codex", &alias).unwrap();
-        assert!(!blocked_link(&alias));
+        assert!(!blocked_link(&HostEnv::default(), &alias));
         let id = crate::identity::file_identity(&alias).unwrap();
         let mut verifier = Verifier::default();
         assert!(
             verifier
-                .verify_selected(crate::providers::CODEX, &alias, &id, &[])
+                .verify_selected(&HostEnv::default(), &alias, &id, &[])
                 .unwrap()
                 .rejected()
         );
         fs::remove_file(&alias).unwrap();
         fs::write(&alias, b"standalone").unwrap();
         assert!(matches!(
-            verifier.verify_selected(crate::providers::CODEX, &alias, &id, &[]),
+            verifier.verify_selected(&HostEnv::default(), &alias, &id, &[]),
             Err(crate::Error::TargetChanged)
         ));
     }

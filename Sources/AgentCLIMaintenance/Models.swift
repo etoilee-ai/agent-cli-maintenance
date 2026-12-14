@@ -96,6 +96,25 @@ public struct Check: Decodable, Sendable {
     public let verification: Verification?
 }
 
+public struct ClaudeDesktop: Decodable, Sendable {
+    public let declaredVersion: SemVer
+    public let layout: ClaudeLayout
+    public let publisher: ClaudePublisher?
+}
+
+public struct ClaudeLayout: RawRepresentable, Decodable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let fixed = Self(rawValue: "fixed")
+    public static let download = Self(rawValue: "download")
+}
+
+public struct ClaudePublisher: RawRepresentable, Decodable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let anthropic = Self(rawValue: "anthropic")
+}
+
 public struct CliAuthentication: RawRepresentable, Decodable, Hashable, Sendable {
     public let rawValue: String
     public init(rawValue: String) { self.rawValue = rawValue }
@@ -183,6 +202,7 @@ public struct CliUpdateReason: RawRepresentable, Decodable, Hashable, Sendable {
 }
 
 public struct DesktopEntry: Decodable, Sendable {
+    public let claudeDesktop: ClaudeDesktop?
     public let kind: DesktopEntryKind
     public let maintenance: ApplicationMaintenance?
     public let publisher: DesktopPublisher?

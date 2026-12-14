@@ -12,6 +12,26 @@ pub struct DesktopEntry {
     /// Set only after verifying the native code and, for a wrapper, its sealed resources.
     pub publisher: Option<DesktopPublisher>,
     pub maintenance: Option<ApplicationMaintenance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_desktop: Option<ClaudeDesktop>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ClaudeDesktop {
+    pub layout: ClaudeLayout,
+    /// Separate from the closed protocol 2 DesktopPublisher field.
+    pub publisher: Option<ClaudePublisher>,
+    /// From Info.plist. Only a successful version probe measures the running CLI.
+    pub declared_version: Version,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ClaudeLayout {
+    Fixed,
+    Download,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -27,6 +47,13 @@ pub enum DesktopEntryKind {
 #[serde(rename_all = "snake_case")]
 pub enum DesktopPublisher {
     Openai,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ClaudePublisher {
+    Anthropic,
 }
 
 #[derive(Debug, Serialize, Clone, Deserialize, PartialEq, Eq)]

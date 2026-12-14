@@ -64,6 +64,16 @@ export type Check = {
   "verification": (Verification | null);
 };
 
+export type ClaudeDesktop = {
+  "declared_version": SemVer;
+  "layout": ClaudeLayout;
+  "publisher": (ClaudePublisher | null);
+};
+
+export type ClaudeLayout = "fixed" | "download";
+
+export type ClaudePublisher = "anthropic";
+
 export type CliAuthentication = "authenticated" | "required" | "unknown";
 
 export type CliInstallAction = "install" | "ready" | "update" | "repair" | "unsupported" | "busy";
@@ -130,6 +140,7 @@ export type CommandRequest = {
 };
 
 export type DesktopEntry = {
+  "claude_desktop"?: (ClaudeDesktop | null);
   "kind": DesktopEntryKind;
   "maintenance": (ApplicationMaintenance | null);
   "publisher": (DesktopPublisher | null);

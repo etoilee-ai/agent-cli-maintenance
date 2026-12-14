@@ -30,11 +30,11 @@ pub(crate) fn collect(
     }
     let mut verifier = crate::app_bundle::Verifier::default();
     let mut candidates: Vec<Candidate> = Vec::new();
-    for path in cli::candidate_paths(host, target) {
+    for path in cli::checked_paths(host, target, &|| control.check())? {
         control.check()?;
         let (context, launch, requires_pin) = candidate_context(host, target, &path)?;
         let executable = path.executable;
-        let evidence = verifier.evidence(target, &executable);
+        let evidence = verifier.evidence(host, &executable);
         if launch.problem.is_none()
             && let Some(first) = candidates.iter_mut().find(|c| {
                 c.launch.problem.is_none()

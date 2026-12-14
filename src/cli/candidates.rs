@@ -126,13 +126,21 @@ fn extended_locations(host: &HostEnv) -> Vec<Location> {
 /// Ordered potential installations, including broken launchers. Explicit overrides are exclusive,
 /// even when invalid. Search roots beyond the normal PATH and built-ins are opt-in here only.
 pub fn candidate_paths(host: &HostEnv, target: Target<'_>) -> Vec<CandidatePath> {
+    checked_paths(host, target, &|| Ok(())).expect("infallible inventory callback")
+}
+
+pub(crate) fn checked_paths(
+    host: &HostEnv,
+    target: Target<'_>,
+    check: &dyn Fn() -> Result<(), crate::Error>,
+) -> Result<Vec<CandidatePath>, crate::Error> {
     let cli = &target.cli;
     if let Some(pin) = host.var_os(cli.override_variable) {
-        return vec![CandidatePath {
+        return Ok(vec![CandidatePath {
             executable: pin.into(),
             search_dir: None,
             sources: vec![CandidateSource::Override],
-        }];
+        }]);
     }
     let mut paths: Vec<CandidatePath> = Vec::new();
     let mut indices = HashMap::new();
@@ -153,11 +161,12 @@ pub fn candidate_paths(host: &HostEnv, target: Target<'_>) -> Vec<CandidatePath>
     let locations = extended_locations(host).into_iter();
     #[cfg(target_os = "macos")]
     let locations = locations.chain(
-        crate::app_bundle::directories(host, target)
+        crate::app_bundle::directories(host, target, check)?
             .into_iter()
             .map(|dir| (dir, CandidateSource::Path)),
     );
     for (dir, source) in locations {
+        check()?;
         if !dir.is_absolute() || std::env::join_paths([&dir]).is_err() {
             continue;
         }
@@ -183,7 +192,7 @@ pub fn candidate_paths(host: &HostEnv, target: Target<'_>) -> Vec<CandidatePath>
     {
         add(path.clone(), dir, CandidateSource::Standalone);
     }
-    paths
+    Ok(paths)
 }
 
 #[cfg(test)]

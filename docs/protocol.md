@@ -287,3 +287,19 @@ The JSON adapter requires Unicode-representable home, configuration and selected
 ### Probe diagnostics
 
 Errors may include `probe`, a tagged object with `kind`: `missing_cli`, `version_check`, `version_timeout`, `version_exited`, `version_invalid`, or `version_output_too_large`. See the generated schema for each variant's fields. The optional field is additive within protocol 2. Use `stage: "verify"` for final verification failures and `stage: "cleanup"` with `reason: "unconfirmed"` for uncertain cleanup; do not parse `detail` or infer failure stages from progress events.
+
+### Claude Desktop on macOS
+
+Discovery searches two locations under the supplied home's `Library/Application Support/Claude`.
+The fixed slots in `claude-code-fixed/<slot>` precede the downloads in `claude-code/<version>/<build>/`.
+Each location must contain `claude.app/Contents/MacOS/claude`. Within each group, results
+are sorted by descending numeric x.y.z version from the CLI bundle's Info.plist, then ascending
+path. Existing search roots keep their priority. A saved launcher still selects an exact path.
+
+`desktop.claude_desktop.layout` is `fixed` or `download`. Its `declared_version` is metadata,
+separate from the version returned by an optional probe. Only trust the managed copy when
+`desktop.claude_desktop.publisher` is `anthropic` and `desktop.maintenance` is `parent_application`.
+The older protocol 2 field `desktop.publisher` stays null for Claude so existing clients can decode the response.
+Direct the user to Claude Desktop for updates. The download can outlive the desktop app,
+so the tool never invents a parent bundle path or reports the inner CLI as the parent.
+An invalid signature, mismatched identifier or escaping link cannot authorize a probe.

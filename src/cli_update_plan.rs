@@ -40,14 +40,13 @@ pub fn plan(host: &HostEnv, target: Target<'_>) -> Installation {
         .and_then(|selected| Some((selected, selected.canonicalize().ok()?)));
     // Neither package-manager hints nor aliases confer permission to modify a bundle.
     #[cfg(target_os = "macos")]
-    if found
-        .executable
-        .as_deref()
-        .is_some_and(|p| crate::app_bundle::inside(p) || crate::app_bundle::blocked_link(p))
-        || selected_path
-            .as_ref()
-            .is_some_and(|(_, real)| crate::app_bundle::inside(real))
-    {
+    if found.executable.as_deref().is_some_and(|p| {
+        crate::app_bundle::inside(p)
+            || crate::app_bundle::managed(host, p)
+            || crate::app_bundle::blocked_link(host, p)
+    }) || selected_path.as_ref().is_some_and(|(_, real)| {
+        crate::app_bundle::inside(real) || crate::app_bundle::managed(host, real)
+    }) {
         if host.var_os(target.cli.override_variable).is_some() {
             found.plan.reason = Some(CliUpdateReason::CustomPath);
         }

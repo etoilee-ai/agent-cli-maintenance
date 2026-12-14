@@ -377,6 +377,47 @@
         "probe"
       ]
     },
+    "ClaudeDesktop": {
+      "type": "object",
+      "properties": {
+        "declared_version": {
+          "description": "From Info.plist. Only a successful version probe measures the running CLI.",
+          "$ref": "#/$defs/SemVer"
+        },
+        "layout": {
+          "$ref": "#/$defs/ClaudeLayout"
+        },
+        "publisher": {
+          "description": "Separate from the closed protocol 2 DesktopPublisher field.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClaudePublisher"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "layout",
+        "publisher",
+        "declared_version"
+      ]
+    },
+    "ClaudeLayout": {
+      "type": "string",
+      "enum": [
+        "fixed",
+        "download"
+      ]
+    },
+    "ClaudePublisher": {
+      "type": "string",
+      "enum": [
+        "anthropic"
+      ]
+    },
     "CliAuthentication": {
       "type": "string",
       "enum": [
@@ -702,6 +743,16 @@
       "description": "Evidence about the selected entry. A verified executable can outlive its managing app.",
       "type": "object",
       "properties": {
+        "claude_desktop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClaudeDesktop"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "kind": {
           "$ref": "#/$defs/DesktopEntryKind"
         },

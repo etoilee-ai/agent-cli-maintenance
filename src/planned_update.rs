@@ -27,7 +27,7 @@ pub(crate) fn with_verifier(
         installation
             .executable
             .as_deref()
-            .map(|path| verifier.evidence(target, path))
+            .map(|path| verifier.evidence(host, path))
             .unwrap_or_default()
     };
     UpdatePlan {
