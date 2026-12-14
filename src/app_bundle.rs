@@ -85,6 +85,21 @@ mod mac {
         (kind == DesktopEntryKind::Wrapper).then(|| root.join(PAYLOAD))
     }
 
+    // A renamed app loses verified ownership, but replacement of an existing
+    // paired payload must still invalidate login keys and selection snapshots.
+    // Only recognized wrappers require a payload for launch resolution.
+    pub(crate) fn bound_payload(path: &Path) -> Option<PathBuf> {
+        if let Some(required) = payload(path) {
+            return Some(required);
+        }
+        if !path.ends_with("Contents/Resources/codex-cli/bin/codex") {
+            return None;
+        }
+        let root = path.ancestors().nth(5)?;
+        let inner = root.join(PAYLOAD);
+        (root.extension()? == "app" && inner.is_file()).then_some(inner)
+    }
+
     pub(crate) fn inside(path: &Path) -> bool {
         path.ancestors().any(|dir| {
             dir.ends_with("Contents")
@@ -335,7 +350,7 @@ mod mac {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use mac::{blocked_link, codex, directories, entries, inside, payload};
+pub(crate) use mac::{blocked_link, bound_payload, codex, directories, entries, inside, payload};
 
 // Request-local only. Never retain this across operations or share between clients.
 #[derive(Default)]
@@ -357,8 +372,8 @@ pub(crate) struct Snapshot {
 impl Snapshot {
     pub fn read(path: &Path) -> Option<Self> {
         let launcher = crate::identity::file_identity(path).ok()?;
-        let inner =
-            payload(&launcher.0).and_then(|inner| crate::identity::file_identity(&inner).ok());
+        let inner = bound_payload(&launcher.0)
+            .and_then(|inner| crate::identity::file_identity(&inner).ok());
         let state = |p: &Path| {
             use std::os::unix::fs::MetadataExt;
             let meta = p.metadata().ok()?;
@@ -505,7 +520,7 @@ impl Verifier {
         identity: &crate::identity::FileIdentity,
         payloads: &[(std::path::PathBuf, Option<crate::identity::FileIdentity>)],
     ) -> Result<Evidence, crate::Error> {
-        let inner = payload(&identity.0)
+        let inner = bound_payload(&identity.0)
             .map(|expected| {
                 payloads
                     .iter()
@@ -552,6 +567,47 @@ mod tests {
                     .join("Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
             );
         }
+    }
+
+    #[test]
+    fn renamed_app_tracks_an_existing_payload_without_claiming_ownership() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let mut host = HostEnv {
+            home: temp.path().canonicalize().unwrap(),
+            ..Default::default()
+        };
+        let base = host
+            .home
+            .join("Codex Beta.app/Contents/Resources/codex-cli");
+        let script = base.join("bin/codex");
+        let inner = base.join("CodexCLI.app/Contents/MacOS/codex");
+        fs::create_dir_all(script.parent().unwrap()).unwrap();
+        fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(payload(&script).is_none() && bound_payload(&script).is_none());
+        let target = crate::providers::CODEX;
+        host.vars
+            .insert(target.cli.override_variable.into(), script.clone().into());
+        let select = || {
+            crate::selection::Selection::verified(&host, target, None, &mut Verifier::default())
+                .unwrap()
+        };
+        let alone = select();
+        fs::create_dir_all(inner.parent().unwrap()).unwrap();
+        fs::write(&inner, b"first").unwrap();
+        assert!(alone.recheck(&host, target).is_err());
+        let paired = select();
+        let key = paired.login_binding(&host, target).unwrap().0;
+        assert!(
+            Verifier::default()
+                .evidence(&host, &script)
+                .desktop
+                .is_none()
+        );
+        fs::write(&inner, b"replaced").unwrap();
+        assert!(paired.recheck(&host, target).is_err());
+        assert_ne!(select().login_binding(&host, target).unwrap().0, key);
     }
 
     #[test]

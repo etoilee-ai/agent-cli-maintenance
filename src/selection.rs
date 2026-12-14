@@ -93,7 +93,7 @@ impl Selection {
             vec![]
         };
         #[cfg(target_os = "macos")]
-        let payloads = if let Some(inner) = crate::app_bundle::payload(&identity.0) {
+        let payloads = if let Some(inner) = crate::app_bundle::bound_payload(&identity.0) {
             let id = file_identity(&inner).map_err(|source| Error::BrokenLauncher {
                 launcher: launcher.clone(),
                 entry: inner.clone(),
