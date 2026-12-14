@@ -111,7 +111,7 @@ fn codex_inventory(
     paths: Vec<cli::CandidatePath>,
     control: &Control,
 ) -> Result<Discovery, Error> {
-    use crate::app_bundle::{self, Evidence};
+    use crate::app_bundle::{self, Evidence, Snapshot};
     fn finish(row: &mut Candidate, evidence: Evidence) {
         row.codex_entrypoints = app_bundle::entries(&row.launch, &evidence, &row.probe);
         row.application_owner = evidence.owner;
@@ -121,7 +121,13 @@ fn codex_inventory(
     let mut positions = std::collections::HashMap::new();
     for path in paths {
         control.check()?;
+        let snapshot = Snapshot::read(&path.executable);
         let (_, launch, requires_pin) = candidate_context(host, target, &path)?;
+        Snapshot::confirm(
+            snapshot.as_ref(),
+            &path.executable,
+            launch.resolved.as_deref(),
+        )?;
         positions.insert(path.executable.clone(), rows.len());
         let probe = if launch.problem.is_some() {
             CandidateProbe::Unavailable
@@ -130,6 +136,7 @@ fn codex_inventory(
         };
         rows.push((
             path.executable,
+            snapshot,
             Candidate {
                 codex_entrypoints: None,
                 application_owner: None,
@@ -149,18 +156,24 @@ fn codex_inventory(
         let wrapper = &rows[i].0;
         if let Some(native) = app_bundle::payload(wrapper)
             && let Some(&j) = positions.get(&native)
-            && let Some((script, binary)) = verifier.inventory_pair(host, target, wrapper, &native)
+            && let (Some(script_id), Some(native_id)) = (&rows[i].1, &rows[j].1)
+            && let Some((script, binary)) =
+                verifier.inventory_pair(host, target, wrapper, &native, script_id, native_id)
         {
-            finish(&mut rows[i].1, script);
-            finish(&mut rows[j].1, binary);
+            finish(&mut rows[i].2, script);
+            finish(&mut rows[j].2, binary);
         }
     }
     let mut candidates = Vec::new();
-    for (path, mut row) in rows {
+    for (path, snapshot, mut row) in rows {
         control.check()?;
         if row.desktop.is_none() {
-            finish(&mut row, verifier.evidence(host, target, &path));
+            finish(
+                &mut row,
+                verifier.inventory_evidence(host, target, &path, snapshot.as_ref()),
+            );
         }
+        Snapshot::confirm(snapshot.as_ref(), &path, row.launch.resolved.as_deref())?;
         if let Some(first) =
             equivalent(&mut candidates, &row.launch, &row.desktop, row.requires_pin)
         {

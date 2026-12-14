@@ -342,18 +342,31 @@ pub(crate) struct Verifier {
 
 #[cfg(target_os = "macos")]
 #[derive(Hash, Eq, PartialEq)]
-struct Snapshot {
+pub(crate) struct Snapshot {
     launcher: crate::identity::FileIdentity,
     inner: Option<crate::identity::FileIdentity>,
 }
 
 #[cfg(target_os = "macos")]
 impl Snapshot {
-    fn read(path: &Path) -> Option<Self> {
+    pub fn read(path: &Path) -> Option<Self> {
         let launcher = crate::identity::file_identity(path).ok()?;
         let inner =
             payload(&launcher.0).and_then(|inner| crate::identity::file_identity(&inner).ok());
         Some(Self { launcher, inner })
+    }
+
+    pub fn confirm(
+        expected: Option<&Self>,
+        path: &Path,
+        resolved: Option<&Path>,
+    ) -> Result<(), crate::Error> {
+        if Self::read(path).as_ref() != expected
+            || resolved.is_some_and(|real| expected.is_none_or(|s| s.launcher.0 != real))
+        {
+            return Err(crate::Error::TargetChanged);
+        }
+        Ok(())
     }
 }
 
@@ -424,24 +437,27 @@ impl Verifier {
         target: Target<'_>,
         wrapper: &Path,
         native: &Path,
+        snapshot: &Snapshot,
+        binary_snapshot: &Snapshot,
     ) -> Option<(Evidence, Evidence)> {
         if !mac::codex(target) || payload(wrapper).as_deref() != Some(native) {
             return None;
         }
-        let snapshot = Snapshot::read(wrapper)?;
         if snapshot.launcher.0 != wrapper
-            || snapshot.inner.as_ref()?.0 != native
+            || snapshot.inner.as_ref()? != &binary_snapshot.launcher
+            || binary_snapshot.launcher.0 != native
+            || Snapshot::read(wrapper).as_ref() != Some(snapshot)
             || blocked_link(host, native)
         {
             return None;
         }
-        let script = self.evaluate(host, target, wrapper, &snapshot);
+        let script = self.evaluate(host, target, wrapper, snapshot);
         let owner = script.owner.clone()?;
         let mut entry = script.desktop.clone()?;
         if entry.kind != crate::DesktopEntryKind::Wrapper
             || script.rejected()
             || blocked_link(host, native)
-            || Snapshot::read(wrapper).as_ref() != Some(&snapshot)
+            || Snapshot::read(wrapper).as_ref() != Some(snapshot)
         {
             return None;
         }
@@ -452,6 +468,22 @@ impl Verifier {
             desktop: Some(entry),
         };
         Some((script, binary))
+    }
+
+    pub fn inventory_evidence(
+        &mut self,
+        host: &HostEnv,
+        target: Target<'_>,
+        path: &Path,
+        snapshot: Option<&Snapshot>,
+    ) -> Evidence {
+        if let Some(captured) = snapshot {
+            return self.evaluate(host, target, path, captured);
+        }
+        if blocked_link(host, path) {
+            return mac::rejected(path);
+        }
+        Evidence::default()
     }
 
     pub fn verify_selected(
@@ -489,12 +521,7 @@ impl Verifier {
     pub fn evidence(&mut self, host: &HostEnv, target: Target<'_>, path: &Path) -> Evidence {
         #[cfg(target_os = "macos")]
         if mac::codex(target) || target.cli == crate::providers::CLAUDE_CODE.cli {
-            if let Some(snapshot) = Snapshot::read(path) {
-                return self.evaluate(host, target, path, &snapshot);
-            }
-            if blocked_link(host, path) {
-                return mac::rejected(path);
-            }
+            return self.inventory_evidence(host, target, path, Snapshot::read(path).as_ref());
         }
         let _ = (host, target, path);
         Evidence::default()
@@ -583,6 +610,28 @@ mod tests {
             &HostEnv::default(),
             &home.join("Codex.app/../bin/codex")
         ));
+    }
+
+    #[test]
+    fn inventory_rejects_retargeting_and_replacement_at_the_same_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let original = home.join("original");
+        let alias = home.join("codex");
+        let replacement = home.join("next");
+        fs::write(&original, b"first").unwrap();
+        fs::write(&replacement, b"other").unwrap();
+        symlink(&original, &alias).unwrap();
+        let initial = Snapshot::read(&alias);
+        let confirm = || Snapshot::confirm(initial.as_ref(), &alias, Some(&original));
+        confirm().unwrap();
+        fs::remove_file(&alias).unwrap();
+        symlink(&replacement, &alias).unwrap();
+        assert!(matches!(confirm(), Err(crate::Error::TargetChanged)));
+        fs::remove_file(&alias).unwrap();
+        symlink(&original, &alias).unwrap();
+        fs::rename(&replacement, &original).unwrap();
+        assert!(matches!(confirm(), Err(crate::Error::TargetChanged)));
     }
 
     #[test]
