@@ -348,6 +348,7 @@ func desktopDiscoveryComparison() async throws {
         let values = group.sorted()
         print("Desktop \(label) n=20 p50=\(values[9]/1000)us p95=\(values[18]/1000)us")
     }
+    try await compareClaudeCopies(f, client)
     #expect(!files.fileExists(atPath: f.home.appendingPathComponent("ran").path))
 }
 
@@ -367,4 +368,84 @@ func signedDesktopSample() async throws {
     #expect(evidence.managedBy?.rawValue == name)
     #expect(evidence.teamIdentifier == "2DC432GLL2")
     print("Desktop signed native + parent seal: \(name) \(elapsed / 1000)us")
+}
+
+private func identicalClaudeCopies(_ f: Fixture) async throws -> [DesktopDiscovery.Candidate] {
+    try f.slot("claude-code-fixed/b", "2.1.10")
+    try f.slot("claude-code/new/another", "2.1.10")
+    for marker in ["claude-code-fixed/a.checked", "claude-code/new/build/.verified"] {
+        try Data().write(to: f.claude.appendingPathComponent(marker))
+    }
+    try f.script(f.home.appendingPathComponent(".local/bin/claude"))
+    let slots = try await f.discovery.discover(.claudeCode)
+    #expect(slots.map(\.layout) == [.fixed, .fixed, .download, .download, .download])
+    #expect(slots.map(\.declaredVersion) == ["2.1.10", "2.1.1", "2.1.10", "2.1.10", "2.1.9"])
+    let names = slots.map { $0.bundle.deletingLastPathComponent().lastPathComponent }
+    #expect(names == ["b", "a", "another", "build", "build"])
+    let first = try #require(slots.first)
+    let same = slots.filter { $0.declaredVersion == first.declaredVersion }
+    #expect(same.count == 3)
+    let bytes = try Data(contentsOf: first.executable)
+    let identities = try same.map { item in
+        let data = try Data(contentsOf: item.executable)
+        #expect(data == bytes)
+        return try #require(FileIdentity(item.executable)).inode
+    }
+    #expect(Set(identities).count == 3)
+    return slots
+}
+
+@Test func identicalClaudeProgramsRemainSeparate() async throws {
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let slots = try await identicalClaudeCopies(f)
+    for item in slots {
+        let evidence = try await DesktopDiscovery.verifyNative(item)
+        #expect(evidence == nil)
+    }
+    #expect(!files.fileExists(atPath: f.home.appendingPathComponent("ran").path))
+}
+
+// Also run from the signed helper job on both macOS architectures.
+private func compareClaudeCopies(_ f: Fixture, _ client: MaintenanceClient) async throws {
+    let slots = try await identicalClaudeCopies(f)
+    let home = f.home.resolvingSymlinksInPath().path + "/"
+    let rows = try await client.discover(.claudeCode).value.candidates.filter {
+        $0.launch.resolved?.hasPrefix(home) == true
+    }
+    let standalone = try #require(rows.first)
+    #expect(standalone.launch.resolved == home + ".local/bin/claude")
+    #expect(standalone.desktop == nil)
+    let copies = Array(rows.dropFirst())
+    #expect(copies.map { $0.launch.resolved } == slots.map { Optional($0.executable.resolvingSymlinksInPath().path) })
+    #expect(copies.map { $0.desktop?.claudeDesktop?.declaredVersion } == slots.map(\.declaredVersion))
+    #expect(copies.compactMap { $0.desktop?.claudeDesktop?.layout.rawValue } == slots.map { $0.layout.rawValue })
+    #expect(copies.allSatisfy {
+        $0.desktop?.claudeDesktop?.publisher == nil && $0.desktop?.maintenance == nil &&
+        $0.probe.status == .notRequested && !$0.requiresPin
+    })
+    let fixed = try #require(copies.first)
+    let download = try #require(copies.first { $0.desktop?.claudeDesktop?.layout == .download })
+    for (selected, other) in [(fixed, download), (download, fixed)] {
+        let saved = try Selection(.claudeCode, candidate: selected)
+        let resolved = try await client.resolve(saved)
+        #expect(resolved.executable == saved.rememberedLauncher)
+        let plan = try await client.updatePlan(saved)
+        #expect(!plan.plan.automatic && plan.plan.commands.isEmpty)
+        #expect(plan.program == nil && plan.targetKey == nil && plan.args.isEmpty)
+        let changed = Selection(.claudeCode, searchDirs: [try #require(other.searchDir)] + saved.searchDirs,
+                                rememberedLauncher: saved.rememberedLauncher)
+        for planning in [false, true] {
+            do {
+                if planning { _ = try await client.updatePlan(changed) }
+                else { _ = try await client.resolve(changed) }
+                Issue.record("A saved Desktop launcher changed silently")
+            } catch MaintenanceError.native(let error, _) {
+                #expect(error.error == .targetChanged)
+                #expect(error.launcherChange?.reason == .mismatch)
+                #expect(error.launcherChange?.selected == other.launch.executable)
+                #expect(error.launcherChange?.remembered == saved.rememberedLauncher)
+            }
+        }
+    }
 }
