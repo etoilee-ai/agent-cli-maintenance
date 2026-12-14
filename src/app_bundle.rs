@@ -37,9 +37,13 @@ mod mac {
         target.cli == providers::CODEX.cli
     }
 
-    pub(crate) fn directories(host: &HostEnv, target: Target<'_>) -> Vec<PathBuf> {
+    pub(crate) fn directories(
+        host: &HostEnv,
+        target: Target<'_>,
+        check: &dyn Fn() -> Result<(), crate::Error>,
+    ) -> Result<Vec<PathBuf>, crate::Error> {
         if target.cli == providers::CLAUDE_CODE.cli {
-            return claude::directories(host);
+            return claude::directories(host, check);
         }
         let mut dirs = Vec::new();
         if codex(target) {
@@ -56,7 +60,7 @@ mod mac {
                 }
             }
         }
-        dirs
+        Ok(dirs)
     }
 
     // The wrapper and its payload are separate files. Bind both across login and probes.
