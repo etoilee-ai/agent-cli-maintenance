@@ -116,24 +116,37 @@ mod mac {
         Some((root, name, kind))
     }
 
-    // Check the immediate destination without resolving another symlink. A link
-    // outside the bundle can point back inside it and fool a final-path-only check.
-    fn contained(root: &Path, link: &Path, destination: &Path) -> bool {
-        use std::path::Component;
-        let Some(parent) = link.parent() else {
-            return false;
-        };
-        let joined = parent.join(destination);
-        let Ok(relative) = joined.strip_prefix(root) else {
-            return false;
-        };
-        let mut depth = 0usize;
-        for part in relative.components() {
-            match part {
-                Component::Normal(_) => depth += 1,
-                Component::CurDir => (),
-                Component::ParentDir if depth > 0 => depth -= 1,
-                _ => return false,
+    fn desktop_root(path: &Path) -> bool {
+        path.file_name().is_some_and(|n| {
+            n.eq_ignore_ascii_case("ChatGPT.app") || n.eq_ignore_ascii_case("Codex.app")
+        })
+    }
+
+    // Relative links are checked component by component after expansion. Absolute
+    // links must restart inside the same bundle. Compare each directory itself
+    // (without following links) so alternate case works only on matching volumes.
+    fn contained(root: &Path, destination: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        if !destination.is_absolute() || destination.starts_with(root) {
+            return true;
+        }
+        let mut actual = PathBuf::new();
+        let mut expected = PathBuf::new();
+        let mut parts = destination.components();
+        for component in root.components() {
+            let Some(part) = parts.next() else {
+                return false;
+            };
+            if part == std::path::Component::ParentDir {
+                return false;
+            }
+            actual.push(part);
+            expected.push(component);
+            let (Ok(a), Ok(b)) = (actual.symlink_metadata(), expected.symlink_metadata()) else {
+                return false;
+            };
+            if !a.is_dir() || (a.dev(), a.ino()) != (b.dev(), b.ino()) {
+                return false;
             }
         }
         true
@@ -148,6 +161,16 @@ mod mac {
             let mut parts = pending.components();
             let mut next = None;
             while let Some(part) = parts.next() {
+                // Consume parents only after expanding preceding directory links.
+                if part == std::path::Component::ParentDir {
+                    if desktop_root(&prefix) {
+                        return true;
+                    }
+                    if prefix.file_name().is_some() {
+                        prefix.pop();
+                        continue;
+                    }
+                }
                 prefix.push(part);
                 if !prefix.is_symlink() {
                     continue;
@@ -155,14 +178,10 @@ mod mac {
                 let Ok(link) = prefix.read_link() else {
                     return true;
                 };
-                if let Some(root) = prefix.ancestors().find(|p| {
-                    p.file_name().is_some_and(|n| {
-                        n.eq_ignore_ascii_case("ChatGPT.app") || n.eq_ignore_ascii_case("Codex.app")
-                    })
-                }) {
+                if let Some(root) = prefix.ancestors().find(|p| desktop_root(p)) {
                     // An app symlink is valid if its destination is a recognized bundle.
                     // Links below it must remain in that same resolved application.
-                    if root != prefix && !contained(root, &prefix, &link) {
+                    if root != prefix && !contained(root, &link) {
                         return true;
                     }
                     let (Ok(base), Ok(real)) = (root.canonicalize(), pending.canonicalize()) else {
@@ -387,6 +406,33 @@ mod tests {
         fs::remove_file(&cli).unwrap();
         symlink(&inner, &cli).unwrap();
         assert!(!blocked_link(&cli));
+    }
+
+    #[test]
+    fn directory_link_shortens_parent_traversal_and_absolute_case_uses_volume_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let resources = home.join("Codex.app/Contents/Resources");
+        let cli = resources.join("codex");
+        let inner = resources.join("codex-cli/CodexCLI.app/Contents/MacOS/codex");
+        fs::create_dir_all(inner.parent().unwrap()).unwrap();
+        fs::write(&inner, b"native").unwrap();
+        symlink("../..", resources.join("root")).unwrap();
+        symlink(&inner, home.join("return")).unwrap();
+        symlink("root/../return", &cli).unwrap();
+        assert_eq!(cli.canonicalize().unwrap(), inner);
+        assert!(blocked_link(&cli));
+
+        fs::remove_file(&cli).unwrap();
+        symlink(&inner, &cli).unwrap();
+        let alternate = home.join("codex.app/Contents/Resources/codex");
+        if !alternate.exists() {
+            fs::create_dir_all(alternate.parent().unwrap()).unwrap();
+            symlink(&inner, &alternate).unwrap();
+            assert!(blocked_link(&alternate));
+        } else {
+            assert!(!blocked_link(&alternate));
+        }
     }
 
     #[test]
