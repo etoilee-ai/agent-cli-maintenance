@@ -71,6 +71,36 @@ private struct Fixture {
     #expect(!files.fileExists(atPath: f.home.appendingPathComponent("ran").path))
 }
 
+@Test func wrapperDoesNotOccupyASignatureWorker() async throws {
+    final class UnexpectedQueue: OperationQueue, @unchecked Sendable {
+        override func addOperation(_ op: Operation) {
+            Issue.record("A wrapper entered the signature queue")
+            super.addOperation(op)
+        }
+    }
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let entries = try await f.discovery.discover(.codex)
+    let wrapper = try #require(entries.first { $0.layout == .wrapper })
+    let result = try await DesktopDiscovery.verifyOnQueue(wrapper, queue: UnexpectedQueue()) { _, _ in false }
+    #expect(result == nil)
+    let cancelled = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return try await DesktopDiscovery.verifyNative(wrapper)
+    }
+    do {
+        _ = try await cancelled.value
+        Issue.record("Caller cancellation should precede wrapper filtering")
+    } catch is CancellationError {}
+}
+
+@Test func signatureWorkersRespectTaskPriorities() {
+    #expect(DesktopDiscovery.signatureQoS(.background) == .background)
+    #expect(DesktopDiscovery.signatureQoS(.low) == .utility)
+    #expect(DesktopDiscovery.signatureQoS(.medium) == .default)
+    #expect(DesktopDiscovery.signatureQoS(.high) == .userInitiated)
+}
+
 @Test func cancelledSignatureScanSkipsParentAndReleasesCaller() async throws {
     let f = try Fixture()
     defer { try? files.removeItem(at: f.home) }

@@ -71,9 +71,16 @@ extension DesktopDiscovery {
         let queue = OperationQueue()
         queue.name = "AgentCLIDiscovery.signatures"
         queue.maxConcurrentOperationCount = 2
-        queue.qualityOfService = .userInitiated
         return queue
     }()
+
+    static func signatureQoS(_ priority: TaskPriority) -> QualityOfService {
+        if priority.rawValue > TaskPriority.high.rawValue { return .userInteractive }
+        if priority.rawValue >= TaskPriority.high.rawValue { return .userInitiated }
+        if priority.rawValue >= TaskPriority.medium.rawValue { return .default }
+        if priority.rawValue >= TaskPriority.low.rawValue { return .utility }
+        return .background
+    }
 
     /// Only the requested native executable is validated. Wrapper scripts are inventory only.
     public static func verifyNative(_ candidate: Candidate, reusing previous: Verified? = nil) async throws -> Verified? {
@@ -84,8 +91,10 @@ extension DesktopDiscovery {
                               queue: OperationQueue = signatureQueue,
                               signed: @escaping @Sendable (URL, String) -> Bool) async throws -> Verified? {
         try Task.checkCancellation()
+        guard candidate.layout != .wrapper else { return nil }
         let (results, output) = AsyncStream<Verified>.makeStream()
         let operation = BlockOperation()
+        operation.qualityOfService = signatureQoS(Task.currentPriority)
         operation.addExecutionBlock { [weak operation] in
             guard let operation, !operation.isCancelled else { return }
             if let value = verify(candidate, reusing: previous, cancelled: { operation.isCancelled }, signed: signed) {
