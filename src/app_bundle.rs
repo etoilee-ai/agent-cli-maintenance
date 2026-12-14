@@ -71,12 +71,8 @@ mod mac {
 
     // The wrapper and its payload are separate files. Bind both across login and probes.
     pub(crate) fn payload(path: &Path) -> Option<PathBuf> {
-        let bin = path.parent()?;
-        if !bin.ends_with(WRAPPER) || !path.ends_with("codex") {
-            return None;
-        }
-        let root = bin.ancestors().nth(4)?;
-        (root.extension()? == "app").then(|| root.join(PAYLOAD))
+        let (root, _, kind) = layout(path)?;
+        (kind == DesktopEntryKind::Wrapper).then(|| root.join(PAYLOAD))
     }
 
     pub(crate) fn inside(path: &Path) -> bool {
@@ -431,6 +427,19 @@ impl Verifier {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn bind_payload_only_for_a_recognized_openai_wrapper() {
+        let path = |app: &str| Path::new(app).join("Contents/Resources/codex-cli/bin/codex");
+        assert!(payload(&path("Other.app")).is_none());
+        for app in ["ChatGPT.app", "Codex.app"] {
+            assert_eq!(
+                payload(&path(app)).unwrap(),
+                Path::new(app)
+                    .join("Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
+            );
+        }
+    }
 
     #[test]
     fn reject_each_escape_even_if_the_chain_returns_to_the_bundle() {
