@@ -32,7 +32,7 @@ Your app decides when to install, update or sign in. It also controls user conse
 
 First installs use the official standalone or native installer. Other listed methods cover existing installations. System-wide WinGet installations require manual action. A custom path, an unidentified installation or a required privilege elevation can also lead to a manual plan.
 
-Packages built from this revision include three native executables. The published 0.3.0 package lacks the Intel Mac binary. Windows arm64 and Linux have no bundled executable. npm checks OS and CPU separately, so installation alone does not prove the pair is supported. `executablePath()` rejects unsupported pairs.
+The npm package includes all three native executables starting with 0.4.0. Windows arm64 and Linux have no bundled executable. npm checks OS and CPU separately, so installation alone does not prove the pair is supported. `executablePath()` rejects unsupported pairs.
 
 ## Try a read-only inspection
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- Discover multiple Codex CLI and Claude Code installations, inspect launch paths and Node runtimes, and detect a missing or shadowed selection before login or maintenance. Use `check` to evaluate version, authentication and update options separately.
+- On macOS, discover Codex bundled with ChatGPT or Codex. When signature checks confirm ownership, show the parent app as the update destination. Maintenance never updates a CLI inside an app bundle directly.
+- Embed the SwiftPM client with matching Apple silicon and Intel Mac helpers, checksums and a revision-pinned manifest. Swift clients can opt into `.reuseForResolve` for trusted tools. The default checks every operation, and every resolve still checks the selected launcher.
+- Use `login-plan` and guarded `auth-status` for host-managed sign-in. Configure native timeouts and optional download stall limits, and report installation steps, measured macOS transfer progress and per-attempt failure details.
+- Add Intel Mac support alongside Apple silicon and Windows x64 in the npm package and native installation workflows.
+- **Upgrading from 0.3.0** — Update both Rust crates together and review struct literals and exhaustive matches for new fields and variants, including `Timeouts`, `ErrorResponse` and operation results. JSON protocol 2 remains in use. Check `capabilities` before using the new operations with an older executable.
+
 ## 0.3.0
 
 - Refuse new work after unconfirmed cleanup or panic, including replacement clients sharing the same host gate. Expose read-only cleanup/admission status without confusing a waiting deadline with abandoned work.
