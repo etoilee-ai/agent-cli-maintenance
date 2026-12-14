@@ -226,11 +226,11 @@ mod mac {
         true
     }
 
-    pub(super) fn rejected() -> Evidence {
+    pub(super) fn rejected(path: &Path) -> Evidence {
         Evidence {
             owner: None,
             desktop: Some(DesktopEntry {
-                kind: DesktopEntryKind::Native,
+                kind: layout(path).map_or(DesktopEntryKind::Native, |(_, _, kind)| kind),
                 publisher: None,
                 maintenance: None,
             }),
@@ -343,14 +343,14 @@ impl Verifier {
 
     fn evaluate(&mut self, path: &Path, snapshot: &Snapshot) -> Evidence {
         if blocked_link(path) {
-            return mac::rejected();
+            return mac::rejected(path);
         }
         let result = mac::evidence(&snapshot.launcher.0, self);
         if result.desktop.is_some()
             && !result.rejected()
             && (Snapshot::read(path).as_ref() != Some(snapshot) || blocked_link(path))
         {
-            return mac::rejected();
+            return mac::rejected(path);
         }
         result
     }
@@ -393,7 +393,7 @@ impl Verifier {
                 return self.evaluate(path, &snapshot);
             }
             if blocked_link(path) {
-                return mac::rejected();
+                return mac::rejected(path);
             }
         }
         let _ = (target, path);
@@ -420,6 +420,15 @@ mod tests {
         symlink("../../../outside", &cli).unwrap();
         assert_eq!(cli.canonicalize().unwrap(), inner);
         assert!(blocked_link(&cli));
+        let script = resources.join("codex-cli/bin/codex");
+        fs::create_dir_all(script.parent().unwrap()).unwrap();
+        symlink(&outside, &script).unwrap();
+        let rejected = Verifier::default().evidence(crate::providers::CODEX, &script);
+        assert!(rejected.rejected());
+        assert_eq!(
+            rejected.desktop.unwrap().kind,
+            crate::DesktopEntryKind::Wrapper
+        );
         fs::remove_file(&outside).unwrap();
         assert!(
             Verifier::default()

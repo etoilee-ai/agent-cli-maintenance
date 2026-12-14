@@ -1163,7 +1163,7 @@ fn desktop_trust_precedes_probes_and_cannot_be_bypassed_by_an_alias() {
     fs::create_dir_all(alias.parent().unwrap()).unwrap();
     discovery_script(
         &cli,
-        "#!/bin/sh\necho ran > \"$HOME/ran\"\necho 'codex-cli 1.2.3'\n",
+        "#!/bin/sh\necho \"$0\" >> \"$HOME/ran\"\necho 'codex-cli 1.2.3'\n",
     );
     symlink(&cli, &alias).unwrap();
     let inventory = invoke(&home, &["discover", "codex", "--probe"], true);
@@ -1206,6 +1206,10 @@ fn desktop_trust_precedes_probes_and_cannot_be_bypassed_by_an_alias() {
     ));
 
     // The ordinary copy ran, independently of the rejected desktop alias.
+    assert_eq!(
+        fs::read_to_string(home.join("ran")).unwrap(),
+        format!("{}\n", alias.display())
+    );
     fs::remove_file(home.join("ran")).unwrap();
     let bin = home.join("outside");
     fs::create_dir(&bin).unwrap();
