@@ -186,7 +186,9 @@ mod mac {
                 let Ok(link) = prefix.read_link() else {
                     return true;
                 };
-                if let Some(root) = prefix.ancestors().find(|p| desktop_root(p)) {
+                // A link's own name never overrides an enclosing application.
+                let enclosing = prefix.ancestors().skip(1).find(|p| desktop_root(p));
+                if let Some(root) = enclosing.or_else(|| desktop_root(&prefix).then_some(&prefix)) {
                     // An app symlink is valid if its destination is a recognized bundle.
                     // Links below it must remain in that same resolved application.
                     if root != prefix {
@@ -489,6 +491,14 @@ mod tests {
         let crossed = alias_root.join("Contents/Resources/codex");
         assert_eq!(crossed.canonicalize().unwrap(), cli);
         assert!(blocked_link(&crossed));
+        for name in ["Codex.app", "ChatGPT.app"] {
+            let inner_alias = bridge.with_file_name(name);
+            symlink(&bundle, &inner_alias).unwrap();
+            fs::remove_file(&alias_root).unwrap();
+            symlink(&inner_alias, &alias_root).unwrap();
+            assert_eq!(crossed.canonicalize().unwrap(), cli);
+            assert!(blocked_link(&crossed));
+        }
         let escape = home.join("Codex.app/../return");
         assert_eq!(escape.canonicalize().unwrap(), cli);
         assert!(blocked_link(&escape));
