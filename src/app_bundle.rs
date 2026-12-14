@@ -27,7 +27,8 @@ mod mac {
     use security_framework::os::macos::code_signing::{Flags, SecStaticCode};
     use std::path::PathBuf;
 
-    const DIRECT: &str = "Contents/Resources";
+    const DIRECT: &str = "Contents/Resources/codex";
+    const SCRIPT: &str = "Contents/Resources/codex-cli/bin/codex";
     const WRAPPER: &str = "Contents/Resources/codex-cli/bin";
     const PAYLOAD: &str = "Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
     const ID: &str = "com.openai.codex";
@@ -47,8 +48,10 @@ mod mac {
                 PathBuf::from("/Applications"),
             ] {
                 for name in ["ChatGPT.app", "Codex.app"] {
-                    for layout in [WRAPPER, DIRECT] {
-                        dirs.push(root.join(name).join(layout));
+                    for layout in [PAYLOAD, SCRIPT, DIRECT] {
+                        let mut directory = root.join(name).join(layout);
+                        directory.pop();
+                        dirs.push(directory);
                     }
                 }
             }
@@ -115,8 +118,8 @@ mod mac {
             "Codex"
         };
         let kind = match path.strip_prefix(root).ok()?.to_str()? {
-            "Contents/Resources/codex" | PAYLOAD => DesktopEntryKind::Native,
-            "Contents/Resources/codex-cli/bin/codex" => DesktopEntryKind::Wrapper,
+            DIRECT | PAYLOAD => DesktopEntryKind::Native,
+            SCRIPT => DesktopEntryKind::Wrapper,
             _ => return None,
         };
         Some((root, name, kind))
@@ -156,6 +159,28 @@ mod mac {
             }
         }
         true
+    }
+
+    pub(crate) fn entries(
+        launch: &crate::LaunchInfo,
+        desktop: Option<&DesktopEntry>,
+        probe: &crate::CandidateProbe,
+    ) -> Option<crate::CodexEntrypoints> {
+        let desktop = desktop?;
+        let path = launch.resolved.as_ref().or(launch.executable.as_ref())?;
+        let (root, _, kind) = layout(path)?;
+        let nested = path != &root.join(DIRECT);
+        Some(crate::CodexEntrypoints {
+            native: root.join(if nested { PAYLOAD } else { DIRECT }),
+            wrapper: nested.then(|| root.join(SCRIPT)),
+            recommended: kind == DesktopEntryKind::Native
+                && desktop.publisher == Some(DesktopPublisher::Openai)
+                && launch.problem.is_none()
+                && matches!(
+                    probe,
+                    crate::CandidateProbe::NotRequested | crate::CandidateProbe::Ok { .. }
+                ),
+        })
     }
 
     // Inspect every link before following it. Looking at just the first and last
@@ -292,7 +317,7 @@ mod mac {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use mac::{blocked_link, directories, inside, payload};
+pub(crate) use mac::{blocked_link, directories, entries, inside, payload};
 
 // Request-local only. Never retain this across operations or share between clients.
 #[derive(Default)]

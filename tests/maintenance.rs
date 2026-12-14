@@ -1116,10 +1116,31 @@ fn app_candidates_are_inventory_only_and_bundle_aliases_never_offer_updates() {
             .unwrap()
     };
     assert_eq!(candidate(&wrapper)["launch"]["problem"], "broken_launcher");
+    assert_eq!(
+        candidate(&wrapper)["codex_entrypoints"]["native"],
+        payload.to_str().unwrap()
+    );
+    assert_eq!(
+        candidate(&wrapper)["codex_entrypoints"]["recommended"],
+        false
+    );
+    assert!(candidate(&direct)["codex_entrypoints"]["wrapper"].is_null());
     assert!(candidate(&direct).get("application_owner").is_none());
     assert_eq!(candidate(&pnpm)["sources"][0], "pnpm");
     executable(&payload, "codex-cli 1.2.3", "exit 1");
     let second = discover();
+    let inner = second["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["launch"]["executable"] == payload.to_str().unwrap())
+        .unwrap();
+    assert_eq!(
+        inner["codex_entrypoints"]["wrapper"],
+        wrapper.to_str().unwrap()
+    );
+    assert_eq!(inner["codex_entrypoints"]["recommended"], false);
+    assert_eq!(inner["aliases"], serde_json::json!([]));
     assert!(
         second["candidates"]
             .as_array()

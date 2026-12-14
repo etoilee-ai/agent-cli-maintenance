@@ -274,9 +274,22 @@ pub enum CandidateProbe {
     Failed { error: crate::CliProbeError },
 }
 
+/// Two related paths can have different launch and probe results.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CodexEntrypoints {
+    pub native: PathBuf,
+    /// Expected path for nested distributions. Its presence and usability are independent.
+    pub wrapper: Option<PathBuf>,
+    /// A preference for this native candidate within this layout, never a selection.
+    pub recommended: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Candidate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_entrypoints: Option<CodexEntrypoints>,
     /// Verified application responsible for updating this copy, independent of search source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_owner: Option<ApplicationOwner>,

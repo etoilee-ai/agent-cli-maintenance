@@ -67,6 +67,14 @@ pub(crate) fn collect(
             )?
         };
         candidates.push(Candidate {
+            #[cfg(target_os = "macos")]
+            codex_entrypoints: if target.cli == crate::providers::CODEX.cli {
+                crate::app_bundle::entries(&launch, evidence.desktop.as_ref(), &result)
+            } else {
+                None
+            },
+            #[cfg(not(target_os = "macos"))]
+            codex_entrypoints: None,
             application_owner: evidence.owner,
             desktop: evidence.desktop,
             launch,
