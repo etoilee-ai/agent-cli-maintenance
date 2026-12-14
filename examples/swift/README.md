@@ -2,6 +2,11 @@
 
 This UI-free example depends on the repository’s SwiftPM product and runs the public JSON executable. It runs on Apple silicon and Intel Macs. The host and maintenance executable require no Node runtime. A selected npm CLI may have its own Node dependency.
 
+The build also type-checks [ClaudeSelection.swift](ClaudeSelection.swift), a settings
+panel example using only the helper-free `AgentCLIDiscovery` product. The command-line
+demo never invokes it. See [cancelling long signature scans](../../docs/examples.md#cancelling-long-signature-scans)
+for task ownership, repeated requests and selection changes.
+
 ## Build and run
 
 From the repository root, compile with the Swift compiler included in Xcode. Point the host at a trusted build of the executable.

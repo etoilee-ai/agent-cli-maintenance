@@ -204,6 +204,82 @@ private extension DesktopDiscovery {
     }
 }
 
+@Test(.timeLimit(.minutes(1))) func cancelledScansHoldWorkersButQueuedCancellationSkipsValidation() async throws {
+    final class ObservedQueue: OperationQueue, @unchecked Sendable {
+        let submissions = AsyncStream<Operation>.makeStream()
+
+        override func addOperation(_ op: Operation) {
+            super.addOperation(op)
+            submissions.continuation.yield(op)
+        }
+    }
+
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let slots = try await f.discovery.discover(.claudeCode)
+    let original = try #require(slots.first)
+    let replacement = try #require(slots.first { $0.executable != original.executable })
+    let queue = ObservedQueue()
+    queue.maxConcurrentOperationCount = 2
+    var submitted = queue.submissions.stream.makeAsyncIterator()
+    let release = DispatchSemaphore(value: 0)
+    defer {
+        release.signal()
+        release.signal()
+        queue.submissions.continuation.finish()
+    }
+
+    // Two requests for the same slot can occupy both workers even after
+    // cancellation has returned control to their callers.
+    var running: [Operation] = []
+    var callers: [Task<DesktopDiscovery.VerificationResult, Error>] = []
+    for _ in 0..<2 {
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        callers.append(Task {
+            defer { signal.finish() }
+            return try await DesktopDiscovery.verifyOnQueue(original, queue: queue) { _, _, _ in
+                signal.yield(())
+                if release.wait(timeout: .now() + 10) == .timedOut {
+                    Issue.record("Caller failed to detach while signature workers were occupied")
+                }
+                return nil
+            }
+        })
+        var start = started.makeAsyncIterator()
+        try #require(await start.next() != nil)
+        running.append(try #require(await submitted.next()))
+    }
+    for caller in callers {
+        caller.cancel()
+        await #expect(throws: CancellationError.self) { try await caller.value }
+    }
+
+    let obsolete = Task {
+        try await DesktopDiscovery.verifyOnQueue(original, queue: queue) { _, _, _ in
+            Issue.record("Queued validation ran after cancellation")
+            return nil
+        }
+    }
+    let queued = try #require(await submitted.next())
+    obsolete.cancel()
+    await #expect(throws: CancellationError.self) { try await obsolete.value }
+    #expect(queued.isCancelled)
+
+    let current = Task {
+        try await DesktopDiscovery.verifyOnQueue(replacement, queue: queue) { _, _, _ in nil }
+    }
+    let pending = try #require(await submitted.next())
+    #expect(running.allSatisfy { $0.isExecuting && $0.isCancelled })
+    #expect(!pending.isExecuting && !pending.isFinished)
+    release.signal()
+    release.signal()
+    let result = try await current.value
+    #expect(result.verified?.executable == replacement.executable)
+    await withCheckedContinuation { done in
+        queue.addBarrierBlock { done.resume() }
+    }
+}
+
 @Test func duplicateRootsAndEqualVersionOrdering() async throws {
     let f = try Fixture()
     defer { try? files.removeItem(at: f.home) }
