@@ -81,9 +81,7 @@ Real first-install downloads are covered by the separate upstream compatibility 
 
 The experimental SwiftPM product `AgentCLIDiscovery` requires Swift 6 and macOS 13 or later.
 Linking only that product requires no helper binary. Inventory and verification run off
-the calling actor and never launch any CLI. A dedicated queue allows at most two
-concurrent signature scans. Cancelling a verification releases the caller and skips
-remaining phases. A Security framework call already running can finish in the background. The prototype covers the two OpenAI desktop
+the calling actor and never launch any CLI. The prototype covers the two OpenAI desktop
 layouts and Claude Desktop's fixed and downloaded slots with numeric x.y.z versions.
 
 ```swift
@@ -122,11 +120,38 @@ on the same disposable fixtures. Its timings include different work. The SDK als
 checks its helper, scans other roots and verifies publishers. The benchmark has no
 pass/fail timing budget. The real app check reports the combined time for native signature verification and the outer application seal.
 
+### Cancelling long signature scans
+
+`verifyNative` and `verifyNativeDetailed` share a queue with two workers.
+Cancellation lets a caller stop waiting with `CancellationError`. A cancelled
+operation still waiting in the queue skips validation. Once a worker has entered
+a synchronous Security.framework call, it can stay occupied until the call
+returns. The worker checks cancellation between the native and parent scans.
+After two such cancellations a new selection may still wait for a worker.
+An immediate retry can duplicate the same scan.
+
+Use one task owner per settings panel. The [Swift selection example](https://github.com/etoilee-ai/agent-cli-maintenance/blob/main/examples/swift/ClaudeSelection.swift)
+handles the following cases.
+
+- On a selection event, call `select(savedPath)`. Repeated requests for the
+  same exact path share the pending UI update. Avoid triggering verification
+  on every redraw, audio event or timeout. Distinct paths remain distinct even
+  when they report the same version.
+- On a different selection, cancel the old task and check the new path. Compare
+  a fresh request ID before publishing a result or clearing pending state.
+  A late completion for A must not overwrite a later choice of A after visiting B.
+- Call `clear()` on dismissal, deselection or possible file replacement.
+  Recheck after replacement even when the path stays the same. If several views
+  share a task, let its owner decide when the last interested view has left.
+- Treat the displayed status as a snapshot. The example keeps no launch evidence.
+  The host decides when to preverify, how to display progress, how long to retain
+  evidence and how to keep scanning off the audio path.
+
 ### Selecting Claude Desktop
 
 Run inventory asynchronously, restore the user's exact path, then verify the
 selected candidate in the background. Avoid waiting for a signature scan on a
-latency-sensitive interaction. A large signed CLI can take hundreds of milliseconds
+latency-sensitive interaction. A large signed CLI can take several seconds
 to verify, and each additional bundled program needs its own validation.
 
 ```swift

@@ -7,7 +7,10 @@ let package = Package(
     dependencies: [.package(name: "AgentCLIMaintenance", path: "../..")],
     targets: [.executableTarget(
         name: "MaintenanceDemo",
-        dependencies: [.product(name: "AgentCLIMaintenance", package: "AgentCLIMaintenance")],
+        dependencies: [
+            .product(name: "AgentCLIMaintenance", package: "AgentCLIMaintenance"),
+            .product(name: "AgentCLIDiscovery", package: "AgentCLIMaintenance")
+        ],
         path: ".", exclude: ["README.md"]
     )]
 )
