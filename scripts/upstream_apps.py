@@ -73,6 +73,9 @@ def verify(home):
         alias.symlink_to(path)
         aliased = run("plan", "--search-dir", alias.parent, "--remembered-launcher", alias)
         assert aliased["application_owner"] == owner and not aliased["plan"]["commands"], aliased
+        subprocess.run(["swift", "test", "--filter", "signedDesktopSample", "-Xswiftc", "-warnings-as-errors"],
+                       env={**os.environ, "DESKTOP_SAMPLE_HOME": str(home), "DESKTOP_SAMPLE_APP": name},
+                       check=True, timeout=240)
         alias.unlink()
         if name == "ChatGPT":
             # Break only the wrapper in the disposable fixture. The independently signed

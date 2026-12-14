@@ -85,6 +85,10 @@ The [typed client](docs/node.md) handles progress, output validation and coopera
 
 ### Swift Package Manager
 
+For macOS apps that only need desktop inventory, try the experimental
+[`AgentCLIDiscovery` product](docs/examples.md#swift-desktop-inventory). It uses system APIs
+and runs without a helper. Pin a commit containing this prototype.
+
 The [embedded Swift app](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/swift-app) shows how to pin release assets, verify the target architecture and sign a bundled helper.
 
 Add this repository as a package dependency and link the `AgentCLIMaintenance` library product (Swift 6, macOS 13+). Pin the revision alongside the corresponding trusted native tool. Bundle that tool separately for the host architecture. The library uses Foundation and system APIs and needs no Rust or Node runtime.

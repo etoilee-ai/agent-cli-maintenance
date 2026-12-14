@@ -1,0 +1,370 @@
+import Foundation
+import Testing
+@testable import AgentCLIDiscovery
+import AgentCLIMaintenance
+
+private var files: FileManager { .default }
+private let tool = ProcessInfo.processInfo.environment["MAINTENANCE_EMBEDDED_TOOL"]
+
+private struct Fixture {
+    let home: URL
+    let apps: URL
+    let nested: URL
+    let wrapper: URL
+    let direct: URL
+    let claude: URL
+
+    init() throws {
+        home = files.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        apps = home.appendingPathComponent("Applications")
+        let resources = apps.appendingPathComponent("ChatGPT.app/Contents/Resources")
+        nested = resources.appendingPathComponent("codex-cli/CodexCLI.app/Contents/MacOS/codex")
+        wrapper = resources.appendingPathComponent("codex-cli/bin/codex")
+        direct = apps.appendingPathComponent("Codex.app/Contents/Resources/codex")
+        claude = home.appendingPathComponent("Library/Application Support/Claude")
+        for url in [nested, wrapper, direct] { try script(url) }
+        let cliInfo = nested.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "codex", "CFBundleExecutable": "codex"],
+                                            format: .xml, options: 0).write(to: cliInfo)
+        try slot("claude-code-fixed/a", "2.1.1")
+        try slot("claude-code/new/build", "2.1.10")
+        try slot("claude-code/old/build", "2.1.9")
+        try slot("claude-code-fixed/bad", "2.1.12", id: "other")
+        try slot("claude-code/.hidden/build", "2.1.99")
+        try slot("sessions/private", "2.1.99")
+    }
+
+    func script(_ url: URL) throws {
+        try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let marker = home.appendingPathComponent("ran").path.replacingOccurrences(of: "'", with: "'\\''")
+        try Data("#!/bin/sh\necho ran > '\(marker)'\n".utf8).write(to: url, options: .atomic)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+    }
+
+    func slot(_ name: String, _ version: String, id: String = "com.anthropic.claude-code") throws {
+        let contents = claude.appendingPathComponent(name + "/claude.app/Contents")
+        try script(contents.appendingPathComponent("MacOS/claude"))
+        let info = ["CFBundleIdentifier": id, "CFBundleShortVersionString": version]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+    }
+
+    var discovery: DesktopDiscovery { DesktopDiscovery(home: home, applications: [apps]) }
+}
+
+@Test func desktopLayoutsAreReadOnlyAndIndependent() async throws {
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let entries = try await f.discovery.discover(.codex)
+    #expect(entries.map(\.executable) == [f.wrapper, f.direct, f.nested])
+    #expect(entries.map(\.native) == [f.nested, f.direct, f.nested])
+    #expect(entries.map(\.wrapper) == [f.wrapper, nil, f.wrapper])
+    for item in entries {
+        let result = try await DesktopDiscovery.verifyNative(item)
+        #expect(result == nil)
+    }
+    try files.removeItem(at: f.wrapper)
+    try files.removeItem(at: f.direct)
+    try files.createSymbolicLink(at: f.direct, withDestinationURL: f.nested)
+    let after = try await f.discovery.discover(.codex)
+    #expect(after.map(\.executable) == [f.nested])
+    #expect(!files.fileExists(atPath: f.home.appendingPathComponent("ran").path))
+}
+
+@Test func wrapperDoesNotOccupyASignatureWorker() async throws {
+    final class UnexpectedQueue: OperationQueue, @unchecked Sendable {
+        override func addOperation(_ op: Operation) {
+            Issue.record("A wrapper entered the signature queue")
+            super.addOperation(op)
+        }
+    }
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let entries = try await f.discovery.discover(.codex)
+    let wrapper = try #require(entries.first { $0.layout == .wrapper })
+    let result = try await DesktopDiscovery.verifyOnQueue(wrapper, queue: UnexpectedQueue()) { _, _ in false }
+    #expect(result == nil)
+    let cancelled = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return try await DesktopDiscovery.verifyNative(wrapper)
+    }
+    do {
+        _ = try await cancelled.value
+        Issue.record("Caller cancellation should precede wrapper filtering")
+    } catch is CancellationError {}
+}
+
+@Test func signatureWorkersRespectTaskPriorities() {
+    #expect(DesktopDiscovery.signatureQoS(.background) == .background)
+    #expect(DesktopDiscovery.signatureQoS(.low) == .utility)
+    #expect(DesktopDiscovery.signatureQoS(.medium) == .default)
+    #expect(DesktopDiscovery.signatureQoS(.high) == .userInitiated)
+}
+
+@Test func cancelledSignatureScanSkipsParentAndReleasesCaller() async throws {
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let entries = try await f.discovery.discover(.codex)
+    let direct = try #require(entries.first { $0.executable == f.direct })
+    let queue = OperationQueue()
+    queue.maxConcurrentOperationCount = 1
+    let release = DispatchSemaphore(value: 0)
+    defer { release.signal() }
+    let (started, signal) = AsyncStream<Void>.makeStream()
+    let task = Task {
+        defer { signal.finish() }
+        return try await DesktopDiscovery.verifyOnQueue(direct, queue: queue) { url, _ in
+            #expect(OperationQueue.current === queue)
+            if url == direct.bundle {
+                Issue.record("Parent validation began after cancellation")
+                return false
+            }
+            signal.yield(())
+            if release.wait(timeout: .now() + 10) == .timedOut {
+                Issue.record("Cancellation did not release the caller")
+            }
+            return true
+        }
+    }
+    var iterator = started.makeAsyncIterator()
+    try #require(await iterator.next() != nil)
+    task.cancel()
+    do {
+        _ = try await task.value
+        Issue.record("Expected CancellationError")
+    } catch is CancellationError {}
+    release.signal()
+    await withCheckedContinuation { done in
+        queue.addBarrierBlock { done.resume() }
+    }
+}
+
+@Test func duplicateRootsAndEqualVersionOrdering() async throws {
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let alias = f.home.appendingPathComponent("apps-alias")
+    try files.createSymbolicLink(at: alias, withDestinationURL: f.apps)
+    let discovery = DesktopDiscovery(home: f.home, applications: [f.apps, alias])
+    let entries = try await discovery.discover(.codex)
+    #expect(entries.map(\.executable) == [f.wrapper, f.direct, f.nested])
+    try f.slot("claude-code-fixed/a-1", "2.1.1")
+    let slots = try await discovery.discover(.claudeCode)
+    let names = slots.prefix(2).map { $0.bundle.deletingLastPathComponent().lastPathComponent }
+    #expect(names == ["a", "a-1"])
+}
+
+@Test func verificationBindsOnlyTheSelectedFile() async throws {
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let bundle = f.claude.appendingPathComponent("claude-code-fixed/a/claude.app")
+    #expect(DesktopDiscovery.version(bundle) == "2.1.1")
+    #expect(FileIdentity(bundle.appendingPathComponent("Contents/MacOS/claude")) != nil)
+    let linked = f.claude.appendingPathComponent("claude-code-fixed/linked")
+    try files.createSymbolicLink(at: linked, withDestinationURL: bundle.deletingLastPathComponent())
+    // Verify enumeration directly before later file identity checks can hide a followed link.
+    let directories = try f.discovery.slotDirectories(linked.deletingLastPathComponent())
+    #expect(directories.map(\.lastPathComponent).sorted() == ["a", "bad"])
+    let slots = try await f.discovery.discover(.claudeCode)
+    #expect(slots.map(\.declaredVersion) == ["2.1.1", "2.1.10", "2.1.9"])
+    let selected = try #require(slots.first)
+    var checked: [URL] = []
+    let verified = try #require(DesktopDiscovery.verify(selected) { path, rule in
+        checked.append(path)
+        return rule.contains("Q6L2SF6YDW") && rule.contains("com.anthropic.claude-code")
+    })
+    #expect(checked.count == 1)
+    #if canImport(Darwin)
+    #expect(checked.first == selected.executable)
+    #else
+    #expect(checked.first?.path.hasPrefix("/dev/fd/") == true)
+    #endif
+    #expect(verified.managedBy == .claude)
+    #expect(verified.isCurrent)
+    let reused = DesktopDiscovery.verify(selected, reusing: verified) { _, _ in false }
+    #expect(reused == nil)
+    try f.script(selected.executable)
+    let invalid = DesktopDiscovery.verify(selected, reusing: verified) { _, _ in false }
+    #expect(invalid == nil)
+    #expect(!verified.isCurrent)
+    let replaced = DesktopDiscovery.verify(selected) { _, _ in
+        try? f.script(selected.executable)
+        return true
+    }
+    #expect(replaced == nil)
+}
+
+@Test func nestedCodexPlistAndResourcesRequireRevalidation() async throws {
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let entries = try await f.discovery.discover(.codex)
+    let nested = try #require(entries.first { $0.executable == f.nested })
+    let plist = f.nested.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")
+    try Data("original".utf8).write(to: plist)
+    let verified = try #require(DesktopDiscovery.verify(nested) { _, _ in true })
+    let rechecked = DesktopDiscovery.verify(nested, reusing: verified) { _, _ in false }
+    #expect(rechecked == nil)
+    try Data("changed".utf8).write(to: plist, options: .atomic)
+    #expect(!verified.isCurrent)
+    let changed = DesktopDiscovery.verify(nested, reusing: verified) { _, _ in false }
+    #expect(changed == nil)
+    let direct = try #require(entries.first { $0.executable == f.direct })
+    let original = try #require(DesktopDiscovery.verify(direct) { _, _ in true })
+    var checks: [URL] = []
+    let current = try #require(DesktopDiscovery.verify(direct, reusing: original) { url, _ in
+        checks.append(url)
+        return false
+    })
+    #expect(checks == [direct.bundle])
+    #expect(current.managedBy == nil)
+}
+
+@Test func claudePlistIsBoundToTheSignatureAndToReuse() async throws {
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let slots = try await f.discovery.discover(.claudeCode)
+    let item = try #require(slots.first)
+    let plist = item.bundle.appendingPathComponent("Contents/Info.plist")
+    let original = try Data(contentsOf: plist)
+    let verified = try #require(DesktopDiscovery.verify(item) { _, _ in true })
+    try original.write(to: plist, options: .atomic)
+    #expect(!verified.isCurrent)
+    let reused = DesktopDiscovery.verify(item, reusing: verified) { _, _ in false }
+    #expect(reused == nil)
+    let changed = DesktopDiscovery.verify(item) { _, _ in
+        do { try original.write(to: plist, options: .atomic) }
+        catch { Issue.record(error) }
+        return true
+    }
+    #expect(changed == nil)
+    let unaffected = DesktopDiscovery.verify(item) { _, _ in
+        do { try original.write(to: plist.deletingLastPathComponent().appendingPathComponent("sibling")) }
+        catch { Issue.record(error) }
+        return true
+    }
+    #expect(unaffected != nil)
+}
+
+@Test func ancestorSwapCannotSubstituteTheFileBeingVerified() async throws {
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let slots = try await f.discovery.discover(.claudeCode)
+    let item = try #require(slots.first)
+    let parent = item.executable.deletingLastPathComponent()
+    let saved = parent.deletingLastPathComponent().appendingPathComponent("saved")
+    let other = Data("different executable".utf8)
+    var observed: Data?
+    let verified = DesktopDiscovery.verify(item) { path, _ in
+        do {
+            try files.moveItem(at: parent, to: saved)
+            try files.createDirectory(at: parent, withIntermediateDirectories: false)
+            try other.write(to: item.executable)
+            observed = try Data(contentsOf: path)
+            try files.removeItem(at: parent)
+            try files.moveItem(at: saved, to: parent)
+            return observed == other
+        } catch {
+            Issue.record(error)
+            return false
+        }
+    }
+    #if canImport(Darwin)
+    #expect(observed == other)
+    #else
+    let expected = try Data(contentsOf: item.executable)
+    #expect(observed == expected)
+    #endif
+    #expect(verified == nil)
+}
+
+#if canImport(Darwin)
+@Test func parentSealCannotBeBorrowedFromAnotherInstallation() async throws {
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let entries = try await f.discovery.discover(.codex)
+    let item = try #require(entries.first { $0.executable == f.direct })
+    let original = try #require(DesktopDiscovery.verify(item) { path, _ in path == item.executable })
+    #expect(original.managedBy == nil)
+    var checked: [URL] = []
+    let other = f.apps.appendingPathComponent("backup")
+    let result = DesktopDiscovery.verify(item, reusing: original) { bundle, _ in
+        checked.append(bundle)
+        do {
+            try files.moveItem(at: bundle, to: other)
+            try files.createDirectory(at: bundle, withIntermediateDirectories: false)
+            try files.removeItem(at: bundle)
+            try files.moveItem(at: other, to: bundle)
+            return true
+        } catch {
+            Issue.record(error)
+            return false
+        }
+    }
+    #expect(checked == [item.bundle])
+    #expect(result == nil)
+}
+#endif
+
+@Test(.enabled(if: tool != nil))
+func desktopDiscoveryComparison() async throws {
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let helper = URL(fileURLWithPath: try #require(tool))
+    let client = MaintenanceClient(executable: helper, environment: ["HOME": f.home.path, "PATH": "/usr/bin:/bin"])
+    for (provider, local) in [(Provider.codex, DesktopDiscovery.Provider.codex), (.claudeCode, .claudeCode)] {
+        let inventory = try await f.discovery.discover(local)
+        // Darwin can report temporary homes under either /var or /private/var.
+        func normalized(_ path: String) -> String {
+            URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        }
+        let rust = try await client.discover(provider).value.candidates.filter {
+            $0.launch.executable.map(normalized)?.hasPrefix(normalized(f.home.path) + "/") == true
+        }
+        #expect(inventory.map { normalized($0.executable.path) } == rust.compactMap(\.launch.executable).map(normalized))
+        #expect(inventory.map(\.declaredVersion) == rust.map { $0.desktop?.claudeDesktop?.declaredVersion })
+        #expect(inventory.map(\.layout.rawValue) == rust.map {
+            $0.desktop?.claudeDesktop?.layout.rawValue ?? $0.desktop?.kind.rawValue ?? ""
+        })
+        #expect(rust.allSatisfy { $0.desktop?.publisher == nil })
+    }
+
+    // Compare the two API paths on the same fixture. The helper also checks PATH and signatures.
+    var groups = [[UInt64](), [UInt64](), [UInt64]()]
+    for iteration in 0..<20 {
+        for step in 0..<3 {
+            let index = (iteration + step) % 3
+            let start = DispatchTime.now().uptimeNanoseconds
+            if index < 2 {
+                let copies = try await f.discovery.discover(.claudeCode)
+                if index == 1 {
+                    for item in copies { _ = try await DesktopDiscovery.verifyNative(item) }
+                }
+            } else {
+                _ = try await client.discover(.claudeCode)
+            }
+            groups[index].append(DispatchTime.now().uptimeNanoseconds - start)
+        }
+    }
+    for (label, group) in zip(["Swift inventory", "Swift inventory + verification", "SDK discover"], groups) {
+        let values = group.sorted()
+        print("Desktop \(label) n=20 p50=\(values[9]/1000)us p95=\(values[18]/1000)us")
+    }
+    #expect(!files.fileExists(atPath: f.home.appendingPathComponent("ran").path))
+}
+
+private let signedSample = ProcessInfo.processInfo.environment["DESKTOP_SAMPLE_HOME"]
+
+@Test(.enabled(if: signedSample != nil))
+func signedDesktopSample() async throws {
+    let home = URL(fileURLWithPath: try #require(signedSample))
+    let discovery = DesktopDiscovery(home: home, applications: [home.appendingPathComponent("Applications")])
+    let native = try await discovery.discover(.codex).filter { $0.layout == .native }
+    let name = try #require(ProcessInfo.processInfo.environment["DESKTOP_SAMPLE_APP"])
+    let candidate = try #require(native.first { $0.application.rawValue == name })
+    let start = DispatchTime.now().uptimeNanoseconds
+    let verified = try await DesktopDiscovery.verifyNative(candidate)
+    let elapsed = DispatchTime.now().uptimeNanoseconds - start
+    let evidence = try #require(verified)
+    #expect(evidence.managedBy?.rawValue == name)
+    #expect(evidence.teamIdentifier == "2DC432GLL2")
+    print("Desktop signed native + parent seal: \(name) \(elapsed / 1000)us")
+}
