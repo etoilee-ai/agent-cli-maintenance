@@ -4,6 +4,8 @@ use std::path::Path;
 
 #[derive(Default)]
 pub(crate) struct Evidence {
+    #[cfg(target_os = "macos")]
+    pub codex_layout: Option<std::path::PathBuf>,
     pub owner: Option<ApplicationOwner>,
     pub desktop: Option<DesktopEntry>,
 }
@@ -173,17 +175,11 @@ mod mac {
 
     pub(crate) fn entries(
         launch: &crate::LaunchInfo,
-        desktop: Option<&DesktopEntry>,
+        evidence: &Evidence,
         probe: &crate::CandidateProbe,
     ) -> Option<crate::CodexEntrypoints> {
-        let desktop = desktop?;
-        // A rejected link cannot supply another application's repair paths.
-        let original = launch.executable.as_ref()?;
-        let path = if desktop.publisher.is_none() && layout(original).is_some() {
-            original
-        } else {
-            launch.resolved.as_ref().unwrap_or(original)
-        };
+        let desktop = evidence.desktop.as_ref()?;
+        let path = evidence.codex_layout.as_ref()?;
         let (root, _, kind) = layout(path)?;
         let nested = path != &root.join(DIRECT);
         Some(crate::CodexEntrypoints {
@@ -278,6 +274,7 @@ mod mac {
 
     pub(super) fn rejected(path: &Path) -> Evidence {
         Evidence {
+            codex_layout: Some(path.to_owned()),
             owner: None,
             desktop: Some(DesktopEntry {
                 kind: layout(path).map_or(DesktopEntryKind::Native, |(_, _, kind)| kind),
@@ -326,6 +323,7 @@ mod mac {
             }
         }
         Evidence {
+            codex_layout: Some(real.to_owned()),
             owner,
             desktop: Some(entry),
         }
@@ -343,24 +341,10 @@ pub(crate) struct Verifier {
 }
 
 #[cfg(target_os = "macos")]
-#[derive(Clone, Hash, Eq, PartialEq)]
+#[derive(Hash, Eq, PartialEq)]
 struct Snapshot {
     launcher: crate::identity::FileIdentity,
     inner: Option<crate::identity::FileIdentity>,
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) struct InventoryRow(Snapshot, Evidence);
-
-#[cfg(target_os = "macos")]
-impl InventoryRow {
-    pub fn current(self, host: &HostEnv, path: &Path) -> Option<Evidence> {
-        let wrapper = &self.0.launcher.0;
-        (Snapshot::read(wrapper).as_ref() == Some(&self.0)
-            && !blocked_link(host, wrapper)
-            && !blocked_link(host, path))
-        .then_some(self.1)
-    }
 }
 
 #[cfg(target_os = "macos")]
@@ -440,7 +424,7 @@ impl Verifier {
         target: Target<'_>,
         wrapper: &Path,
         native: &Path,
-    ) -> Option<(InventoryRow, InventoryRow)> {
+    ) -> Option<(Evidence, Evidence)> {
         if !mac::codex(target) || payload(wrapper).as_deref() != Some(native) {
             return None;
         }
@@ -463,13 +447,11 @@ impl Verifier {
         }
         entry.kind = crate::DesktopEntryKind::Native;
         let binary = Evidence {
+            codex_layout: Some(native.to_owned()),
             owner: Some(owner),
             desktop: Some(entry),
         };
-        Some((
-            InventoryRow(snapshot.clone(), script),
-            InventoryRow(snapshot, binary),
-        ))
+        Some((script, binary))
     }
 
     pub fn verify_selected(

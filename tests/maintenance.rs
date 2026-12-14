@@ -1195,6 +1195,23 @@ fn app_candidates_are_inventory_only_and_bundle_aliases_never_offer_updates() {
         script["codex_entrypoints"]["wrapper"],
         wrapper.to_str().unwrap()
     );
+    fs::remove_file(&wrapper).unwrap();
+    let same_bundle = resources.join("codex");
+    executable(&same_bundle, "codex-cli 1.2.3", "exit 1");
+    symlink(&same_bundle, &wrapper).unwrap();
+    let allowed = discover();
+    let row = allowed["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["launch"]["executable"] == wrapper.to_str().unwrap())
+        .unwrap();
+    assert_eq!(row["desktop"]["kind"], "native");
+    assert_eq!(
+        row["codex_entrypoints"]["native"],
+        same_bundle.to_str().unwrap()
+    );
+    assert!(row["codex_entrypoints"]["wrapper"].is_null());
     fs::remove_file(&direct).unwrap();
     assert_eq!(changed()["launcher_change"]["reason"], "missing");
 }
