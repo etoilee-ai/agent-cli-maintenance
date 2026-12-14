@@ -32,45 +32,15 @@ pub(crate) fn collect(
     let mut candidates: Vec<Candidate> = Vec::new();
     let paths = cli::checked_paths(host, target, &|| control.check())?;
     #[cfg(target_os = "macos")]
-    let mut pairs = std::collections::HashMap::new();
-    #[cfg(target_os = "macos")]
     if !probe && target.cli == crate::providers::CODEX.cli {
-        let present: std::collections::HashSet<_> = paths.iter().map(|p| &p.executable).collect();
-        for candidate in &paths {
-            control.check()?;
-            let wrapper = &candidate.executable;
-            if let Some(native) = crate::app_bundle::payload(wrapper)
-                && present.contains(&native)
-                && let Some((script, binary)) =
-                    verifier.inventory_pair(host, target, wrapper, &native)
-            {
-                pairs.insert(wrapper.clone(), script);
-                pairs.insert(native, binary);
-            }
-        }
+        return codex_inventory(host, target, paths, control);
     }
     for path in paths {
         control.check()?;
         let (context, launch, requires_pin) = candidate_context(host, target, &path)?;
         let executable = path.executable;
-        #[cfg(target_os = "macos")]
-        let evidence = pairs
-            .remove(&executable)
-            .and_then(|row| row.current(host, &executable))
-            .unwrap_or_else(|| verifier.evidence(host, target, &executable));
-        #[cfg(not(target_os = "macos"))]
         let evidence = verifier.evidence(host, target, &executable);
-        if launch.problem.is_none()
-            && let Some(first) = candidates.iter_mut().find(|c| {
-                c.launch.problem.is_none()
-                    && c.desktop == evidence.desktop
-                    && c.launch.resolved == launch.resolved
-                    && c.launch.node == launch.node
-                    && c.launch.method == launch.method
-                    && c.requires_pin == requires_pin
-                    && !matches!(c.probe, CandidateProbe::Failed { .. })
-            })
-        {
+        if let Some(first) = equivalent(&mut candidates, &launch, &evidence.desktop, requires_pin) {
             first.aliases.push(executable);
             continue;
         }
@@ -94,7 +64,7 @@ pub(crate) fn collect(
         candidates.push(Candidate {
             #[cfg(target_os = "macos")]
             codex_entrypoints: if target.cli == crate::providers::CODEX.cli {
-                crate::app_bundle::entries(&launch, evidence.desktop.as_ref(), &result)
+                crate::app_bundle::entries(&launch, &evidence, &result)
             } else {
                 None
             },
@@ -109,6 +79,95 @@ pub(crate) fn collect(
             requires_pin,
             probe: result,
         });
+    }
+    control.check()?;
+    Ok(Discovery { candidates })
+}
+
+fn equivalent<'a>(
+    candidates: &'a mut [Candidate],
+    launch: &LaunchInfo,
+    desktop: &Option<crate::DesktopEntry>,
+    requires_pin: bool,
+) -> Option<&'a mut Candidate> {
+    candidates.iter_mut().find(|c| {
+        launch.problem.is_none()
+            && c.launch.problem.is_none()
+            && &c.desktop == desktop
+            && c.launch.resolved == launch.resolved
+            && c.launch.node == launch.node
+            && c.launch.method == launch.method
+            && c.requires_pin == requires_pin
+            && !matches!(c.probe, CandidateProbe::Failed { .. })
+    })
+}
+
+// No probes. Resolve all launch contexts first, then sign off each pair together.
+// No parent-seal cache survives a filesystem walk or a separate operation.
+#[cfg(target_os = "macos")]
+fn codex_inventory(
+    host: &HostEnv,
+    target: Target<'_>,
+    paths: Vec<cli::CandidatePath>,
+    control: &Control,
+) -> Result<Discovery, Error> {
+    use crate::app_bundle::{self, Evidence};
+    fn finish(row: &mut Candidate, evidence: Evidence) {
+        row.codex_entrypoints = app_bundle::entries(&row.launch, &evidence, &row.probe);
+        row.application_owner = evidence.owner;
+        row.desktop = evidence.desktop;
+    }
+    let mut rows = Vec::with_capacity(paths.len());
+    let mut positions = std::collections::HashMap::new();
+    for path in paths {
+        control.check()?;
+        let (_, launch, requires_pin) = candidate_context(host, target, &path)?;
+        positions.insert(path.executable.clone(), rows.len());
+        let probe = if launch.problem.is_some() {
+            CandidateProbe::Unavailable
+        } else {
+            CandidateProbe::NotRequested
+        };
+        rows.push((
+            path.executable,
+            Candidate {
+                codex_entrypoints: None,
+                application_owner: None,
+                desktop: None,
+                launch,
+                search_dir: path.search_dir,
+                sources: path.sources,
+                aliases: vec![],
+                requires_pin,
+                probe,
+            },
+        ));
+    }
+    let mut verifier = app_bundle::Verifier::default();
+    for i in 0..rows.len() {
+        control.check()?;
+        let wrapper = &rows[i].0;
+        if let Some(native) = app_bundle::payload(wrapper)
+            && let Some(&j) = positions.get(&native)
+            && let Some((script, binary)) = verifier.inventory_pair(host, target, wrapper, &native)
+        {
+            finish(&mut rows[i].1, script);
+            finish(&mut rows[j].1, binary);
+        }
+    }
+    let mut candidates = Vec::new();
+    for (path, mut row) in rows {
+        control.check()?;
+        if row.desktop.is_none() {
+            finish(&mut row, verifier.evidence(host, target, &path));
+        }
+        if let Some(first) =
+            equivalent(&mut candidates, &row.launch, &row.desktop, row.requires_pin)
+        {
+            first.aliases.push(path);
+        } else {
+            candidates.push(row);
+        }
     }
     control.check()?;
     Ok(Discovery { candidates })
