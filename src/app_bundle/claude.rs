@@ -83,7 +83,7 @@ fn declared_version(path: &Path) -> Option<semver::Version> {
     (version.pre.is_empty() && version.build.is_empty()).then_some(version)
 }
 
-fn metadata(root: &Path, cli: &Path) -> Option<ClaudeDesktop> {
+fn layout(root: &Path, cli: &Path) -> Option<ClaudeLayout> {
     let directory = cli.ancestors().nth(4)?;
     let mut slots = directory.strip_prefix(root).ok()?.iter();
     let layout = match slots.next()?.to_str()? {
@@ -100,8 +100,18 @@ fn metadata(root: &Path, cli: &Path) -> Option<ClaudeDesktop> {
     {
         return None;
     }
-    let declared_version = declared_version(&directory.join("claude.app/Contents/Info.plist"))?;
-    Some(ClaudeDesktop {
+    Some(layout)
+}
+
+fn metadata(root: &Path, cli: &Path) -> Result<ClaudeDesktop, DesktopDiagnostic> {
+    let layout = layout(root, cli).ok_or_else(|| failure(Stage::PathValidation))?;
+    let contents = cli
+        .ancestors()
+        .nth(2)
+        .ok_or_else(|| failure(Stage::PathValidation))?;
+    let declared_version =
+        declared_version(&contents.join("Info.plist")).ok_or_else(|| failure(Stage::Metadata))?;
+    Ok(ClaudeDesktop {
         layout,
         publisher: None,
         declared_version,
@@ -129,7 +139,7 @@ pub(super) fn directories(host: &HostEnv, check: Check<'_>) -> Result<Vec<PathBu
         for slot in slots {
             check()?;
             let cli = slot.join(CLI);
-            if let Some(info) = metadata(&root, &cli)
+            if let Ok(info) = metadata(&root, &cli)
                 && let Some(parent) = cli.parent()
             {
                 entries.push((info.declared_version, parent.to_owned()));
@@ -188,27 +198,26 @@ fn evaluate(
     let read_info = || {
         host.home
             .canonicalize()
-            .ok()
+            .map_err(|_| failure(Stage::PathValidation))
             .and_then(|home| metadata(&home.join(ROOT), real))
     };
+    let info = read_info();
     let mut desktop = DesktopEntry {
-        diagnostic: None,
+        diagnostic: info.as_ref().err().copied(),
         kind: DesktopEntryKind::Native,
         publisher: None,
         maintenance: None,
-        claude_desktop: read_info(),
+        claude_desktop: info.ok(),
     };
     if let Some(slot) = desktop.claude_desktop.as_mut() {
         match verify(real, "Q6L2SF6YDW", ID) {
             Err(reason) => desktop.diagnostic = Some(reason),
-            Ok(()) if read_info().as_ref() == Some(slot) => {
+            Ok(()) if read_info().as_ref() == Ok(slot) => {
                 slot.publisher = Some(ClaudePublisher::Anthropic);
                 desktop.maintenance = Some(ApplicationMaintenance::ParentApplication);
             }
             Ok(()) => desktop.diagnostic = Some(failure(Stage::Identity)),
         }
-    } else {
-        desktop.diagnostic = Some(failure(Stage::Metadata));
     }
     Evidence {
         codex_layout: None,
@@ -387,7 +396,16 @@ mod tests {
         fs::copy(&cli, &invalid).unwrap();
         let alias = host.home.join("claude");
         symlink(&invalid, &alias).unwrap();
-        for path in [cli, invalid, alias] {
+        assert_eq!(
+            metadata(&root, &invalid).unwrap_err().stage,
+            Stage::PathValidation
+        );
+        let malformed = fixture(&root, "claude-code-fixed/c", "invalid", ID);
+        assert_eq!(
+            metadata(&root, &malformed).unwrap_err().stage,
+            Stage::Metadata
+        );
+        for path in [cli, invalid, alias, malformed] {
             host.vars
                 .insert(target.cli.override_variable.into(), path.into());
             assert!(crate::inspect(&host, target).is_err());

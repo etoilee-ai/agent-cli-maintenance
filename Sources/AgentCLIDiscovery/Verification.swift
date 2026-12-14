@@ -131,7 +131,7 @@ extension DesktopDiscovery {
                               queue: OperationQueue = signatureQueue,
                               validate: @escaping @Sendable (URL, String, Diagnostic.Target) -> Diagnostic?) async throws -> VerificationResult {
         try Task.checkCancellation()
-        guard candidate.layout != .wrapper else { return .failure(Diagnostic(.pathValidation)) }
+        guard candidate.layout != .wrapper else { return VerificationResult(verified: nil, diagnostic: nil) }
         let (results, output) = AsyncStream<VerificationResult>.makeStream()
         let operation = BlockOperation()
         operation.qualityOfService = signatureQoS(Task.currentPriority)
@@ -161,7 +161,8 @@ extension DesktopDiscovery {
                        cancelled: () -> Bool = { false },
                        validate: (URL, String, Diagnostic.Target) -> Diagnostic?) -> VerificationResult? {
         let path = candidate.executable
-        guard candidate.layout != .wrapper, let before = FileIdentity(path) else { return .failure(Diagnostic(.pathValidation)) }
+        guard candidate.layout != .wrapper else { return VerificationResult(verified: nil, diagnostic: nil) }
+        guard let before = FileIdentity(path) else { return .failure(Diagnostic(.pathValidation)) }
         // Pin the actual file across Security's lookup. A path-only before/after
         // comparison cannot detect an ancestor renamed away and restored.
         let fd = open(path.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)

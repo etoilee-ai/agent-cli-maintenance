@@ -13,11 +13,11 @@ import Testing
     #expect(response.desktopDiagnostic?.stage == .signatureValidation)
     #expect(response.desktopDiagnostic?.osStatus == -67061)
     let entry = Data("""
-    {"kind":"native","diagnostic":{"target":"native","stage":"metadata"}}
+    {"kind":"native","publisher":null,"maintenance":null,"diagnostic":{"target":"native","stage":"metadata"}}
     """.utf8)
     let desktop = try decoder.decode(DesktopEntry.self, from: entry)
     #expect(desktop.diagnostic?.target == .native)
     #expect(desktop.diagnostic?.osStatus == nil)
-    let legacy = try decoder.decode(DesktopEntry.self, from: Data(#"{"kind":"native"}"#.utf8))
+    let legacy = try decoder.decode(DesktopEntry.self, from: Data(#"{"kind":"native","publisher":null,"maintenance":null}"#.utf8))
     #expect(legacy.diagnostic == nil)
 }

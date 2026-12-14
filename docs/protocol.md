@@ -342,5 +342,6 @@ permissions based solely on this status.
 The independent Swift product offers `try await DesktopDiscovery.verifyNativeDetailed(candidate)`.
 Use `result.verified` as with `verifyNative` and inspect `result.diagnostic` for the target,
 stage and optional `osStatus`. Cancellation still throws `CancellationError`.
+Inventory-only Swift wrappers return no evidence and no diagnostic.
 An inaccessible directory or a candidate filtered during inventory can yield no row
 and therefore no verification diagnostic.

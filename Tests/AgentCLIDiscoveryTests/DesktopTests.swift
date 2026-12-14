@@ -121,6 +121,7 @@ private extension DesktopDiscovery {
     let wrapper = try #require(entries.first { $0.layout == .wrapper })
     let result = try await DesktopDiscovery.verifyOnQueue(wrapper, queue: UnexpectedQueue()) { _, _, _ in nil }
     #expect(result.verified == nil)
+    #expect(result.diagnostic == nil)
     let cancelled = Task {
         withUnsafeCurrentTask { $0?.cancel() }
         return try await DesktopDiscovery.verifyNative(wrapper)
