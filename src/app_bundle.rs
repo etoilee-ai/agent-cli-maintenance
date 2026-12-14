@@ -156,6 +156,9 @@ mod mac {
     // spelling misses PATH -> desktop entry -> external file, including directory links.
     pub(crate) fn blocked_link(path: &Path) -> bool {
         let mut pending = path.to_owned();
+        // Merely crossing a directory named Codex.app/.. on an ordinary PATH
+        // route does not enter the trust boundary. Following an internal link does.
+        let mut protected_depth = None;
         for _ in 0..=40 {
             let mut prefix = PathBuf::new();
             let mut parts = pending.components();
@@ -163,7 +166,7 @@ mod mac {
             while let Some(part) = parts.next() {
                 // Consume parents only after expanding preceding directory links.
                 if part == std::path::Component::ParentDir {
-                    if desktop_root(&prefix) {
+                    if protected_depth == Some(prefix.components().count()) {
                         return true;
                     }
                     if prefix.file_name().is_some() {
@@ -181,8 +184,13 @@ mod mac {
                 if let Some(root) = prefix.ancestors().find(|p| desktop_root(p)) {
                     // An app symlink is valid if its destination is a recognized bundle.
                     // Links below it must remain in that same resolved application.
-                    if root != prefix && !contained(root, &link) {
-                        return true;
+                    if root != prefix {
+                        if !contained(root, &link) {
+                            return true;
+                        }
+                        // Absolute destinations have the same directory prefix
+                        // (including its depth), even on case-insensitive volumes.
+                        protected_depth = Some(root.components().count());
                     }
                     let (Ok(base), Ok(real)) = (root.canonicalize(), pending.canonicalize()) else {
                         return true;
@@ -433,6 +441,20 @@ mod tests {
         } else {
             assert!(!blocked_link(&alternate));
         }
+    }
+
+    #[test]
+    fn standalone_path_can_cross_an_app_directory_without_following_an_internal_link() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        fs::create_dir(home.join("Codex.app")).unwrap();
+        fs::create_dir(home.join("bin")).unwrap();
+        fs::write(home.join("bin/codex"), b"standalone").unwrap();
+        let alias = home.join("codex");
+        symlink("Codex.app/../bin/codex", &alias).unwrap();
+        assert_eq!(alias.canonicalize().unwrap(), home.join("bin/codex"));
+        assert!(!blocked_link(&alias));
+        assert!(!blocked_link(&home.join("Codex.app/../bin/codex")));
     }
 
     #[test]
