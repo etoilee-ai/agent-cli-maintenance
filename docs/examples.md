@@ -81,7 +81,9 @@ Real first-install downloads are covered by the separate upstream compatibility 
 
 The experimental SwiftPM product `AgentCLIDiscovery` requires Swift 6 and macOS 13 or later.
 Linking only that product requires no helper binary. Inventory and verification run off
-the calling actor and never launch any CLI. The prototype covers the two OpenAI desktop
+the calling actor and never launch any CLI. A dedicated queue allows at most two
+concurrent signature scans. Cancelling a verification releases the caller and skips
+remaining phases. A Security framework call already running can finish in the background. The prototype covers the two OpenAI desktop
 layouts and Claude Desktop's fixed and downloaded slots with numeric x.y.z versions.
 
 ```swift

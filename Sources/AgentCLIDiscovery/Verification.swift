@@ -65,12 +65,50 @@ extension DesktopDiscovery {
         public var isCurrent: Bool { FileIdentity(executable) == identity && metadata?.isCurrent != false }
     }
 
+    // Security can synchronously scan an entire app. Bound concurrent scans and
+    // keep them off the Swift cooperative executor.
+    private static let signatureQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "AgentCLIDiscovery.signatures"
+        queue.maxConcurrentOperationCount = 2
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
     /// Only the requested native executable is validated. Wrapper scripts are inventory only.
     public static func verifyNative(_ candidate: Candidate, reusing previous: Verified? = nil) async throws -> Verified? {
-        try await background { verify(candidate, reusing: previous, signed: validateSignature) }
+        try await verifyOnQueue(candidate, reusing: previous, signed: validateSignature)
+    }
+
+    static func verifyOnQueue(_ candidate: Candidate, reusing previous: Verified? = nil,
+                              queue: OperationQueue = signatureQueue,
+                              signed: @escaping @Sendable (URL, String) -> Bool) async throws -> Verified? {
+        try Task.checkCancellation()
+        let (results, output) = AsyncStream<Verified>.makeStream()
+        let operation = BlockOperation()
+        operation.addExecutionBlock { [weak operation] in
+            guard let operation, !operation.isCancelled else { return }
+            if let value = verify(candidate, reusing: previous, cancelled: { operation.isCancelled }, signed: signed) {
+                output.yield(value)
+            }
+        }
+        operation.completionBlock = { output.finish() }
+        // An in-flight Security call cannot be interrupted. Stop waiting on
+        // cancellation and skip any remaining signature phases on the worker.
+        return try await withTaskCancellationHandler {
+            queue.addOperation(operation)
+            var iterator = results.makeAsyncIterator()
+            let value = await iterator.next()
+            try Task.checkCancellation()
+            return value
+        } onCancel: {
+            operation.cancel()
+            output.finish()
+        }
     }
 
     static func verify(_ candidate: Candidate, reusing previous: Verified? = nil,
+                       cancelled: () -> Bool = { false },
                        signed: (URL, String) -> Bool) -> Verified? {
         let path = candidate.executable
         guard candidate.layout != .wrapper, let before = FileIdentity(path) else { return nil }
@@ -107,7 +145,9 @@ extension DesktopDiscovery {
         let unchanged = !bundled && previous?.executable == path && previous?.identity == before
             && previous?.metadata == metadata
             && previous?.teamIdentifier == team && previous?.signingIdentifier == identifier
+        guard !cancelled() else { return nil }
         guard unchanged || signed(pinned, developer + " and identifier \"\(identifier)\"") else { return nil }
+        guard !cancelled() else { return nil }
         let owner: Application?
         if claude {
             guard version(candidate.bundle) == candidate.declaredVersion else { return nil }
@@ -116,6 +156,7 @@ extension DesktopDiscovery {
             let seal = developer + " and identifier \"com.openai.codex\""
                 + " and info[CFBundleIdentifier] = \"com.openai.codex\""
                 + " and info[CFBundleName] = \"\(candidate.application.rawValue)\""
+            guard !cancelled() else { return nil }
             owner = signed(candidate.bundle, seal) ? candidate.application : nil
         }
         guard metadata?.isCurrent != false, FileIdentity(descriptor: fd) == before, FileIdentity(path) == before else { return nil }

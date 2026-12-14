@@ -71,6 +71,44 @@ private struct Fixture {
     #expect(!files.fileExists(atPath: f.home.appendingPathComponent("ran").path))
 }
 
+@Test func cancelledSignatureScanSkipsParentAndReleasesCaller() async throws {
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let entries = try await f.discovery.discover(.codex)
+    let direct = try #require(entries.first { $0.executable == f.direct })
+    let queue = OperationQueue()
+    queue.maxConcurrentOperationCount = 1
+    let release = DispatchSemaphore(value: 0)
+    defer { release.signal() }
+    let (started, signal) = AsyncStream<Void>.makeStream()
+    let task = Task {
+        defer { signal.finish() }
+        return try await DesktopDiscovery.verifyOnQueue(direct, queue: queue) { url, _ in
+            #expect(OperationQueue.current === queue)
+            if url == direct.bundle {
+                Issue.record("Parent validation began after cancellation")
+                return false
+            }
+            signal.yield(())
+            if release.wait(timeout: .now() + 10) == .timedOut {
+                Issue.record("Cancellation did not release the caller")
+            }
+            return true
+        }
+    }
+    var iterator = started.makeAsyncIterator()
+    try #require(await iterator.next() != nil)
+    task.cancel()
+    do {
+        _ = try await task.value
+        Issue.record("Expected CancellationError")
+    } catch is CancellationError {}
+    release.signal()
+    await withCheckedContinuation { done in
+        queue.addBarrierBlock { done.resume() }
+    }
+}
+
 @Test func duplicateRootsAndEqualVersionOrdering() async throws {
     let f = try Fixture()
     defer { try? files.removeItem(at: f.home) }
