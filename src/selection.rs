@@ -268,3 +268,28 @@ pub(crate) fn require_launcher(
         reason,
     }))
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn login_binding_tracks_plist_change_time_alone() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let temp = tempfile::tempdir().unwrap();
+    let mut host = HostEnv {
+        home: temp.path().canonicalize().unwrap(),
+        ..Default::default()
+    };
+    let contents = host.home.join("claude.app/Contents");
+    let cli = contents.join("MacOS/claude");
+    fs::create_dir_all(cli.parent().unwrap()).unwrap();
+    fs::write(&cli, b"fixture").unwrap();
+    fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(contents.join("Info.plist"), b"fixture").unwrap();
+    let target = crate::providers::CLAUDE_CODE;
+    host.vars
+        .insert(target.cli.override_variable.into(), cli.into());
+    let mut selected = Selection::snapshot(&host, target, None).unwrap();
+    let before = selected.login_binding(&host, target).unwrap().0;
+    // Vary exactly one captured field without depending on clock granularity.
+    selected.plist.as_mut().unwrap().changed.0 += 1;
+    assert_ne!(before, selected.login_binding(&host, target).unwrap().0);
+}
