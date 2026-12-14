@@ -116,6 +116,29 @@ mod mac {
         Some((root, name, kind))
     }
 
+    // Check the immediate destination without resolving another symlink. A link
+    // outside the bundle can point back inside it and fool a final-path-only check.
+    fn contained(root: &Path, link: &Path, destination: &Path) -> bool {
+        use std::path::Component;
+        let Some(parent) = link.parent() else {
+            return false;
+        };
+        let joined = parent.join(destination);
+        let Ok(relative) = joined.strip_prefix(root) else {
+            return false;
+        };
+        let mut depth = 0usize;
+        for part in relative.components() {
+            match part {
+                Component::Normal(_) => depth += 1,
+                Component::CurDir => (),
+                Component::ParentDir if depth > 0 => depth -= 1,
+                _ => return false,
+            }
+        }
+        true
+    }
+
     // Inspect every link before following it. Looking at just the first and last
     // spelling misses PATH -> desktop entry -> external file, including directory links.
     pub(crate) fn blocked_link(path: &Path) -> bool {
@@ -129,6 +152,9 @@ mod mac {
                 if !prefix.is_symlink() {
                     continue;
                 }
+                let Ok(link) = prefix.read_link() else {
+                    return true;
+                };
                 if let Some(root) = prefix.ancestors().find(|p| {
                     p.file_name().is_some_and(|n| {
                         n.eq_ignore_ascii_case("ChatGPT.app") || n.eq_ignore_ascii_case("Codex.app")
@@ -136,6 +162,9 @@ mod mac {
                 }) {
                     // An app symlink is valid if its destination is a recognized bundle.
                     // Links below it must remain in that same resolved application.
+                    if root != prefix && !contained(root, &prefix, &link) {
+                        return true;
+                    }
                     let (Ok(base), Ok(real)) = (root.canonicalize(), pending.canonicalize()) else {
                         return true;
                     };
@@ -143,9 +172,6 @@ mod mac {
                         return true;
                     }
                 }
-                let Ok(link) = prefix.read_link() else {
-                    return true;
-                };
                 prefix.pop();
                 prefix.push(link);
                 prefix.extend(parts);
@@ -320,10 +346,13 @@ impl Verifier {
 impl Verifier {
     pub fn evidence(&mut self, target: Target<'_>, path: &Path) -> Evidence {
         #[cfg(target_os = "macos")]
-        if mac::codex(target)
-            && let Some(snapshot) = Snapshot::read(path)
-        {
-            return self.evaluate(path, &snapshot);
+        if mac::codex(target) {
+            if let Some(snapshot) = Snapshot::read(path) {
+                return self.evaluate(path, &snapshot);
+            }
+            if blocked_link(path) {
+                return mac::rejected();
+            }
         }
         let _ = (target, path);
         Evidence::default()
@@ -334,6 +363,31 @@ impl Verifier {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn reject_each_escape_even_if_the_chain_returns_to_the_bundle() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let resources = home.join("Codex.app/Contents/Resources");
+        let cli = resources.join("codex");
+        let inner = resources.join("codex-cli/CodexCLI.app/Contents/MacOS/codex");
+        fs::create_dir_all(inner.parent().unwrap()).unwrap();
+        fs::write(&inner, b"native").unwrap();
+        let outside = home.join("outside");
+        symlink(&inner, &outside).unwrap();
+        symlink("../../../outside", &cli).unwrap();
+        assert_eq!(cli.canonicalize().unwrap(), inner);
+        assert!(blocked_link(&cli));
+        fs::remove_file(&outside).unwrap();
+        assert!(
+            Verifier::default()
+                .evidence(crate::providers::CODEX, &cli)
+                .rejected()
+        );
+        fs::remove_file(&cli).unwrap();
+        symlink(&inner, &cli).unwrap();
+        assert!(!blocked_link(&cli));
+    }
 
     #[test]
     fn linked_app_keeps_its_boundary_and_a_retargeted_alias_loses_its_snapshot() {
