@@ -113,6 +113,11 @@ pub(crate) fn collect(
         Ok(inspection) => {
             let verification = crate::verification::assess(inspection, requirements);
             control.check()?;
+            #[cfg(target_os = "macos")]
+            {
+                selection.revalidate_bundle(host, target)?;
+                control.check()?;
+            }
             let auth = selection.status_blocking(
                 host,
                 target,

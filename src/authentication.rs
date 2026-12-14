@@ -227,6 +227,8 @@ impl Maintenance<'_> {
                 recipe.manual
             );
         }
+        #[cfg(target_os = "macos")]
+        selected.revalidate_bundle(self.host, target)?;
         let result = cli_update_process::execute_login(
             &local(selected.program(), recipe.login_args),
             self.host,
@@ -242,6 +244,8 @@ impl Maintenance<'_> {
             return Err(Error::ManualLogin(recipe.manual));
         }
         selected.recheck(self.host, target)?;
+        #[cfg(target_os = "macos")]
+        selected.revalidate_bundle(self.host, target)?;
         selected.probe(self.host, target, shutdown, stopping).await
     }
 }

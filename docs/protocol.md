@@ -95,8 +95,11 @@ For Claude, always read the [nested publisher](#claude-desktop-on-macos) instead
 When publisher verification fails, discovery can list the entry
 but returns `unavailable` for a requested probe. Execution through selection, including
 login and status, rejects it. A missing `desktop` field gives no trust assurance.
-Verification failures retain the `verify` stage. Each operation reuses successful
-native publisher checks only for unchanged file identities. Application seals are always revalidated. Every alias is
+Verification failures retain the `verify` stage. Only direct Codex programs can reuse a successful
+publisher check within one operation while their file identities are unchanged.
+Claude and nested Codex CLI bundles require fresh verification on each validation,
+including their signed resources. Selection also tracks their external Info.plist.
+Application seals are always revalidated. Every alias is
 checked for links escaping a desktop bundle before that reuse.
 Evidence describes one snapshot. Hosts launching a CLI themselves must revalidate it.
 Lightweight `resolve` is for path checks only.

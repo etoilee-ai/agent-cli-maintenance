@@ -38,7 +38,7 @@ mod mac {
     use security_framework::os::macos::code_signing::{Flags, SecStaticCode};
     use std::path::PathBuf;
 
-    const DIRECT: &str = "Contents/Resources/codex";
+    pub(super) const DIRECT: &str = "Contents/Resources/codex";
     const SCRIPT: &str = "Contents/Resources/codex-cli/bin/codex";
     const PAYLOAD: &str = "Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
     const ID: &str = "com.openai.codex";
@@ -361,6 +361,7 @@ pub(crate) struct Verifier {
 pub(crate) struct Snapshot {
     launcher: crate::identity::FileIdentity,
     inner: Option<crate::identity::FileIdentity>,
+    plist: Option<PlistIdentity>,
     launcher_state: (bool, i64, i64),
     inner_state: Option<(bool, i64, i64)>,
 }
@@ -379,6 +380,7 @@ impl Snapshot {
         let launcher_state = state(path)?;
         let inner_state = inner.as_ref().and_then(|file| state(&file.0));
         Some(Self {
+            plist: PlistIdentity::read(&launcher.0),
             launcher,
             inner,
             launcher_state,
@@ -400,6 +402,37 @@ impl Snapshot {
     }
 }
 
+// Bind the external signed metadata across selection, inventory and signature
+// checks. A wrapper uses the plist of the CLI it launches.
+#[cfg(target_os = "macos")]
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) struct PlistIdentity {
+    pub(crate) file: crate::identity::FileIdentity,
+    pub(crate) changed: (i64, i64),
+}
+
+#[cfg(target_os = "macos")]
+impl PlistIdentity {
+    pub(crate) fn read(path: &Path) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let inner = bound_payload(path);
+        let native = inner.as_deref().unwrap_or(path);
+        if !native.ends_with("claude.app/Contents/MacOS/claude")
+            && !native.ends_with("CodexCLI.app/Contents/MacOS/codex")
+        {
+            return None;
+        }
+        let plist = native.ancestors().nth(2)?.join("Info.plist");
+        let info = plist.symlink_metadata().ok()?;
+        let file = crate::identity::file_identity(&plist).ok()?;
+        (info.is_file() && file.0 == plist && (file.1, file.2) == (info.dev(), info.ino()))
+            .then_some(Self {
+                file,
+                changed: (info.ctime(), info.ctime_nsec()),
+            })
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[derive(PartialEq, Eq, Hash)]
 struct PublisherKey {
@@ -412,7 +445,26 @@ struct PublisherKey {
 #[cfg(target_os = "macos")]
 impl Verifier {
     fn publisher(&mut self, path: &Path, team: &'static str, identifier: &'static str) -> bool {
+        self.publisher_with(path, team, identifier, || {
+            mac::developer_id(path, team, identifier)
+        })
+    }
+
+    fn publisher_with(
+        &mut self,
+        path: &Path,
+        team: &'static str,
+        identifier: &'static str,
+        validate: impl FnOnce() -> bool,
+    ) -> bool {
         use std::os::unix::fs::MetadataExt;
+        // Only the direct Mach-O has no CLI bundle seal. A plist snapshot
+        // cannot stand in for fresh verification of other sealed resources.
+        let direct = path.ends_with(mac::DIRECT);
+        let plist = PlistIdentity::read(path);
+        if !direct && plist.is_none() {
+            return false;
+        }
         let read = || {
             let file = crate::identity::file_identity(path).ok()?;
             let info = path.metadata().ok()?;
@@ -424,13 +476,15 @@ impl Verifier {
             })
         };
         let Some(key) = read() else { return false };
-        if self.checked.contains(&key) {
+        if direct && self.checked.contains(&key) {
             return true;
         }
-        if !mac::developer_id(path, team, identifier) || read().as_ref() != Some(&key) {
+        if !validate() || read().as_ref() != Some(&key) || PlistIdentity::read(path) != plist {
             return false;
         }
-        self.checked.insert(key);
+        if direct {
+            self.checked.insert(key);
+        }
         true
     }
 
@@ -446,7 +500,9 @@ impl Verifier {
         }
         if result.desktop.is_some()
             && !result.rejected()
-            && (Snapshot::read(path).as_ref() != Some(snapshot) || blocked_link(host, path))
+            && ((!snapshot.launcher.0.ends_with(mac::DIRECT) && snapshot.plist.is_none())
+                || Snapshot::read(path).as_ref() != Some(snapshot)
+                || blocked_link(host, path))
         {
             return mac::rejected(path);
         }
@@ -469,6 +525,8 @@ impl Verifier {
             return None;
         }
         if snapshot.launcher.0 != wrapper
+            || snapshot.plist.is_none()
+            || snapshot.plist != binary_snapshot.plist
             || snapshot.inner.as_ref()? != &binary_snapshot.launcher
             || binary_snapshot.launcher.0 != native
             || Snapshot::read(wrapper).as_ref() != Some(snapshot)
@@ -515,6 +573,7 @@ impl Verifier {
         host: &HostEnv,
         path: &Path,
         identity: &crate::identity::FileIdentity,
+        plist: Option<&PlistIdentity>,
         payloads: &[(std::path::PathBuf, Option<crate::identity::FileIdentity>)],
     ) -> Result<Evidence, crate::Error> {
         let inner = mac::payload_location(&identity.0).and_then(|expected| {
@@ -527,7 +586,10 @@ impl Verifier {
             return Err(crate::Error::TargetChanged);
         }
         let captured = Snapshot::read(path).ok_or(crate::Error::TargetChanged)?;
-        if captured.launcher != *identity || captured.inner != inner {
+        if captured.launcher != *identity
+            || captured.plist.as_ref() != plist
+            || captured.inner != inner
+        {
             return Err(crate::Error::TargetChanged);
         }
         Ok(self.evaluate(host, path, &captured))
@@ -552,6 +614,43 @@ impl Verifier {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn only_direct_programs_can_reuse_publisher_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let mut verifier = Verifier::default();
+        let direct = root.join("Codex.app/Contents/Resources/codex");
+        fs::create_dir_all(direct.parent().unwrap()).unwrap();
+        fs::write(&direct, b"direct").unwrap();
+        assert!(verifier.publisher_with(&direct, "team", "codex", || true));
+        assert!(verifier.publisher_with(&direct, "team", "codex", || unreachable!()));
+        for relative in [
+            "claude.app/Contents/MacOS/claude",
+            "Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+        ] {
+            let cli = root.join(relative);
+            fs::create_dir_all(cli.parent().unwrap()).unwrap();
+            fs::write(&cli, b"program").unwrap();
+            let contents = cli.ancestors().nth(2).unwrap();
+            let plist = contents.join("Info.plist");
+            fs::write(&plist, b"metadata").unwrap();
+            let snapshot = Snapshot::read(&cli).unwrap();
+            assert!(verifier.publisher_with(&cli, "team", "cli", || true));
+            fs::write(contents.join("resource"), b"changed").unwrap();
+            assert!(!verifier.publisher_with(&cli, "team", "cli", || false));
+            assert!(!verifier.publisher_with(&cli, "team", "cli", || {
+                let copy = contents.join("replacement");
+                fs::copy(&plist, &copy).unwrap();
+                fs::rename(copy, &plist).unwrap();
+                true
+            }));
+            assert!(Snapshot::confirm(Some(&snapshot), &cli, Some(&cli)).is_err());
+            fs::rename(&plist, contents.join("external")).unwrap();
+            symlink("external", &plist).unwrap();
+            assert!(!verifier.publisher_with(&cli, "team", "cli", || true));
+        }
+    }
 
     #[test]
     fn bind_payload_only_for_a_recognized_openai_wrapper() {
@@ -610,8 +709,24 @@ mod tests {
             inner.clone(),
             Some(crate::identity::file_identity(&inner).unwrap()),
         )];
-        let verify = || Verifier::default().verify_selected(&host, &script, &launcher, &bound);
+        let verify =
+            || Verifier::default().verify_selected(&host, &script, &launcher, None, &bound);
         assert!(verify().is_ok());
+        let plist = inner.ancestors().nth(2).unwrap().join("Info.plist");
+        let previous = select();
+        let old_key = previous.login_binding(&host, target).unwrap().0;
+        fs::write(&plist, b"metadata").unwrap();
+        assert!(matches!(verify(), Err(crate::Error::TargetChanged)));
+        assert!(previous.recheck(&host, target).is_err());
+        let with_metadata = select();
+        let new_key = with_metadata.login_binding(&host, target).unwrap().0;
+        assert_ne!(new_key, old_key);
+        let replacement = plist.with_extension("new");
+        fs::copy(&plist, &replacement).unwrap();
+        fs::rename(replacement, &plist).unwrap();
+        assert!(with_metadata.recheck(&host, target).is_err());
+        assert_ne!(new_key, select().login_binding(&host, target).unwrap().0);
+        fs::remove_file(plist).unwrap();
         fs::remove_file(&inner).unwrap();
         assert!(matches!(verify(), Err(crate::Error::TargetChanged)));
         assert!(alone.recheck(&host, target).is_ok());
@@ -783,14 +898,14 @@ mod tests {
         let mut verifier = Verifier::default();
         assert!(
             verifier
-                .verify_selected(&HostEnv::default(), &alias, &id, &[])
+                .verify_selected(&HostEnv::default(), &alias, &id, None, &[])
                 .unwrap()
                 .rejected()
         );
         fs::remove_file(&alias).unwrap();
         fs::write(&alias, b"standalone").unwrap();
         assert!(matches!(
-            verifier.verify_selected(&HostEnv::default(), &alias, &id, &[]),
+            verifier.verify_selected(&HostEnv::default(), &alias, &id, None, &[]),
             Err(crate::Error::TargetChanged)
         ));
     }

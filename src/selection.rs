@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 pub(crate) struct Selection {
     pub(crate) launcher: PathBuf,
     identity: FileIdentity,
+    #[cfg(target_os = "macos")]
+    plist: Option<crate::app_bundle::PlistIdentity>,
     entry: Option<FileIdentity>,
     node: Option<(PathBuf, FileIdentity)>,
     payloads: Vec<(PathBuf, Option<FileIdentity>)>,
@@ -41,6 +43,7 @@ impl Selection {
                 host,
                 &selected.launcher,
                 &selected.identity,
+                selected.plist.as_ref(),
                 &selected.payloads,
             )?;
             if evidence.desktop.is_some() {
@@ -108,6 +111,8 @@ impl Selection {
         let native = crate::cli_update_plan::native_launcher(host, &launcher, target);
         Ok(Self {
             launcher,
+            #[cfg(target_os = "macos")]
+            plist: crate::app_bundle::PlistIdentity::read(&identity.0),
             identity,
             entry,
             payloads,
@@ -187,6 +192,12 @@ impl Selection {
             paths,
         );
         let bytes = serde_json::to_vec(&binding).map_err(|_| Error::TargetChanged)?;
+        #[cfg(target_os = "macos")]
+        let bytes = match &self.plist {
+            Some(plist) => serde_json::to_vec(&(binding, identity_key(&plist.file), plist.changed))
+                .map_err(|_| Error::TargetChanged)?,
+            None => bytes,
+        };
         Ok((format!("login-v1-{:x}", Sha256::digest(bytes)), command))
     }
 
@@ -200,6 +211,21 @@ impl Selection {
         } else {
             &self.launcher
         }
+    }
+
+    // Between two provider invocations a bundle resource can change even
+    // when the selected executable and Info.plist still match.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn revalidate_bundle(
+        &self,
+        host: &HostEnv,
+        target: Target<'_>,
+    ) -> Result<(), Error> {
+        if self.plist.is_some() && Self::discover_for(host, target, Some(&self.launcher))? != *self
+        {
+            return Err(Error::TargetChanged);
+        }
+        Ok(())
     }
 
     pub(crate) fn recheck(&self, host: &HostEnv, target: Target<'_>) -> Result<(), Error> {
@@ -238,4 +264,29 @@ pub(crate) fn require_launcher(
         selected: selected.map(Path::to_owned),
         reason,
     }))
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn login_binding_tracks_plist_change_time_alone() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let temp = tempfile::tempdir().unwrap();
+    let mut host = HostEnv {
+        home: temp.path().canonicalize().unwrap(),
+        ..Default::default()
+    };
+    let contents = host.home.join("claude.app/Contents");
+    let cli = contents.join("MacOS/claude");
+    fs::create_dir_all(cli.parent().unwrap()).unwrap();
+    fs::write(&cli, b"fixture").unwrap();
+    fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(contents.join("Info.plist"), b"fixture").unwrap();
+    let target = crate::providers::CLAUDE_CODE;
+    host.vars
+        .insert(target.cli.override_variable.into(), cli.into());
+    let mut selected = Selection::snapshot(&host, target, None).unwrap();
+    let before = selected.login_binding(&host, target).unwrap().0;
+    // Vary exactly one captured field without depending on clock granularity.
+    selected.plist.as_mut().unwrap().changed.0 += 1;
+    assert_ne!(before, selected.login_binding(&host, target).unwrap().0);
 }
