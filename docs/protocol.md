@@ -327,3 +327,32 @@ remain separate selections. Retain each launcher's own search directory and path
 Direct the user to Claude Desktop for updates. The download can outlive the desktop app,
 so the tool never invents a parent bundle path or reports the inner CLI as the parent.
 An invalid signature, mismatched identifier or escaping link cannot authorize a probe.
+
+### Desktop verification diagnostics
+
+Protocol 2 clients can optionally read `desktop.diagnostic` on discovery and plans,
+or `desktop_diagnostic` on a rejected selection error. The outer error stage remains
+`verify`. Older tools can omit the diagnostic. Rust callers constructing `DesktopEntry`
+or `ErrorResponse` should initialize the new optional field and handle
+`Error::DesktopVerification` in exhaustive matches.
+
+- `target` identifies the `native` program or the `parent_application` seal.
+- `stage` records the failed step, one of `path_validation`, `metadata`, `identity`,
+  `code_creation`, `requirement_creation` or `signature_validation`.
+- `os_status` preserves the signed 32-bit OSStatus when Security returned one.
+  No paths, certificate details or localized error messages are included in this object.
+
+A diagnostic never grants trust. A parent failure can coexist with a verified native
+Codex publisher, but gives no ownership and cannot authorize the wrapper.
+A missing diagnostic alone gives no assurance. In restricted hosts, test both file
+access and offline signature verification in the final signed app. A status such as
+`-67061` cannot distinguish environmental restrictions from invalid content by itself.
+Keep rejecting unverified programs. Do not loosen requirements or request broader
+permissions based solely on this status.
+
+The independent Swift product offers `try await DesktopDiscovery.verifyNativeDetailed(candidate)`.
+Use `result.verified` as with `verifyNative` and inspect `result.diagnostic` for the target,
+stage and optional `osStatus`. Cancellation still throws `CancellationError`.
+Inventory-only Swift wrappers return no evidence and no diagnostic.
+An inaccessible directory or a candidate filtered during inventory can yield no row
+and therefore no verification diagnostic.

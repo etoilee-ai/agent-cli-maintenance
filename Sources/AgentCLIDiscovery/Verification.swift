@@ -82,22 +82,62 @@ extension DesktopDiscovery {
         return .background
     }
 
+    /// The failed verification step. No user paths or localized Security messages.
+    public struct Diagnostic: Equatable, Sendable {
+        public enum Target: String, Sendable {
+            case native
+            case parentApplication = "parent_application"
+        }
+        public enum Stage: String, Sendable {
+            case pathValidation = "path_validation"
+            case metadata, identity
+            case codeCreation = "code_creation"
+            case requirementCreation = "requirement_creation"
+            case signatureValidation = "signature_validation"
+        }
+        public let target: Target
+        public let stage: Stage
+        public let osStatus: Int32?
+
+        init(_ stage: Stage, _ target: Target = .native, _ status: Int32? = nil) {
+            self.target = target
+            self.stage = stage
+            self.osStatus = status
+        }
+    }
+
+    /// A verified native Codex program can have a separate parent seal failure.
+    public struct VerificationResult: Sendable {
+        public let verified: Verified?
+        public let diagnostic: Diagnostic?
+
+        static func failure(_ reason: Diagnostic) -> Self {
+            Self(verified: nil, diagnostic: reason)
+        }
+    }
+
     /// Only the requested native executable is validated. Wrapper scripts are inventory only.
     public static func verifyNative(_ candidate: Candidate, reusing previous: Verified? = nil) async throws -> Verified? {
-        try await verifyOnQueue(candidate, reusing: previous, signed: validateSignature)
+        try await verifyNativeDetailed(candidate, reusing: previous).verified
+    }
+
+    /// Returns the same evidence plus a diagnostic when available. Cancellation still throws.
+    public static func verifyNativeDetailed(_ candidate: Candidate,
+                                            reusing previous: Verified? = nil) async throws -> VerificationResult {
+        try await verifyOnQueue(candidate, reusing: previous, validate: validateSignature)
     }
 
     static func verifyOnQueue(_ candidate: Candidate, reusing previous: Verified? = nil,
                               queue: OperationQueue = signatureQueue,
-                              signed: @escaping @Sendable (URL, String) -> Bool) async throws -> Verified? {
+                              validate: @escaping @Sendable (URL, String, Diagnostic.Target) -> Diagnostic?) async throws -> VerificationResult {
         try Task.checkCancellation()
-        guard candidate.layout != .wrapper else { return nil }
-        let (results, output) = AsyncStream<Verified>.makeStream()
+        guard candidate.layout != .wrapper else { return VerificationResult(verified: nil, diagnostic: nil) }
+        let (results, output) = AsyncStream<VerificationResult>.makeStream()
         let operation = BlockOperation()
         operation.qualityOfService = signatureQoS(Task.currentPriority)
         operation.addExecutionBlock { [weak operation] in
             guard let operation, !operation.isCancelled else { return }
-            if let value = verify(candidate, reusing: previous, cancelled: { operation.isCancelled }, signed: signed) {
+            if let value = verifyDetailed(candidate, reusing: previous, cancelled: { operation.isCancelled }, validate: validate) {
                 output.yield(value)
             }
         }
@@ -109,6 +149,7 @@ extension DesktopDiscovery {
             var iterator = results.makeAsyncIterator()
             let value = await iterator.next()
             try Task.checkCancellation()
+            guard let value else { throw CancellationError() }
             return value
         } onCancel: {
             operation.cancel()
@@ -116,19 +157,20 @@ extension DesktopDiscovery {
         }
     }
 
-    static func verify(_ candidate: Candidate, reusing previous: Verified? = nil,
+    static func verifyDetailed(_ candidate: Candidate, reusing previous: Verified? = nil,
                        cancelled: () -> Bool = { false },
-                       signed: (URL, String) -> Bool) -> Verified? {
+                       validate: (URL, String, Diagnostic.Target) -> Diagnostic?) -> VerificationResult? {
         let path = candidate.executable
-        guard candidate.layout != .wrapper, let before = FileIdentity(path) else { return nil }
+        guard candidate.layout != .wrapper else { return VerificationResult(verified: nil, diagnostic: nil) }
+        guard let before = FileIdentity(path) else { return .failure(Diagnostic(.pathValidation)) }
         // Pin the actual file across Security's lookup. A path-only before/after
         // comparison cannot detect an ancestor renamed away and restored.
         let fd = open(path.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
-        guard fd >= 0 else { return nil }
+        guard fd >= 0 else { return .failure(Diagnostic(.pathValidation)) }
         defer { _ = close(fd) }
-        guard FileIdentity(descriptor: fd) == before else { return nil }
+        guard FileIdentity(descriptor: fd) == before else { return .failure(Diagnostic(.identity)) }
         #if canImport(Darwin)
-        guard let guardPath = PathGuard(path, expected: before) else { return nil }
+        guard let guardPath = PathGuard(path, expected: before) else { return .failure(Diagnostic(.pathValidation)) }
         let pinned = path
         #else
         // Non-macOS test hosts have no Security framework or bundle verification.
@@ -138,11 +180,11 @@ extension DesktopDiscovery {
         let bundled = claude || candidate.wrapper != nil
         let nativeBundle = path.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let metadata = bundled ? Metadata(nativeBundle) : nil
-        if bundled && metadata == nil { return nil }
+        if bundled && metadata == nil { return .failure(Diagnostic(.metadata)) }
         #if canImport(Darwin)
         // Main executables in both CLI bundles can seal external plists.
         let plistGuard = metadata.flatMap { PathGuard($0.url, expected: $0.identity, executable: false) }
-        if bundled && plistGuard == nil { return nil }
+        if bundled && plistGuard == nil { return .failure(Diagnostic(.pathValidation)) }
         #endif
         let team = claude ? "Q6L2SF6YDW" : "2DC432GLL2"
         let identifier = claude ? "com.anthropic.claude-code" : "codex"
@@ -155,41 +197,53 @@ extension DesktopDiscovery {
             && previous?.metadata == metadata
             && previous?.teamIdentifier == team && previous?.signingIdentifier == identifier
         guard !cancelled() else { return nil }
-        guard unchanged || signed(pinned, developer + " and identifier \"\(identifier)\"") else { return nil }
+        if !unchanged, let reason = validate(pinned, developer + " and identifier \"\(identifier)\"", .native) {
+            return .failure(reason)
+        }
         guard !cancelled() else { return nil }
         let owner: Application?
+        var diagnostic: Diagnostic?
         if claude {
-            guard version(candidate.bundle) == candidate.declaredVersion else { return nil }
+            guard version(candidate.bundle) == candidate.declaredVersion else { return .failure(Diagnostic(.metadata)) }
             owner = .claude
         } else {
             let seal = developer + " and identifier \"com.openai.codex\""
                 + " and info[CFBundleIdentifier] = \"com.openai.codex\""
                 + " and info[CFBundleName] = \"\(candidate.application.rawValue)\""
             guard !cancelled() else { return nil }
-            owner = signed(candidate.bundle, seal) ? candidate.application : nil
+            diagnostic = validate(candidate.bundle, seal, .parentApplication)
+            owner = diagnostic == nil ? candidate.application : nil
         }
-        guard metadata?.isCurrent != false, FileIdentity(descriptor: fd) == before, FileIdentity(path) == before else { return nil }
+        guard metadata?.isCurrent != false, FileIdentity(descriptor: fd) == before, FileIdentity(path) == before else { return .failure(Diagnostic(.identity)) }
         #if canImport(Darwin)
-        guard guardPath.unchanged, plistGuard?.unchanged != false else { return nil }
+        guard guardPath.unchanged, plistGuard?.unchanged != false else { return .failure(Diagnostic(.identity)) }
         #endif
-        return Verified(executable: path, teamIdentifier: team, signingIdentifier: identifier,
+        let verified = Verified(executable: path, teamIdentifier: team, signingIdentifier: identifier,
                         managedBy: owner, identity: before, metadata: metadata)
+        return VerificationResult(verified: verified, diagnostic: diagnostic)
     }
 
-    private static func validateSignature(_ path: URL, _ requirement: String) -> Bool {
+    private static func validateSignature(_ path: URL, _ requirement: String,
+                                          _ target: Diagnostic.Target) -> Diagnostic? {
         #if canImport(Security)
         var code: SecStaticCode?
         var rule: SecRequirement?
-        guard SecStaticCodeCreateWithPath(path as CFURL, [], &code) == errSecSuccess, let code,
-              SecRequirementCreateWithString(requirement as CFString, [], &rule) == errSecSuccess, let rule
-        else { return false }
+        let creation = SecStaticCodeCreateWithPath(path as CFURL, [], &code)
+        guard creation == errSecSuccess, let code else {
+            return Diagnostic(.codeCreation, target, creation == errSecSuccess ? nil : creation)
+        }
+        let compilation = SecRequirementCreateWithString(requirement as CFString, [], &rule)
+        guard compilation == errSecSuccess, let rule else {
+            return Diagnostic(.requirementCreation, target, compilation == errSecSuccess ? nil : compilation)
+        }
         // Match security-framework-sys's kSecCSNoNetworkAccess. Some macOS SDKs
         // omit the symbolic constant from the Swift overlay.
         let offline: UInt32 = 1 << 29
         let flags = SecCSFlags(rawValue: UInt32(kSecCSCheckAllArchitectures) | offline)
-        return SecStaticCodeCheckValidity(code, flags, rule) == errSecSuccess
+        let status = SecStaticCodeCheckValidity(code, flags, rule)
+        return status == errSecSuccess ? nil : Diagnostic(.signatureValidation, target, status)
         #else
-        return false
+        return Diagnostic(.codeCreation, target)
         #endif
     }
 }

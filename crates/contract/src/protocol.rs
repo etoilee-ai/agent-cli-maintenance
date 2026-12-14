@@ -4,10 +4,42 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Path-free observations. An OSStatus does not establish the underlying cause.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct DesktopDiagnostic {
+    pub target: DesktopVerificationTarget,
+    pub stage: DesktopVerificationStage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_status: Option<i32>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DesktopVerificationTarget {
+    Native,
+    ParentApplication,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DesktopVerificationStage {
+    PathValidation,
+    Metadata,
+    Identity,
+    CodeCreation,
+    RequirementCreation,
+    SignatureValidation,
+}
+
 /// Evidence about the selected entry. A verified executable can outlive its managing app.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DesktopEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostic: Option<DesktopDiagnostic>,
     pub kind: DesktopEntryKind,
     /// Set only after verifying the native code and, for a wrapper, its sealed resources.
     pub publisher: Option<DesktopPublisher>,
@@ -476,6 +508,8 @@ pub enum LauncherChangeReason {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ErrorResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop_diagnostic: Option<DesktopDiagnostic>,
     /// Facts from first installation. Never infer a cause by parsing detail.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub install_diagnostic: Option<InstallDiagnostic>,

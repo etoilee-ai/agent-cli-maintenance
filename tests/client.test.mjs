@@ -240,3 +240,14 @@ test('login-plan exposes only the official command and auth-status checks its ke
   assert.equal(changed.error.error, 'target_changed');
   await assert.rejects(run('login-plan', 'codex', { ...options, timeouts: { loginMs: 1 } }), TypeError);
 });
+
+test('desktop failures retain the native stage and signed OSStatus', { skip: process.platform === 'win32' }, async t => {
+  const { env } = fixture(t);
+  const diagnostic = { target: 'native', stage: 'signature_validation', os_status: -67061 };
+  const error = { error: 'failed', detail: 'fixture', category: 'execution', stage: 'verify', desktop_diagnostic: diagnostic };
+  const tool = join(env.HOME, 'tool');
+  writeFileSync(tool, `#!/bin/sh\necho '${JSON.stringify(error)}'\nexit 1\n`, { mode: 0o755 });
+  const result = await run('inspect', 'claude-code', { env, executable: tool });
+  assert.equal(result.kind, 'error');
+  assert.deepEqual(result.error.desktop_diagnostic, diagnostic);
+});

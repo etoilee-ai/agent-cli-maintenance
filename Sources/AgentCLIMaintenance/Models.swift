@@ -208,8 +208,15 @@ public struct CodexEntrypoints: Decodable, Sendable {
     public let wrapper: String?
 }
 
+public struct DesktopDiagnostic: Decodable, Sendable {
+    public let osStatus: Int32?
+    public let stage: DesktopVerificationStage
+    public let target: DesktopVerificationTarget
+}
+
 public struct DesktopEntry: Decodable, Sendable {
     public let claudeDesktop: ClaudeDesktop?
+    public let diagnostic: DesktopDiagnostic?
     public let kind: DesktopEntryKind
     public let maintenance: ApplicationMaintenance?
     public let publisher: DesktopPublisher?
@@ -226,6 +233,24 @@ public struct DesktopPublisher: RawRepresentable, Decodable, Hashable, Sendable 
     public let rawValue: String
     public init(rawValue: String) { self.rawValue = rawValue }
     public static let openai = Self(rawValue: "openai")
+}
+
+public struct DesktopVerificationStage: RawRepresentable, Decodable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let pathValidation = Self(rawValue: "path_validation")
+    public static let metadata = Self(rawValue: "metadata")
+    public static let identity = Self(rawValue: "identity")
+    public static let codeCreation = Self(rawValue: "code_creation")
+    public static let requirementCreation = Self(rawValue: "requirement_creation")
+    public static let signatureValidation = Self(rawValue: "signature_validation")
+}
+
+public struct DesktopVerificationTarget: RawRepresentable, Decodable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let native = Self(rawValue: "native")
+    public static let parentApplication = Self(rawValue: "parent_application")
 }
 
 public struct Discovery: Decodable, Sendable {
@@ -264,6 +289,7 @@ public struct ErrorCode: RawRepresentable, Decodable, Hashable, Sendable {
 
 public struct ErrorResponse: Decodable, Sendable {
     public let category: ErrorCategory
+    public let desktopDiagnostic: DesktopDiagnostic?
     public let detail: String
     public let error: ErrorCode
     public let installDiagnostic: InstallDiagnostic?

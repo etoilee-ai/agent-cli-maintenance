@@ -774,6 +774,29 @@
         "expected_target"
       ]
     },
+    "DesktopDiagnostic": {
+      "description": "Path-free observations. An OSStatus does not establish the underlying cause.",
+      "type": "object",
+      "properties": {
+        "os_status": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "stage": {
+          "$ref": "#/$defs/DesktopVerificationStage"
+        },
+        "target": {
+          "$ref": "#/$defs/DesktopVerificationTarget"
+        }
+      },
+      "required": [
+        "target",
+        "stage"
+      ]
+    },
     "DesktopEntry": {
       "description": "Evidence about the selected entry. A verified executable can outlive its managing app.",
       "type": "object",
@@ -782,6 +805,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/ClaudeDesktop"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diagnostic": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DesktopDiagnostic"
             },
             {
               "type": "null"
@@ -830,6 +863,24 @@
       "type": "string",
       "enum": [
         "openai"
+      ]
+    },
+    "DesktopVerificationStage": {
+      "type": "string",
+      "enum": [
+        "path_validation",
+        "metadata",
+        "identity",
+        "code_creation",
+        "requirement_creation",
+        "signature_validation"
+      ]
+    },
+    "DesktopVerificationTarget": {
+      "type": "string",
+      "enum": [
+        "native",
+        "parent_application"
       ]
     },
     "Discovery": {
@@ -881,6 +932,16 @@
       "properties": {
         "category": {
           "$ref": "#/$defs/ErrorCategory"
+        },
+        "desktop_diagnostic": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DesktopDiagnostic"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "detail": {
           "type": "string"
