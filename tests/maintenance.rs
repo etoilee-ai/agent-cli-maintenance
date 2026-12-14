@@ -1218,6 +1218,48 @@ fn app_candidates_are_inventory_only_and_bundle_aliases_never_offer_updates() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn rejected_wrappers_with_a_shared_destination_keep_distinct_repair_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let outside = home.join("outside/codex");
+    executable(&outside, "codex-cli 1.2.3", "exit 1");
+    let roots = ["ChatGPT.app", "Codex.app"].map(|name| {
+        let root = home
+            .join("Applications")
+            .join(name)
+            .join("Contents/Resources/codex-cli");
+        fs::create_dir_all(root.join("bin")).unwrap();
+        symlink(&outside, root.join("bin/codex")).unwrap();
+        root
+    });
+    for args in [
+        &["discover", "codex"][..],
+        &["discover", "codex", "--probe"][..],
+    ] {
+        let inventory = invoke(&home, args, true);
+        for root in &roots {
+            let wrapper = root.join("bin/codex");
+            let row = inventory["candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["launch"]["executable"] == wrapper.to_str().unwrap())
+                .unwrap();
+            let paths = &row["codex_entrypoints"];
+            assert_eq!(paths["wrapper"], wrapper.to_str().unwrap());
+            assert_eq!(
+                paths["native"],
+                root.join("CodexCLI.app/Contents/MacOS/codex")
+                    .to_str()
+                    .unwrap()
+            );
+            assert_eq!(paths["recommended"], false);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn desktop_trust_precedes_probes_and_cannot_be_bypassed_by_an_alias() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().canonicalize().unwrap();
