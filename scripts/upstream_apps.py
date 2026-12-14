@@ -40,11 +40,26 @@ def verify(home):
         path = bundle / "Contents/Resources" / entry
         owner = dict(name=name, bundle_id="com.openai.codex", bundle_path=str(bundle),
                      maintenance="parent_application")
-        candidate = next(c for c in run("discover")["candidates"] if c["launch"]["executable"] == str(path))
+        inventory = run("discover")["candidates"]
+        candidate = next(c for c in inventory if c["launch"]["executable"] == str(path))
         assert candidate.get("application_owner") == owner, candidate
         desktop = candidate["desktop"]
         assert desktop["publisher"] == "openai" and desktop["maintenance"] == "parent_application", candidate
         assert desktop["kind"] == ("wrapper" if name == "ChatGPT" else "native"), candidate
+        relation = candidate["codex_entrypoints"]
+        if name == "ChatGPT":
+            native = bundle / "Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+            assert relation == dict(native=str(native), wrapper=str(path), recommended=False)
+            inner = next(c for c in inventory if c["launch"]["executable"] == str(native))
+            assert inner["codex_entrypoints"] == dict(relation, recommended=True)
+            assert inner["application_owner"] == owner and inner["desktop"]["kind"] == "native"
+            assert str(native) not in candidate["aliases"]
+            selected = ["--search-dir", inner["search_dir"], "--remembered-launcher", native]
+            checked = run("check", *selected, "--probe-timeout-ms", "30000")
+            assert checked["verification"]["installation"]["executable"] == str(native)
+            assert not checked["can_update"] and checked["application_owner"] == owner
+        else:
+            assert relation == dict(native=str(path), wrapper=None, recommended=True)
         args = ["--search-dir", candidate["search_dir"], "--remembered-launcher", path]
         plan = run("plan", *args)
         assert plan["application_owner"] == owner and plan["target_key"] is None, plan
@@ -59,6 +74,16 @@ def verify(home):
         aliased = run("plan", "--search-dir", alias.parent, "--remembered-launcher", alias)
         assert aliased["application_owner"] == owner and not aliased["plan"]["commands"], aliased
         alias.unlink()
+        if name == "ChatGPT":
+            # Break only the wrapper in the disposable fixture. The independently signed
+            # nested program remains usable, but the damaged parent loses ownership.
+            path.unlink()
+            remaining = run("discover")["candidates"]
+            assert all(c["launch"]["executable"] != str(path) for c in remaining)
+            inner = next(c for c in remaining if c["launch"]["executable"] == str(native))
+            assert inner["codex_entrypoints"]["recommended"] and not inner.get("application_owner"), inner
+            assert run("check", *selected, "--probe-timeout-ms", "30000")["verification"]
+            assert not run("plan", *selected)["plan"]["automatic"]
         print(name, version, result["verification"]["installation"]["version"], flush=True)
 
 

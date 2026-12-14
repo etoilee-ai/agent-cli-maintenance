@@ -4,6 +4,8 @@ use std::path::Path;
 
 #[derive(Default)]
 pub(crate) struct Evidence {
+    #[cfg(target_os = "macos")]
+    pub codex_layout: Option<std::path::PathBuf>,
     pub owner: Option<ApplicationOwner>,
     pub desktop: Option<DesktopEntry>,
 }
@@ -36,12 +38,12 @@ mod mac {
     use security_framework::os::macos::code_signing::{Flags, SecStaticCode};
     use std::path::PathBuf;
 
-    const DIRECT: &str = "Contents/Resources";
-    const WRAPPER: &str = "Contents/Resources/codex-cli/bin";
+    const DIRECT: &str = "Contents/Resources/codex";
+    const SCRIPT: &str = "Contents/Resources/codex-cli/bin/codex";
     const PAYLOAD: &str = "Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
     const ID: &str = "com.openai.codex";
 
-    pub(super) fn codex(target: Target<'_>) -> bool {
+    pub(crate) fn codex(target: Target<'_>) -> bool {
         target.cli.program == providers::CODEX.cli.program
     }
 
@@ -55,16 +57,24 @@ mod mac {
         }
         let mut dirs = Vec::new();
         if codex(target) {
+            let mut nested = Vec::new();
             for root in [
                 host.home.join("Applications"),
                 PathBuf::from("/Applications"),
             ] {
                 for name in ["ChatGPT.app", "Codex.app"] {
-                    for layout in [WRAPPER, DIRECT] {
-                        dirs.push(root.join(name).join(layout));
+                    let mut native = root.join(name).join(PAYLOAD);
+                    native.pop();
+                    nested.push(native);
+                    for layout in [SCRIPT, DIRECT] {
+                        let mut directory = root.join(name).join(layout);
+                        directory.pop();
+                        dirs.push(directory);
                     }
                 }
             }
+            // Preserve first-working behavior across both existing search roots.
+            dirs.extend(nested);
         }
         Ok(dirs)
     }
@@ -79,15 +89,17 @@ mod mac {
     // paired payload must still invalidate login keys and selection snapshots.
     // Only recognized wrappers require a payload for launch resolution.
     pub(crate) fn bound_payload(path: &Path) -> Option<PathBuf> {
-        if let Some(required) = payload(path) {
-            return Some(required);
-        }
-        if !path.ends_with("Contents/Resources/codex-cli/bin/codex") {
+        let inner = payload_location(path)?;
+        (payload(path).is_some() || inner.is_file()).then_some(inner)
+    }
+
+    // Checking a captured selection must also find a payload that has disappeared.
+    pub(super) fn payload_location(path: &Path) -> Option<PathBuf> {
+        if !path.ends_with(SCRIPT) {
             return None;
         }
         let root = path.ancestors().nth(5)?;
-        let inner = root.join(PAYLOAD);
-        (root.extension()? == "app" && inner.is_file()).then_some(inner)
+        (root.extension()? == "app").then(|| root.join(PAYLOAD))
     }
 
     pub(crate) fn inside(path: &Path) -> bool {
@@ -139,8 +151,8 @@ mod mac {
             "Codex"
         };
         let kind = match path.strip_prefix(root).ok()?.to_str()? {
-            "Contents/Resources/codex" | PAYLOAD => DesktopEntryKind::Native,
-            "Contents/Resources/codex-cli/bin/codex" => DesktopEntryKind::Wrapper,
+            DIRECT | PAYLOAD => DesktopEntryKind::Native,
+            SCRIPT => DesktopEntryKind::Wrapper,
             _ => return None,
         };
         Some((root, name, kind))
@@ -180,6 +192,23 @@ mod mac {
             }
         }
         true
+    }
+
+    pub(crate) fn entries(
+        launch: &crate::LaunchInfo,
+        evidence: &Evidence,
+    ) -> Option<crate::CodexEntrypoints> {
+        let desktop = evidence.desktop.as_ref()?;
+        let path = evidence.codex_layout.as_ref()?;
+        let (root, _, kind) = layout(path)?;
+        let nested = path != &root.join(DIRECT);
+        Some(crate::CodexEntrypoints {
+            native: root.join(if nested { PAYLOAD } else { DIRECT }),
+            wrapper: nested.then(|| root.join(SCRIPT)),
+            recommended: kind == DesktopEntryKind::Native
+                && desktop.publisher == Some(DesktopPublisher::Openai)
+                && launch.problem.is_none(),
+        })
     }
 
     // Inspect every link before following it. Looking at just the first and last
@@ -261,6 +290,7 @@ mod mac {
 
     pub(super) fn rejected(path: &Path) -> Evidence {
         Evidence {
+            codex_layout: Some(path.to_owned()),
             owner: None,
             desktop: Some(DesktopEntry {
                 kind: layout(path).map_or(DesktopEntryKind::Native, |(_, _, kind)| kind),
@@ -309,6 +339,7 @@ mod mac {
             }
         }
         Evidence {
+            codex_layout: Some(real.to_owned()),
             owner,
             desktop: Some(entry),
         }
@@ -316,7 +347,7 @@ mod mac {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use mac::{blocked_link, bound_payload, directories, inside, payload};
+pub(crate) use mac::{blocked_link, bound_payload, codex, directories, entries, inside, payload};
 
 // Request-local only. Never retain this across operations or share between clients.
 #[derive(Default)]
@@ -327,18 +358,45 @@ pub(crate) struct Verifier {
 
 #[cfg(target_os = "macos")]
 #[derive(Hash, Eq, PartialEq)]
-struct Snapshot {
+pub(crate) struct Snapshot {
     launcher: crate::identity::FileIdentity,
     inner: Option<crate::identity::FileIdentity>,
+    launcher_state: (bool, i64, i64),
+    inner_state: Option<(bool, i64, i64)>,
 }
 
 #[cfg(target_os = "macos")]
 impl Snapshot {
-    fn read(path: &Path) -> Option<Self> {
+    pub fn read(path: &Path) -> Option<Self> {
         let launcher = crate::identity::file_identity(path).ok()?;
         let inner = bound_payload(&launcher.0)
             .and_then(|inner| crate::identity::file_identity(&inner).ok());
-        Some(Self { launcher, inner })
+        let state = |p: &Path| {
+            use std::os::unix::fs::MetadataExt;
+            let meta = p.metadata().ok()?;
+            Some((crate::cli::runnable(p), meta.ctime(), meta.ctime_nsec()))
+        };
+        let launcher_state = state(path)?;
+        let inner_state = inner.as_ref().and_then(|file| state(&file.0));
+        Some(Self {
+            launcher,
+            inner,
+            launcher_state,
+            inner_state,
+        })
+    }
+
+    pub fn confirm(
+        expected: Option<&Self>,
+        path: &Path,
+        resolved: Option<&Path>,
+    ) -> Result<(), crate::Error> {
+        if Self::read(path).as_ref() != expected
+            || resolved.is_some_and(|real| expected.is_none_or(|s| s.launcher.0 != real))
+        {
+            return Err(crate::Error::TargetChanged);
+        }
+        Ok(())
     }
 }
 
@@ -395,6 +453,63 @@ impl Verifier {
         result
     }
 
+    // A wrapper verification already covers its exact native payload. Produce
+    // both rows from that one snapshot in a read-only inventory. Never reuse
+    // the seal across probes, selections, plans or separate discovery calls.
+    pub fn inventory_pair(
+        &mut self,
+        host: &HostEnv,
+        target: crate::Target<'_>,
+        wrapper: &Path,
+        native: &Path,
+        snapshot: &Snapshot,
+        binary_snapshot: &Snapshot,
+    ) -> Option<(Evidence, Evidence)> {
+        if !mac::codex(target) || payload(wrapper).as_deref() != Some(native) {
+            return None;
+        }
+        if snapshot.launcher.0 != wrapper
+            || snapshot.inner.as_ref()? != &binary_snapshot.launcher
+            || binary_snapshot.launcher.0 != native
+            || Snapshot::read(wrapper).as_ref() != Some(snapshot)
+            || blocked_link(host, native)
+        {
+            return None;
+        }
+        let script = self.evaluate(host, wrapper, snapshot);
+        let owner = script.owner.clone()?;
+        let mut entry = script.desktop.clone()?;
+        if entry.kind != crate::DesktopEntryKind::Wrapper
+            || script.rejected()
+            || blocked_link(host, native)
+            || Snapshot::read(wrapper).as_ref() != Some(snapshot)
+        {
+            return None;
+        }
+        entry.kind = crate::DesktopEntryKind::Native;
+        let binary = Evidence {
+            codex_layout: Some(native.to_owned()),
+            owner: Some(owner),
+            desktop: Some(entry),
+        };
+        Some((script, binary))
+    }
+
+    pub fn inventory_evidence(
+        &mut self,
+        host: &HostEnv,
+        path: &Path,
+        snapshot: Option<&Snapshot>,
+    ) -> Evidence {
+        if let Some(captured) = snapshot {
+            return self.evaluate(host, path, captured);
+        }
+        if blocked_link(host, path) {
+            return mac::rejected(path);
+        }
+        Evidence::default()
+    }
+
     pub fn verify_selected(
         &mut self,
         host: &HostEnv,
@@ -402,20 +517,17 @@ impl Verifier {
         identity: &crate::identity::FileIdentity,
         payloads: &[(std::path::PathBuf, Option<crate::identity::FileIdentity>)],
     ) -> Result<Evidence, crate::Error> {
-        let inner = bound_payload(&identity.0)
-            .map(|expected| {
-                payloads
-                    .iter()
-                    .find(|(path, _)| *path == expected)
-                    .and_then(|(_, file)| file.clone())
-                    .ok_or(crate::Error::TargetChanged)
-            })
-            .transpose()?;
-        let captured = Snapshot {
-            launcher: identity.clone(),
-            inner,
-        };
-        if Snapshot::read(path).as_ref() != Some(&captured) {
+        let inner = mac::payload_location(&identity.0).and_then(|expected| {
+            payloads
+                .iter()
+                .find(|(path, _)| *path == expected)
+                .and_then(|(_, file)| file.clone())
+        });
+        if inner.is_none() && payload(&identity.0).is_some() {
+            return Err(crate::Error::TargetChanged);
+        }
+        let captured = Snapshot::read(path).ok_or(crate::Error::TargetChanged)?;
+        if captured.launcher != *identity || captured.inner != inner {
             return Err(crate::Error::TargetChanged);
         }
         Ok(self.evaluate(host, path, &captured))
@@ -426,15 +538,13 @@ impl Verifier {
     pub fn evidence(&mut self, host: &HostEnv, path: &Path) -> Evidence {
         #[cfg(target_os = "macos")]
         {
-            if let Some(snapshot) = Snapshot::read(path) {
-                return self.evaluate(host, path, &snapshot);
-            }
-            if blocked_link(host, path) {
-                return mac::rejected(path);
-            }
+            self.inventory_evidence(host, path, Snapshot::read(path).as_ref())
         }
-        let _ = (host, path);
-        Evidence::default()
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (host, path);
+            Evidence::default()
+        }
     }
 }
 
@@ -495,6 +605,16 @@ mod tests {
         fs::write(&inner, b"replaced").unwrap();
         assert!(paired.recheck(&host, target).is_err());
         assert_ne!(select().login_binding(&host, target).unwrap().0, key);
+        let launcher = crate::identity::file_identity(&script).unwrap();
+        let bound = [(
+            inner.clone(),
+            Some(crate::identity::file_identity(&inner).unwrap()),
+        )];
+        let verify = || Verifier::default().verify_selected(&host, &script, &launcher, &bound);
+        assert!(verify().is_ok());
+        fs::remove_file(&inner).unwrap();
+        assert!(matches!(verify(), Err(crate::Error::TargetChanged)));
+        assert!(alone.recheck(&host, target).is_ok());
     }
 
     #[test]
@@ -573,6 +693,52 @@ mod tests {
             &HostEnv::default(),
             &home.join("Codex.app/../bin/codex")
         ));
+    }
+
+    #[test]
+    fn inventory_rejects_retargeting_and_replacement_at_the_same_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let original = home.join("original");
+        let alias = home.join("codex");
+        let replacement = home.join("next");
+        fs::write(&original, b"first").unwrap();
+        fs::write(&replacement, b"other").unwrap();
+        symlink(&original, &alias).unwrap();
+        let initial = Snapshot::read(&alias);
+        let confirm = || Snapshot::confirm(initial.as_ref(), &alias, Some(&original));
+        confirm().unwrap();
+        fs::remove_file(&alias).unwrap();
+        symlink(&replacement, &alias).unwrap();
+        assert!(matches!(confirm(), Err(crate::Error::TargetChanged)));
+        fs::remove_file(&alias).unwrap();
+        symlink(&original, &alias).unwrap();
+        fs::rename(&replacement, &original).unwrap();
+        assert!(matches!(confirm(), Err(crate::Error::TargetChanged)));
+    }
+
+    #[test]
+    fn inventory_checks_executable_access_for_both_members_of_a_pair() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let script = home.join("ChatGPT.app/Contents/Resources/codex-cli/bin/codex");
+        let inner = payload(&script).unwrap();
+        for path in [&script, &inner] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"executable").unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        for path in [&script, &inner] {
+            let initial = Snapshot::read(&script);
+            Snapshot::confirm(initial.as_ref(), &script, Some(&script)).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(matches!(
+                Snapshot::confirm(initial.as_ref(), &script, Some(&script)),
+                Err(crate::Error::TargetChanged)
+            ));
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
 
     #[test]

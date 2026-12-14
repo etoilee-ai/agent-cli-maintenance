@@ -205,6 +205,7 @@ fn evaluate(
         desktop.maintenance = Some(ApplicationMaintenance::ParentApplication);
     }
     Evidence {
+        codex_layout: None,
         desktop: Some(desktop),
         owner: None,
     }

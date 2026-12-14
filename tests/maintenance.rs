@@ -1116,10 +1116,39 @@ fn app_candidates_are_inventory_only_and_bundle_aliases_never_offer_updates() {
             .unwrap()
     };
     assert_eq!(candidate(&wrapper)["launch"]["problem"], "broken_launcher");
+    assert_eq!(
+        candidate(&wrapper)["codex_entrypoints"]["native"],
+        payload.to_str().unwrap()
+    );
+    assert_eq!(
+        candidate(&wrapper)["codex_entrypoints"]["recommended"],
+        false
+    );
+    assert!(candidate(&direct)["codex_entrypoints"]["wrapper"].is_null());
     assert!(candidate(&direct).get("application_owner").is_none());
     assert_eq!(candidate(&pnpm)["sources"][0], "pnpm");
     executable(&payload, "codex-cli 1.2.3", "exit 1");
     let second = discover();
+    let rows = second["candidates"].as_array().unwrap();
+    let index = |path: &Path| {
+        rows.iter()
+            .position(|c| c["launch"]["executable"] == path.to_str().unwrap())
+            .unwrap()
+    };
+    assert!(index(&wrapper) < index(&payload));
+    assert!(index(&direct) < index(&payload));
+    let inner = second["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["launch"]["executable"] == payload.to_str().unwrap())
+        .unwrap();
+    assert_eq!(
+        inner["codex_entrypoints"]["wrapper"],
+        wrapper.to_str().unwrap()
+    );
+    assert_eq!(inner["codex_entrypoints"]["recommended"], false);
+    assert_eq!(inner["aliases"], serde_json::json!([]));
     assert!(
         second["candidates"]
             .as_array()
@@ -1148,8 +1177,85 @@ fn app_candidates_are_inventory_only_and_bundle_aliases_never_offer_updates() {
         )
     };
     assert_eq!(changed()["launcher_change"]["reason"], "mismatch");
+    fs::remove_file(&wrapper).unwrap();
+    symlink(&direct, &wrapper).unwrap();
+    let rejected = discover();
+    let script = rejected["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["launch"]["executable"] == wrapper.to_str().unwrap())
+        .unwrap();
+    assert_eq!(script["desktop"]["kind"], "wrapper");
+    assert_eq!(
+        script["codex_entrypoints"]["native"],
+        payload.to_str().unwrap()
+    );
+    assert_eq!(
+        script["codex_entrypoints"]["wrapper"],
+        wrapper.to_str().unwrap()
+    );
+    fs::remove_file(&wrapper).unwrap();
+    let same_bundle = resources.join("codex");
+    executable(&same_bundle, "codex-cli 1.2.3", "exit 1");
+    symlink(&same_bundle, &wrapper).unwrap();
+    let allowed = discover();
+    let row = allowed["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["launch"]["executable"] == wrapper.to_str().unwrap())
+        .unwrap();
+    assert_eq!(row["desktop"]["kind"], "native");
+    assert_eq!(
+        row["codex_entrypoints"]["native"],
+        same_bundle.to_str().unwrap()
+    );
+    assert!(row["codex_entrypoints"]["wrapper"].is_null());
     fs::remove_file(&direct).unwrap();
     assert_eq!(changed()["launcher_change"]["reason"], "missing");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn rejected_wrappers_with_a_shared_destination_keep_distinct_repair_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let outside = home.join("outside/codex");
+    executable(&outside, "codex-cli 1.2.3", "exit 1");
+    let roots = ["ChatGPT.app", "Codex.app"].map(|name| {
+        let root = home
+            .join("Applications")
+            .join(name)
+            .join("Contents/Resources/codex-cli");
+        fs::create_dir_all(root.join("bin")).unwrap();
+        symlink(&outside, root.join("bin/codex")).unwrap();
+        root
+    });
+    for args in [
+        &["discover", "codex"][..],
+        &["discover", "codex", "--probe"][..],
+    ] {
+        let inventory = invoke(&home, args, true);
+        for root in &roots {
+            let wrapper = root.join("bin/codex");
+            let row = inventory["candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["launch"]["executable"] == wrapper.to_str().unwrap())
+                .unwrap();
+            let paths = &row["codex_entrypoints"];
+            assert_eq!(paths["wrapper"], wrapper.to_str().unwrap());
+            assert_eq!(
+                paths["native"],
+                root.join("CodexCLI.app/Contents/MacOS/codex")
+                    .to_str()
+                    .unwrap()
+            );
+            assert_eq!(paths["recommended"], false);
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]

@@ -62,9 +62,19 @@ The search covers supplied directories and PATH, normal fallback locations, pnpm
 - `requires_pin` is true for an existing explicit override or a Windows command script or nested native npm entry shadowed by a top-level executable. Keep the override for a pinned copy. Selecting a shadowed launcher requires an explicit manual pin. Never treat a missing native npm entry's leftover shim as a usable candidate.
 
 On macOS, Codex discovery also checks ChatGPT.app and Codex.app in the user and system
-Applications directories. It looks in `Contents/Resources` and `Contents/Resources/codex-cli/bin`
+Applications directories. It checks the wrapper in `Contents/Resources/codex-cli/bin`
+and the direct program in `Contents/Resources` across both roots before appending the
+nested native program at `Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`
 as additional search paths (`path`). This leaves ordinary resolution, explicit overrides and
 the host's first choice unchanged. A missing nested CodexCLI payload makes the wrapper unusable.
+
+For these layouts, a discovery candidate can include `codex_entrypoints`. The `native`
+and optional `wrapper` paths describe the expected layout even if one entry is missing.
+A wrapper and its native program have independent launch and probe results. A native
+entry is `recommended` within its layout only after publisher verification, with no
+launch problem and no failed probe. This preference does not choose between apps.
+Use that candidate's search directory and launcher to select it. A pinned or remembered
+wrapper never silently resolves to its native counterpart.
 
 Candidates, `check` and `plan` may include `application_owner` with `name`, `bundle_id`,
 `bundle_path` and `maintenance: "parent_application"`. macOS validates the signed name,

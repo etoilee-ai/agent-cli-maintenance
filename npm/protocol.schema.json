@@ -111,6 +111,16 @@
             }
           ]
         },
+        "codex_entrypoints": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodexEntrypoints"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "desktop": {
           "anyOf": [
             {
@@ -664,6 +674,31 @@
         "missing_manager",
         "unsupported",
         "requires_elevation"
+      ]
+    },
+    "CodexEntrypoints": {
+      "description": "Two related paths can have different launch and probe results.",
+      "type": "object",
+      "properties": {
+        "native": {
+          "type": "string"
+        },
+        "recommended": {
+          "description": "A preference for this native candidate within this layout, never a selection.",
+          "type": "boolean"
+        },
+        "wrapper": {
+          "description": "Expected path for nested distributions. Its presence and usability are independent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "native",
+        "wrapper",
+        "recommended"
       ]
     },
     "CommandRequest": {

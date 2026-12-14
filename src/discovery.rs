@@ -30,22 +30,49 @@ pub(crate) fn collect(
     }
     let mut verifier = crate::app_bundle::Verifier::default();
     let mut candidates: Vec<Candidate> = Vec::new();
-    for path in cli::checked_paths(host, target, &|| control.check())? {
+    let paths = cli::checked_paths(host, target, &|| control.check())?;
+    #[cfg(target_os = "macos")]
+    if !probe && crate::app_bundle::codex(target) {
+        return codex_inventory(host, target, paths, control);
+    }
+    for path in paths {
         control.check()?;
+        #[cfg(target_os = "macos")]
+        let snapshot = crate::app_bundle::Snapshot::read(&path.executable);
         let (context, launch, requires_pin) = candidate_context(host, target, &path)?;
         let executable = path.executable;
+        #[cfg(target_os = "macos")]
+        let confirm = || {
+            crate::app_bundle::Snapshot::confirm(
+                snapshot.as_ref(),
+                &executable,
+                launch.resolved.as_deref(),
+            )
+        };
+        #[cfg(target_os = "macos")]
+        let evidence = {
+            confirm()?;
+            let facts = verifier.inventory_evidence(host, &executable, snapshot.as_ref());
+            confirm()?;
+            facts
+        };
+        #[cfg(not(target_os = "macos"))]
         let evidence = verifier.evidence(host, &executable);
-        if launch.problem.is_none()
-            && let Some(first) = candidates.iter_mut().find(|c| {
-                c.launch.problem.is_none()
-                    && c.desktop == evidence.desktop
-                    && c.launch.resolved == launch.resolved
-                    && c.launch.node == launch.node
-                    && c.launch.method == launch.method
-                    && c.requires_pin == requires_pin
-                    && !matches!(c.probe, CandidateProbe::Failed { .. })
-            })
-        {
+        #[cfg(target_os = "macos")]
+        let entrypoints = if crate::app_bundle::codex(target) {
+            crate::app_bundle::entries(&launch, &evidence)
+        } else {
+            None
+        };
+        #[cfg(not(target_os = "macos"))]
+        let entrypoints: Option<crate::CodexEntrypoints> = None;
+        if let Some(first) = equivalent(
+            &mut candidates,
+            &launch,
+            &evidence.desktop,
+            &entrypoints,
+            requires_pin,
+        ) {
             first.aliases.push(executable);
             continue;
         }
@@ -66,7 +93,16 @@ pub(crate) fn collect(
                 control,
             )?
         };
+        #[cfg(target_os = "macos")]
+        confirm()?;
         candidates.push(Candidate {
+            codex_entrypoints: entrypoints.map(|mut entry| {
+                entry.recommended &= matches!(
+                    result,
+                    CandidateProbe::NotRequested | CandidateProbe::Ok { .. }
+                );
+                entry
+            }),
             application_owner: evidence.owner,
             desktop: evidence.desktop,
             launch,
@@ -76,6 +112,117 @@ pub(crate) fn collect(
             requires_pin,
             probe: result,
         });
+    }
+    control.check()?;
+    Ok(Discovery { candidates })
+}
+
+fn equivalent<'a>(
+    candidates: &'a mut [Candidate],
+    launch: &LaunchInfo,
+    desktop: &Option<crate::DesktopEntry>,
+    entrypoints: &Option<crate::CodexEntrypoints>,
+    requires_pin: bool,
+) -> Option<&'a mut Candidate> {
+    fn paths(entry: &crate::CodexEntrypoints) -> (&Path, Option<&Path>) {
+        (&entry.native, entry.wrapper.as_deref())
+    }
+    candidates.iter_mut().find(|c| {
+        launch.problem.is_none()
+            && c.launch.problem.is_none()
+            && &c.desktop == desktop
+            && c.codex_entrypoints.as_ref().map(paths) == entrypoints.as_ref().map(paths)
+            && c.launch.resolved == launch.resolved
+            && c.launch.node == launch.node
+            && c.launch.method == launch.method
+            && c.requires_pin == requires_pin
+            && !matches!(c.probe, CandidateProbe::Failed { .. })
+    })
+}
+
+// No probes. Resolve all launch contexts first, then sign off each pair together.
+// No parent-seal cache survives a filesystem walk or a separate operation.
+#[cfg(target_os = "macos")]
+fn codex_inventory(
+    host: &HostEnv,
+    target: Target<'_>,
+    paths: Vec<cli::CandidatePath>,
+    control: &Control,
+) -> Result<Discovery, Error> {
+    use crate::app_bundle::{self, Evidence, Snapshot};
+    fn finish(row: &mut Candidate, evidence: Evidence) {
+        row.codex_entrypoints = app_bundle::entries(&row.launch, &evidence);
+        row.application_owner = evidence.owner;
+        row.desktop = evidence.desktop;
+    }
+    let mut rows = Vec::with_capacity(paths.len());
+    let mut positions = std::collections::HashMap::new();
+    for path in paths {
+        control.check()?;
+        let snapshot = Snapshot::read(&path.executable);
+        let (_, launch, requires_pin) = candidate_context(host, target, &path)?;
+        Snapshot::confirm(
+            snapshot.as_ref(),
+            &path.executable,
+            launch.resolved.as_deref(),
+        )?;
+        positions.insert(path.executable.clone(), rows.len());
+        let probe = if launch.problem.is_some() {
+            CandidateProbe::Unavailable
+        } else {
+            CandidateProbe::NotRequested
+        };
+        rows.push((
+            path.executable,
+            snapshot,
+            Candidate {
+                codex_entrypoints: None,
+                application_owner: None,
+                desktop: None,
+                launch,
+                search_dir: path.search_dir,
+                sources: path.sources,
+                aliases: vec![],
+                requires_pin,
+                probe,
+            },
+        ));
+    }
+    let mut verifier = app_bundle::Verifier::default();
+    for i in 0..rows.len() {
+        control.check()?;
+        let wrapper = &rows[i].0;
+        if let Some(native) = app_bundle::payload(wrapper)
+            && let Some(&j) = positions.get(&native)
+            && let (Some(script_id), Some(native_id)) = (&rows[i].1, &rows[j].1)
+            && let Some((script, binary)) =
+                verifier.inventory_pair(host, target, wrapper, &native, script_id, native_id)
+        {
+            finish(&mut rows[i].2, script);
+            finish(&mut rows[j].2, binary);
+        }
+    }
+    let mut candidates = Vec::new();
+    for (path, snapshot, mut row) in rows {
+        control.check()?;
+        if row.desktop.is_none() {
+            finish(
+                &mut row,
+                verifier.inventory_evidence(host, &path, snapshot.as_ref()),
+            );
+        }
+        Snapshot::confirm(snapshot.as_ref(), &path, row.launch.resolved.as_deref())?;
+        if let Some(first) = equivalent(
+            &mut candidates,
+            &row.launch,
+            &row.desktop,
+            &row.codex_entrypoints,
+            row.requires_pin,
+        ) {
+            first.aliases.push(path);
+        } else {
+            candidates.push(row);
+        }
     }
     control.check()?;
     Ok(Discovery { candidates })

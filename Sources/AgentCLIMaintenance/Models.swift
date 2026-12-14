@@ -20,6 +20,7 @@ public struct Authentication: Decodable, Sendable {
 public struct Candidate: Decodable, Sendable {
     public let aliases: [String]
     public let applicationOwner: ApplicationOwner?
+    public let codexEntrypoints: CodexEntrypoints?
     public let desktop: DesktopEntry?
     public let launch: LaunchInfo
     public let probe: CandidateProbe
@@ -199,6 +200,12 @@ public struct CliUpdateReason: RawRepresentable, Decodable, Hashable, Sendable {
     public static let missingManager = Self(rawValue: "missing_manager")
     public static let unsupported = Self(rawValue: "unsupported")
     public static let requiresElevation = Self(rawValue: "requires_elevation")
+}
+
+public struct CodexEntrypoints: Decodable, Sendable {
+    public let native: String
+    public let recommended: Bool
+    public let wrapper: String?
 }
 
 public struct DesktopEntry: Decodable, Sendable {

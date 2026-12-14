@@ -15,6 +15,7 @@ export type Authentication = {
 export type Candidate = {
   "aliases": Array<string>;
   "application_owner"?: (ApplicationOwner | null);
+  "codex_entrypoints"?: (CodexEntrypoints | null);
   "desktop"?: (DesktopEntry | null);
   "launch": LaunchInfo;
   "probe": CandidateProbe;
@@ -126,6 +127,12 @@ export type CliUpdatePlan = {
 };
 
 export type CliUpdateReason = "unknown_installation" | "custom_path" | "missing_manager" | "unsupported" | "requires_elevation";
+
+export type CodexEntrypoints = {
+  "native": string;
+  "recommended": boolean;
+  "wrapper": string | null;
+};
 
 export type CommandRequest = {
   "agent": string;
