@@ -345,6 +345,8 @@ pub(crate) struct Verifier {
 pub(crate) struct Snapshot {
     launcher: crate::identity::FileIdentity,
     inner: Option<crate::identity::FileIdentity>,
+    launcher_state: (bool, i64, i64),
+    inner_state: Option<(bool, i64, i64)>,
 }
 
 #[cfg(target_os = "macos")]
@@ -353,7 +355,19 @@ impl Snapshot {
         let launcher = crate::identity::file_identity(path).ok()?;
         let inner =
             payload(&launcher.0).and_then(|inner| crate::identity::file_identity(&inner).ok());
-        Some(Self { launcher, inner })
+        let state = |p: &Path| {
+            use std::os::unix::fs::MetadataExt;
+            let meta = p.metadata().ok()?;
+            Some((crate::cli::runnable(p), meta.ctime(), meta.ctime_nsec()))
+        };
+        let launcher_state = state(path)?;
+        let inner_state = inner.as_ref().and_then(|file| state(&file.0));
+        Some(Self {
+            launcher,
+            inner,
+            launcher_state,
+            inner_state,
+        })
     }
 
     pub fn confirm(
@@ -506,11 +520,8 @@ impl Verifier {
                     .ok_or(crate::Error::TargetChanged)
             })
             .transpose()?;
-        let captured = Snapshot {
-            launcher: identity.clone(),
-            inner,
-        };
-        if Snapshot::read(path).as_ref() != Some(&captured) {
+        let captured = Snapshot::read(path).ok_or(crate::Error::TargetChanged)?;
+        if captured.launcher != *identity || captured.inner != inner {
             return Err(crate::Error::TargetChanged);
         }
         Ok(self.evaluate(host, target, path, &captured))
@@ -632,6 +643,30 @@ mod tests {
         symlink(&original, &alias).unwrap();
         fs::rename(&replacement, &original).unwrap();
         assert!(matches!(confirm(), Err(crate::Error::TargetChanged)));
+    }
+
+    #[test]
+    fn inventory_checks_executable_access_for_both_members_of_a_pair() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let script = home.join("ChatGPT.app/Contents/Resources/codex-cli/bin/codex");
+        let inner = payload(&script).unwrap();
+        for path in [&script, &inner] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"executable").unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        for path in [&script, &inner] {
+            let initial = Snapshot::read(&script);
+            Snapshot::confirm(initial.as_ref(), &script, Some(&script)).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(matches!(
+                Snapshot::confirm(initial.as_ref(), &script, Some(&script)),
+                Err(crate::Error::TargetChanged)
+            ));
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
 
     #[test]

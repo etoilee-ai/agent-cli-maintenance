@@ -37,8 +37,32 @@ pub(crate) fn collect(
     }
     for path in paths {
         control.check()?;
+        #[cfg(target_os = "macos")]
+        let snapshot = crate::app_bundle::Snapshot::read(&path.executable);
         let (context, launch, requires_pin) = candidate_context(host, target, &path)?;
         let executable = path.executable;
+        #[cfg(target_os = "macos")]
+        let confirm = || {
+            crate::app_bundle::Snapshot::confirm(
+                snapshot.as_ref(),
+                &executable,
+                launch.resolved.as_deref(),
+            )
+        };
+        #[cfg(target_os = "macos")]
+        let evidence = {
+            confirm()?;
+            let facts = if target.cli == crate::providers::CODEX.cli
+                || target.cli == crate::providers::CLAUDE_CODE.cli
+            {
+                verifier.inventory_evidence(host, target, &executable, snapshot.as_ref())
+            } else {
+                crate::app_bundle::Evidence::default()
+            };
+            confirm()?;
+            facts
+        };
+        #[cfg(not(target_os = "macos"))]
         let evidence = verifier.evidence(host, target, &executable);
         if let Some(first) = equivalent(&mut candidates, &launch, &evidence.desktop, requires_pin) {
             first.aliases.push(executable);
@@ -61,6 +85,8 @@ pub(crate) fn collect(
                 control,
             )?
         };
+        #[cfg(target_os = "macos")]
+        confirm()?;
         candidates.push(Candidate {
             #[cfg(target_os = "macos")]
             codex_entrypoints: if target.cli == crate::providers::CODEX.cli {
