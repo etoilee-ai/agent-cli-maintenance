@@ -92,7 +92,7 @@ the outer resource seal must also validate. A signed native CLI can remain usabl
 the outer seal is damaged, in which case publisher evidence alone confers no update rights.
 For OpenAI entries, a null `desktop.publisher` means the publisher could not be verified.
 For Claude, always read the [nested publisher](#claude-desktop-on-macos) instead.
-When publisher verification fails, discovery can list it
+When publisher verification fails, discovery can list the entry
 but returns `unavailable` for a requested probe. Execution through selection, including
 login and status, rejects it. A missing `desktop` field gives no trust assurance.
 Verification failures retain the `verify` stage. Each operation reuses successful
@@ -312,9 +312,6 @@ path. Existing search roots keep their priority. A saved launcher still selects 
 separate from the version returned by an optional probe. Only trust the managed copy when
 `desktop.claude_desktop.publisher` is `anthropic` and `desktop.maintenance` is `parent_application`.
 The older protocol 2 field `desktop.publisher` stays null for Claude so existing clients can decode the response.
-Direct the user to Claude Desktop for updates. The download can outlive the desktop app,
-so the tool never invents a parent bundle path or reports the inner CLI as the parent.
-An invalid signature, mismatched identifier or escaping link cannot authorize a probe.
 
 For update presentation, prefer this verified maintenance channel over the legacy
 `plan.reason` or `check.manual_reason`. A managed copy can report `unknown_installation`
@@ -323,3 +320,7 @@ Both remain manual with empty commands, no program and no target key.
 An independent Claude installation can share the same signing identity without
 sharing that maintenance channel. Even byte-identical fixed and downloaded copies
 remain separate selections. Retain each launcher's own search directory and path.
+
+Direct the user to Claude Desktop for updates. The download can outlive the desktop app,
+so the tool never invents a parent bundle path or reports the inner CLI as the parent.
+An invalid signature, mismatched identifier or escaping link cannot authorize a probe.
