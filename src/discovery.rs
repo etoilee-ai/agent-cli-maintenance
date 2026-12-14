@@ -58,7 +58,21 @@ pub(crate) fn collect(
         };
         #[cfg(not(target_os = "macos"))]
         let evidence = verifier.evidence(host, &executable);
-        if let Some(first) = equivalent(&mut candidates, &launch, &evidence.desktop, requires_pin) {
+        #[cfg(target_os = "macos")]
+        let entrypoints = if crate::app_bundle::codex(target) {
+            crate::app_bundle::entries(&launch, &evidence)
+        } else {
+            None
+        };
+        #[cfg(not(target_os = "macos"))]
+        let entrypoints: Option<crate::CodexEntrypoints> = None;
+        if let Some(first) = equivalent(
+            &mut candidates,
+            &launch,
+            &evidence.desktop,
+            &entrypoints,
+            requires_pin,
+        ) {
             first.aliases.push(executable);
             continue;
         }
@@ -82,14 +96,13 @@ pub(crate) fn collect(
         #[cfg(target_os = "macos")]
         confirm()?;
         candidates.push(Candidate {
-            #[cfg(target_os = "macos")]
-            codex_entrypoints: if crate::app_bundle::codex(target) {
-                crate::app_bundle::entries(&launch, &evidence, &result)
-            } else {
-                None
-            },
-            #[cfg(not(target_os = "macos"))]
-            codex_entrypoints: None,
+            codex_entrypoints: entrypoints.map(|mut entry| {
+                entry.recommended &= matches!(
+                    result,
+                    CandidateProbe::NotRequested | CandidateProbe::Ok { .. }
+                );
+                entry
+            }),
             application_owner: evidence.owner,
             desktop: evidence.desktop,
             launch,
@@ -108,12 +121,17 @@ fn equivalent<'a>(
     candidates: &'a mut [Candidate],
     launch: &LaunchInfo,
     desktop: &Option<crate::DesktopEntry>,
+    entrypoints: &Option<crate::CodexEntrypoints>,
     requires_pin: bool,
 ) -> Option<&'a mut Candidate> {
+    fn paths(entry: &crate::CodexEntrypoints) -> (&Path, Option<&Path>) {
+        (&entry.native, entry.wrapper.as_deref())
+    }
     candidates.iter_mut().find(|c| {
         launch.problem.is_none()
             && c.launch.problem.is_none()
             && &c.desktop == desktop
+            && c.codex_entrypoints.as_ref().map(paths) == entrypoints.as_ref().map(paths)
             && c.launch.resolved == launch.resolved
             && c.launch.node == launch.node
             && c.launch.method == launch.method
@@ -133,7 +151,7 @@ fn codex_inventory(
 ) -> Result<Discovery, Error> {
     use crate::app_bundle::{self, Evidence, Snapshot};
     fn finish(row: &mut Candidate, evidence: Evidence) {
-        row.codex_entrypoints = app_bundle::entries(&row.launch, &evidence, &row.probe);
+        row.codex_entrypoints = app_bundle::entries(&row.launch, &evidence);
         row.application_owner = evidence.owner;
         row.desktop = evidence.desktop;
     }
@@ -194,9 +212,13 @@ fn codex_inventory(
             );
         }
         Snapshot::confirm(snapshot.as_ref(), &path, row.launch.resolved.as_deref())?;
-        if let Some(first) =
-            equivalent(&mut candidates, &row.launch, &row.desktop, row.requires_pin)
-        {
+        if let Some(first) = equivalent(
+            &mut candidates,
+            &row.launch,
+            &row.desktop,
+            &row.codex_entrypoints,
+            row.requires_pin,
+        ) {
             first.aliases.push(path);
         } else {
             candidates.push(row);

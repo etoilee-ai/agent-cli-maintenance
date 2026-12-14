@@ -197,7 +197,6 @@ mod mac {
     pub(crate) fn entries(
         launch: &crate::LaunchInfo,
         evidence: &Evidence,
-        probe: &crate::CandidateProbe,
     ) -> Option<crate::CodexEntrypoints> {
         let desktop = evidence.desktop.as_ref()?;
         let path = evidence.codex_layout.as_ref()?;
@@ -208,11 +207,7 @@ mod mac {
             wrapper: nested.then(|| root.join(SCRIPT)),
             recommended: kind == DesktopEntryKind::Native
                 && desktop.publisher == Some(DesktopPublisher::Openai)
-                && launch.problem.is_none()
-                && matches!(
-                    probe,
-                    crate::CandidateProbe::NotRequested | crate::CandidateProbe::Ok { .. }
-                ),
+                && launch.problem.is_none(),
         })
     }
 
