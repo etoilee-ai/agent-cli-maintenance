@@ -37,26 +37,36 @@ mod mac {
         target.cli == providers::CODEX.cli
     }
 
-    pub(crate) fn directories(host: &HostEnv, target: Target<'_>) -> Vec<PathBuf> {
+    pub(crate) fn directories(
+        host: &HostEnv,
+        target: Target<'_>,
+        check: &dyn Fn() -> Result<(), crate::Error>,
+    ) -> Result<Vec<PathBuf>, crate::Error> {
         if target.cli == providers::CLAUDE_CODE.cli {
-            return claude::directories(host);
+            return claude::directories(host, check);
         }
         let mut dirs = Vec::new();
         if codex(target) {
+            let mut nested = Vec::new();
             for root in [
                 host.home.join("Applications"),
                 PathBuf::from("/Applications"),
             ] {
                 for name in ["ChatGPT.app", "Codex.app"] {
-                    for layout in [PAYLOAD, SCRIPT, DIRECT] {
+                    let mut native = root.join(name).join(PAYLOAD);
+                    native.pop();
+                    nested.push(native);
+                    for layout in [SCRIPT, DIRECT] {
                         let mut directory = root.join(name).join(layout);
                         directory.pop();
                         dirs.push(directory);
                     }
                 }
             }
+            // Preserve first-working behavior across both existing search roots.
+            dirs.extend(nested);
         }
-        dirs
+        Ok(dirs)
     }
 
     // The wrapper and its payload are separate files. Bind both across login and probes.
@@ -167,7 +177,13 @@ mod mac {
         probe: &crate::CandidateProbe,
     ) -> Option<crate::CodexEntrypoints> {
         let desktop = desktop?;
-        let path = launch.resolved.as_ref().or(launch.executable.as_ref())?;
+        // A rejected link cannot supply another application's repair paths.
+        let original = launch.executable.as_ref()?;
+        let path = if desktop.publisher.is_none() && layout(original).is_some() {
+            original
+        } else {
+            launch.resolved.as_ref().unwrap_or(original)
+        };
         let (root, _, kind) = layout(path)?;
         let nested = path != &root.join(DIRECT);
         Some(crate::CodexEntrypoints {
@@ -327,10 +343,24 @@ pub(crate) struct Verifier {
 }
 
 #[cfg(target_os = "macos")]
-#[derive(Hash, Eq, PartialEq)]
+#[derive(Clone, Hash, Eq, PartialEq)]
 struct Snapshot {
     launcher: crate::identity::FileIdentity,
     inner: Option<crate::identity::FileIdentity>,
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) struct InventoryRow(Snapshot, Evidence);
+
+#[cfg(target_os = "macos")]
+impl InventoryRow {
+    pub fn current(self, host: &HostEnv, path: &Path) -> Option<Evidence> {
+        let wrapper = &self.0.launcher.0;
+        (Snapshot::read(wrapper).as_ref() == Some(&self.0)
+            && !blocked_link(host, wrapper)
+            && !blocked_link(host, path))
+        .then_some(self.1)
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -399,6 +429,47 @@ impl Verifier {
             return mac::rejected(path);
         }
         result
+    }
+
+    // A wrapper verification already covers its exact native payload. Produce
+    // both rows from that one snapshot in a read-only inventory. Never reuse
+    // the seal across probes, selections, plans or separate discovery calls.
+    pub fn inventory_pair(
+        &mut self,
+        host: &HostEnv,
+        target: Target<'_>,
+        wrapper: &Path,
+        native: &Path,
+    ) -> Option<(InventoryRow, InventoryRow)> {
+        if !mac::codex(target) || payload(wrapper).as_deref() != Some(native) {
+            return None;
+        }
+        let snapshot = Snapshot::read(wrapper)?;
+        if snapshot.launcher.0 != wrapper
+            || snapshot.inner.as_ref()?.0 != native
+            || blocked_link(host, native)
+        {
+            return None;
+        }
+        let script = self.evaluate(host, target, wrapper, &snapshot);
+        let owner = script.owner.clone()?;
+        let mut entry = script.desktop.clone()?;
+        if entry.kind != crate::DesktopEntryKind::Wrapper
+            || script.rejected()
+            || blocked_link(host, native)
+            || Snapshot::read(wrapper).as_ref() != Some(&snapshot)
+        {
+            return None;
+        }
+        entry.kind = crate::DesktopEntryKind::Native;
+        let binary = Evidence {
+            owner: Some(owner),
+            desktop: Some(entry),
+        };
+        Some((
+            InventoryRow(snapshot.clone(), script),
+            InventoryRow(snapshot, binary),
+        ))
     }
 
     pub fn verify_selected(

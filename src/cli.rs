@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::HostEnv;
 
 mod candidates;
+pub(crate) use candidates::checked_paths;
 pub use candidates::{CandidatePath, candidate_paths};
 
 /// An agent's own command-line program, as its adapter describes it.

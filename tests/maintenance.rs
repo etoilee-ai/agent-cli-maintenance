@@ -1129,6 +1129,14 @@ fn app_candidates_are_inventory_only_and_bundle_aliases_never_offer_updates() {
     assert_eq!(candidate(&pnpm)["sources"][0], "pnpm");
     executable(&payload, "codex-cli 1.2.3", "exit 1");
     let second = discover();
+    let rows = second["candidates"].as_array().unwrap();
+    let index = |path: &Path| {
+        rows.iter()
+            .position(|c| c["launch"]["executable"] == path.to_str().unwrap())
+            .unwrap()
+    };
+    assert!(index(&wrapper) < index(&payload));
+    assert!(index(&direct) < index(&payload));
     let inner = second["candidates"]
         .as_array()
         .unwrap()
@@ -1169,6 +1177,24 @@ fn app_candidates_are_inventory_only_and_bundle_aliases_never_offer_updates() {
         )
     };
     assert_eq!(changed()["launcher_change"]["reason"], "mismatch");
+    fs::remove_file(&wrapper).unwrap();
+    symlink(&direct, &wrapper).unwrap();
+    let rejected = discover();
+    let script = rejected["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["launch"]["executable"] == wrapper.to_str().unwrap())
+        .unwrap();
+    assert_eq!(script["desktop"]["kind"], "wrapper");
+    assert_eq!(
+        script["codex_entrypoints"]["native"],
+        payload.to_str().unwrap()
+    );
+    assert_eq!(
+        script["codex_entrypoints"]["wrapper"],
+        wrapper.to_str().unwrap()
+    );
     fs::remove_file(&direct).unwrap();
     assert_eq!(changed()["launcher_change"]["reason"], "missing");
 }

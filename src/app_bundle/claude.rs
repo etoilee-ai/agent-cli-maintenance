@@ -24,20 +24,25 @@ const DOWNLOADS: &str = "claude-code";
 const CLI: &str = "claude.app/Contents/MacOS/claude";
 const ID: &str = "com.anthropic.claude-code";
 
-fn children(parent: &Path) -> Vec<PathBuf> {
-    if parent.is_symlink() {
-        return vec![];
-    }
-    fs::read_dir(parent)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| {
-            !e.file_name().as_encoded_bytes().starts_with(b".")
+type Check<'a> = &'a dyn Fn() -> Result<(), crate::Error>;
+
+fn children(parent: &Path, check: Check<'_>) -> Result<Vec<PathBuf>, crate::Error> {
+    check()?;
+    let mut result = vec![];
+    if !parent.is_symlink()
+        && let Ok(entries) = fs::read_dir(parent)
+    {
+        for entry in entries {
+            check()?;
+            if let Ok(e) = entry
+                && !e.file_name().as_encoded_bytes().starts_with(b".")
                 && e.file_type().is_ok_and(|t| t.is_dir())
-        })
-        .map(|e| e.path())
-        .collect()
+            {
+                result.push(e.path());
+            }
+        }
+    }
+    Ok(result)
 }
 
 // CF handles binary and XML plists. Check dynamic types before accessing any strings.
@@ -102,51 +107,59 @@ fn metadata(root: &Path, cli: &Path) -> Option<ClaudeDesktop> {
     })
 }
 
-pub(super) fn directories(host: &HostEnv) -> Vec<PathBuf> {
+pub(super) fn directories(host: &HostEnv, check: Check<'_>) -> Result<Vec<PathBuf>, crate::Error> {
     let Ok(home) = host.home.canonicalize() else {
-        return vec![];
+        return Ok(vec![]);
     };
     let root = home.join(ROOT);
     if root.canonicalize().ok().as_ref() != Some(&root) {
-        return vec![];
+        return Ok(vec![]);
     }
     let mut result = vec![];
-    for group in [
-        children(&root.join(FIXED)),
-        children(&root.join(DOWNLOADS))
-            .iter()
-            .flat_map(|version| children(version))
-            .collect(),
-    ] {
-        let mut entries: Vec<_> = group
-            .into_iter()
-            .filter_map(|slot| {
-                let cli = slot.join(CLI);
-                let info = metadata(&root, &cli)?;
-                Some((info.declared_version, cli.parent()?.to_owned()))
-            })
-            .collect();
+    for group in [FIXED, DOWNLOADS] {
+        let mut slots = children(&root.join(group), check)?;
+        if group == DOWNLOADS {
+            let versions = std::mem::take(&mut slots);
+            for version in versions {
+                slots.extend(children(&version, check)?);
+            }
+        }
+        let mut entries = vec![];
+        for slot in slots {
+            check()?;
+            let cli = slot.join(CLI);
+            if let Some(info) = metadata(&root, &cli)
+                && let Some(parent) = cli.parent()
+            {
+                entries.push((info.declared_version, parent.to_owned()));
+            }
+        }
+        check()?;
         entries.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         result.extend(entries.into_iter().map(|(_, path)| path));
     }
-    result
+    check()?;
+    Ok(result)
 }
 
 // Check both spellings before grouping aliases. A case-insensitive volume can expose
 // the same directory under multiple spellings. Compare filesystem identity there.
 pub(super) fn managed(host: &HostEnv, path: &Path) -> bool {
-    under(path, &host.home.join(ROOT))
+    let root = host.home.join(ROOT);
+    [FIXED, DOWNLOADS]
+        .iter()
+        .any(|tree| under(path, &root.join(tree)))
 }
 
 fn under(path: &Path, root: &Path) -> bool {
     if path.starts_with(root) {
         return true;
     }
-    let Ok(base) = root.metadata() else {
+    let Ok(base) = root.symlink_metadata() else {
         return false;
     };
-    path.ancestors().skip(1).any(|p| {
-        p.metadata()
+    path.ancestors().any(|p| {
+        p.symlink_metadata()
             .is_ok_and(|m| (m.dev(), m.ino()) == (base.dev(), base.ino()))
     })
 }
@@ -168,9 +181,7 @@ fn evaluate(
     real: &Path,
     verify: impl FnOnce(&Path, &'static str, &'static str) -> bool,
 ) -> Evidence {
-    let original = host.home.join(ROOT);
-    let managed = under(path, &original);
-    if !managed && !under(real, &original) {
+    if !managed(host, path) && !managed(host, real) {
         return Evidence::default();
     }
     let read_info = || {
@@ -242,7 +253,7 @@ mod tests {
         fixture(&root, "sessions/unrelated", "2.9.0", ID);
         symlink(root.join("sessions"), root.join("claude-code/link")).unwrap();
         assert_eq!(
-            directories(&host),
+            directories(&host, &|| Ok(())).unwrap(),
             [&b, &a, &e, &d, &c].map(|p| p.parent().unwrap())
         );
         let result = evaluate(&host, &a, &a, |path, team, identifier| {
@@ -261,7 +272,45 @@ mod tests {
         );
         assert!(result.owner.is_none());
         fs::remove_dir_all(root.join(FIXED)).unwrap();
-        assert_eq!(directories(&host)[0], e.parent().unwrap());
+        assert_eq!(
+            directories(&host, &|| Ok(())).unwrap()[0],
+            e.parent().unwrap()
+        );
+    }
+
+    #[test]
+    fn check_between_slots_and_leave_unrelated_tools_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = HostEnv {
+            home: dir.path().canonicalize().unwrap(),
+            ..Default::default()
+        };
+        let root = host.home.join(ROOT);
+        let tools = root.join("tools");
+        fs::create_dir_all(&tools).unwrap();
+        let standalone = tools.join("claude");
+        fs::write(&standalone, b"ordinary").unwrap();
+        let alias = tools.join("alias");
+        symlink(&standalone, &alias).unwrap();
+        assert!(!super::super::blocked_link(&host, &alias));
+        assert!(
+            evaluate(&host, &alias, &standalone, |_, _, _| unreachable!())
+                .desktop
+                .is_none()
+        );
+        fixture(&root, "claude-code-fixed/a", "2.1.1", ID);
+        fixture(&root, "claude-code-fixed/b", "2.1.2", ID);
+        let calls = std::cell::Cell::new(0);
+        let result = directories(&host, &|| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 5 {
+                Err(crate::Error::Busy)
+            } else {
+                Ok(())
+            }
+        });
+        assert!(matches!(result, Err(crate::Error::Busy)));
+        assert_eq!(calls.get(), 5);
     }
 
     #[test]
@@ -278,7 +327,7 @@ mod tests {
         symlink(&standalone, &cli).unwrap();
         let alias = host.home.join("via-slot");
         symlink(&cli, &alias).unwrap();
-        assert!(directories(&host).is_empty());
+        assert!(directories(&host, &|| Ok(())).unwrap().is_empty());
         assert!(super::super::blocked_link(&host, &alias));
         assert!(!super::super::blocked_link(&host, &standalone));
     }
