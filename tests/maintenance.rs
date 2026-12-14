@@ -891,6 +891,11 @@ fn bound_update_does_not_probe_a_fallback_after_losing_the_launcher() {
     assert!(!home.join("switched").exists());
 }
 
+fn discovery_script(path: &Path, body: &str) {
+    fs::write(path, body).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 #[test]
 fn discovery_keeps_broken_entries_and_probes_once_per_runtime() {
     use agent_cli_maintenance::{
@@ -900,43 +905,35 @@ fn discovery_keeps_broken_entries_and_probes_once_per_runtime() {
     let home = temp.path();
     let mut target = providers::CODEX;
     target.cli.program = "fixture-discover-codex";
-    let bins: Vec<_> = ["dead", "broken", "one", "alias", "other", "slow"]
-        .map(|name| home.join(name))
-        .into();
+    let bins = ["dead", "broken", "one", "alias", "other"].map(|name| home.join(name));
     for bin in &bins {
         fs::create_dir_all(bin).unwrap();
     }
     let cmd = |i: usize| bins[i].join(target.cli.program);
-    let script = |path: &Path, body: &str| {
-        fs::write(path, body).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-    };
-    script(&cmd(0), "#!/bin/sh\necho private-marker >&2\nexit 7\n");
+    discovery_script(&cmd(0), "#!/bin/sh\necho private-marker >&2\nexit 7\n");
     symlink(home.join("missing"), cmd(1)).unwrap();
     let entry = home.join("script");
-    script(&entry, "#!/usr/bin/env node\n");
+    discovery_script(&entry, "#!/usr/bin/env node\n");
     for i in 2..=4 {
         symlink(&entry, cmd(i)).unwrap();
     }
     for (name, version) in [("one", "1.2.3"), ("other", "2.0.0")] {
-        script(
+        discovery_script(
             &home.join(name).join("node"),
             &format!(
                 "#!/bin/sh\n[ \"$2\" = --version ] || exit 9\necho run >> \"$HOME/probes\"\necho 'codex-cli {version}'\n"
             ),
         );
     }
-    script(&cmd(5), "#!/bin/sh\nexec /bin/sleep 30\n");
     let host = HostEnv {
         home: home.into(),
         vars: [("PATH".into(), std::env::join_paths(&bins).unwrap())].into(),
     };
     let client = MaintenanceClient::new(host);
-    let mut opts = OperationOptions::default();
-    opts.timeouts.probe = std::time::Duration::from_millis(400);
+    let opts = OperationOptions::default();
     let listed = client.discover(target, &opts, false).unwrap().candidates;
     assert!(!home.join("probes").exists());
-    assert_eq!(listed.len(), 5);
+    assert_eq!(listed.len(), 4);
     assert!(matches!(listed[0].probe, CandidateProbe::NotRequested));
     assert_eq!(
         listed[1].launch.problem,
@@ -948,6 +945,7 @@ fn discovery_keeps_broken_entries_and_probes_once_per_runtime() {
             .unwrap()
             .contains("private-marker")
     );
+    assert_eq!(probed.len(), 4, "{probed:?}");
     assert!(matches!(
         probed[0].probe,
         CandidateProbe::Failed {
@@ -955,19 +953,112 @@ fn discovery_keeps_broken_entries_and_probes_once_per_runtime() {
         }
     ));
     assert!(matches!(probed[1].probe, CandidateProbe::Unavailable));
+    assert!(
+        matches!(&probed[2].probe, CandidateProbe::Ok { version } if version.to_string() == "1.2.3"),
+        "{:?}",
+        probed[2].probe
+    );
     assert_eq!(probed[2].aliases, vec![cmd(3)]);
-    assert!(matches!(&probed[2].probe,CandidateProbe::Ok{version} if version.to_string()=="1.2.3"));
-    assert!(matches!(&probed[3].probe,CandidateProbe::Ok{version} if version.to_string()=="2.0.0"));
-    assert!(matches!(
-        probed[4].probe,
-        CandidateProbe::Failed {
-            error: agent_cli_maintenance::CliProbeError::VersionTimeout { .. }
-        }
-    ));
+    assert!(
+        matches!(&probed[3].probe, CandidateProbe::Ok { version } if version.to_string() == "2.0.0"),
+        "{:?}",
+        probed[3].probe
+    );
     assert_eq!(
         fs::read_to_string(home.join("probes")).unwrap(),
         "run\nrun\n"
     );
+}
+
+#[test]
+fn discovery_probes_an_alias_after_the_first_launcher_fails() {
+    use agent_cli_maintenance::{
+        CandidateProbe, CliProbeError, HostEnv, MaintenanceClient, OperationOptions, providers,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let mut target = providers::CODEX;
+    target.cli.program = "fixture-alias-codex";
+    let bins = ["first", "fallback", "alias"].map(|name| home.join(name));
+    let entry = home.join("script");
+    discovery_script(&entry, "#!/usr/bin/env node\n");
+    for bin in &bins {
+        fs::create_dir(bin).unwrap();
+        symlink(&entry, bin.join(target.cli.program)).unwrap();
+    }
+    // All launchers share one runtime. Only the first launcher fails.
+    discovery_script(
+        &home.join("node"),
+        r#"#!/bin/sh
+printf '%s\n' "$1" >> "$HOME/probes"
+[ "$2" = --version ] || exit 9
+case "$1" in "$HOME"/first/*) exit 7 ;; esac
+echo 'codex-cli 1.2.3'
+"#,
+    );
+    let host = HostEnv {
+        home: home.into(),
+        vars: [("PATH".into(), std::env::join_paths(&bins).unwrap())].into(),
+    };
+    let client = MaintenanceClient::new(host);
+    let opts = OperationOptions::default();
+    let probed = client.discover(target, &opts, true).unwrap().candidates;
+    let [failed, fallback] = probed.as_slice() else {
+        panic!("expected a failed launcher and a working fallback: {probed:?}");
+    };
+    let first_path = bins[0].join(target.cli.program);
+    let fallback_path = bins[1].join(target.cli.program);
+    assert_eq!(
+        fs::read_to_string(home.join("probes")).unwrap(),
+        format!("{}\n{}\n", first_path.display(), fallback_path.display())
+    );
+    assert_eq!(failed.launch.executable, Some(first_path));
+    assert!(matches!(
+        failed.probe,
+        CandidateProbe::Failed {
+            error: CliProbeError::VersionExited { .. }
+        }
+    ));
+    assert!(failed.aliases.is_empty());
+    assert_eq!(fallback.launch.executable, Some(fallback_path));
+    assert_eq!(fallback.launch.resolved, failed.launch.resolved);
+    assert_eq!(fallback.launch.node, failed.launch.node);
+    assert!(
+        matches!(&fallback.probe, CandidateProbe::Ok { version } if version.to_string() == "1.2.3")
+    );
+    assert_eq!(fallback.aliases, vec![bins[2].join(target.cli.program)]);
+}
+
+#[test]
+fn discovery_reports_a_blocked_version_as_a_candidate_timeout() {
+    use agent_cli_maintenance::{
+        CandidateProbe, CliProbeError, HostEnv, MaintenanceClient, OperationOptions, providers,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let launcher = home.join("fixture-blocked-codex");
+    // Exit after the configured deadline but before the default probe timeout.
+    discovery_script(
+        &launcher,
+        "#!/bin/sh\necho 'codex-cli 1.2.3'\nexec /bin/sleep 1\n",
+    );
+    let target = providers::CODEX;
+    let host = HostEnv {
+        home: home.into(),
+        vars: [(target.cli.override_variable.into(), launcher.clone().into())].into(),
+    };
+    let client = MaintenanceClient::new(host);
+    let mut opts = OperationOptions::default();
+    opts.timeouts.probe = std::time::Duration::from_millis(400);
+    let probed = client.discover(target, &opts, true).unwrap().candidates;
+    assert_eq!(probed.len(), 1);
+    assert_eq!(probed[0].launch.executable.as_ref(), Some(&launcher));
+    assert!(matches!(
+        probed[0].probe,
+        CandidateProbe::Failed {
+            error: CliProbeError::VersionTimeout { .. }
+        }
+    ));
 }
 
 #[test]
