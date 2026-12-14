@@ -30,10 +30,35 @@ pub(crate) fn collect(
     }
     let mut verifier = crate::app_bundle::Verifier::default();
     let mut candidates: Vec<Candidate> = Vec::new();
-    for path in cli::checked_paths(host, target, &|| control.check())? {
+    let paths = cli::checked_paths(host, target, &|| control.check())?;
+    #[cfg(target_os = "macos")]
+    let mut pairs = std::collections::HashMap::new();
+    #[cfg(target_os = "macos")]
+    if !probe && target.cli == crate::providers::CODEX.cli {
+        let present: std::collections::HashSet<_> = paths.iter().map(|p| &p.executable).collect();
+        for candidate in &paths {
+            control.check()?;
+            let wrapper = &candidate.executable;
+            if let Some(native) = crate::app_bundle::payload(wrapper)
+                && present.contains(&native)
+                && let Some((script, binary)) =
+                    verifier.inventory_pair(host, target, wrapper, &native)
+            {
+                pairs.insert(wrapper.clone(), script);
+                pairs.insert(native, binary);
+            }
+        }
+    }
+    for path in paths {
         control.check()?;
         let (context, launch, requires_pin) = candidate_context(host, target, &path)?;
         let executable = path.executable;
+        #[cfg(target_os = "macos")]
+        let evidence = pairs
+            .remove(&executable)
+            .and_then(|row| row.current(host, &executable))
+            .unwrap_or_else(|| verifier.evidence(host, target, &executable));
+        #[cfg(not(target_os = "macos"))]
         let evidence = verifier.evidence(host, target, &executable);
         if launch.problem.is_none()
             && let Some(first) = candidates.iter_mut().find(|c| {
