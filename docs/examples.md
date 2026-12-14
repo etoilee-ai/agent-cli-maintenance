@@ -121,3 +121,57 @@ and guarded operations. The macOS `desktopDiscoveryComparison` test compares bot
 on the same disposable fixtures. Its timings include different work. The SDK also
 checks its helper, scans other roots and verifies publishers. The benchmark has no
 pass/fail timing budget. The real app check reports the combined time for native signature verification and the outer application seal.
+
+### Selecting Claude Desktop
+
+Run inventory asynchronously, restore the user's exact path, then verify the
+selected candidate in the background. Avoid waiting for a signature scan on a
+latency-sensitive interaction. A large signed CLI can take hundreds of milliseconds
+to verify, and each additional bundled program needs its own validation.
+
+```swift
+import AgentCLIDiscovery
+
+func selectedClaude(savedPath: String) async throws -> DesktopDiscovery.Verified? {
+    let slots = try await DesktopDiscovery().discover(.claudeCode)
+    guard let selected = slots.first(where: { $0.executable.path == savedPath }),
+          let evidence = try await DesktopDiscovery.verifyNative(selected),
+          evidence.managedBy == .claude, evidence.isCurrent else { return nil }
+    return evidence
+}
+```
+
+Ask the user to choose again if a selection disappears. Keep paths separate even
+when versions and file contents match. At use time check the selection again and
+discard stale evidence. `isCurrent` only compares the executable and its main plist.
+Repeat full verification when current bundle integrity matters. The host owns
+safe process launch and any evidence lifetime. A declared version is metadata.
+
+With the full Swift SDK, a verified maintenance channel can guide the UI even
+if the legacy plan reason is `unknownInstallation`. For example, given an
+`UpdatePlan` named `plan`, use the following condition for Claude Desktop.
+
+```swift
+let managedByClaude = plan.desktop?.claudeDesktop?.publisher == .anthropic
+    && plan.desktop?.maintenance == .parentApplication
+```
+
+### Optional local Claude benchmark
+
+On a Mac with signed Claude Desktop slots, explicitly opt in from a checkout.
+
+```sh
+CLAUDE_DESKTOP_BENCHMARK_HOME="$HOME" swift test -c release --filter localClaudeDesktopBenchmark
+```
+
+To include the matching helper, also set `CLAUDE_DESKTOP_BENCHMARK_TOOL` to its
+trusted absolute path. This enables ordinary discovery including the static npm
+prefix lookup and fallback roots, with a minimal PATH. The helper group includes
+Swift transport and JSON decoding. The SDK group also performs normal preflight.
+Neither requests probes, login or updates. The default benchmark only uses Swift
+inventory and native verification. Ordinary CI needs no personal installation.
+
+Each group prints microseconds for its first timed call and nearest-rank p50,
+p95, minimum and maximum over 20 serial warm calls. Inventory runs once before
+timing to identify the sample. First-call results can include OS cache effects.
+Compare equivalent work on the same machine. There is no performance threshold.

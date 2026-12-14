@@ -56,7 +56,7 @@ On first use, check for `discover` in `capabilities.operations`. Run `discover c
 The search covers supplied directories and PATH, normal fallback locations, pnpm and npm prefixes (including a bounded static user `.npmrc` prefix), and the provider's standalone launcher. See [candidate paths](rust.md#candidate-paths). An explicit override is exclusive even if invalid. An empty array means no candidates were found. A nonempty array can consist entirely of broken installations.
 
 - `launch` uses the same fields as `resolve`. Check `launch.problem` before using it.
-- `sources` explains where the launcher was found. Supplied search directories are part of `path`. Only a fresh plan can establish automatic update eligibility.
+- `sources` explains where the launcher was found. The `path` source includes the environment PATH, supplied search directories and automatically added desktop search roots. It does not prove membership in the user's PATH, publisher identity or ownership. Only a fresh plan can establish automatic update eligibility.
 - `aliases` lists other launchers grouped by resolved file, Node path, update method and pin requirement. Only the primary path's probe is reported. A failed probe does not suppress an alternative alias.
 - `probe.status` is `not_requested`, `unavailable` (see the launch problem), `ok` with `version`, or `failed` with a typed `error`. Version probes run sequentially. One per-copy timeout permits the next probe after cleanup. Cancellation, unconfirmed cleanup, a changed target or a total timeout stop the operation.
 - `requires_pin` is true for an existing explicit override or a Windows command script or nested native npm entry shadowed by a top-level executable. Keep the override for a pinned copy. Selecting a shadowed launcher requires an explicit manual pin. Never treat a missing native npm entry's leftover shim as a usable candidate.
@@ -90,7 +90,9 @@ layout (`native` or `wrapper`). A non-null `publisher` requires offline Develope
 of the actual CLI, including the team and executable identifier. For the ChatGPT shell entry
 the outer resource seal must also validate. A signed native CLI can remain usable when
 the outer seal is damaged, in which case publisher evidence alone confers no update rights.
-A null publisher on a recognized entry means verification failed. Discovery can list it
+For OpenAI entries, a null `desktop.publisher` means the publisher could not be verified.
+For Claude, always read the [nested publisher](#claude-desktop-on-macos) instead.
+When publisher verification fails, discovery can list the entry
 but returns `unavailable` for a requested probe. Execution through selection, including
 login and status, rejects it. A missing `desktop` field gives no trust assurance.
 Verification failures retain the `verify` stage. Only direct Codex programs can reuse a successful
@@ -313,6 +315,15 @@ path. Existing search roots keep their priority. A saved launcher still selects 
 separate from the version returned by an optional probe. Only trust the managed copy when
 `desktop.claude_desktop.publisher` is `anthropic` and `desktop.maintenance` is `parent_application`.
 The older protocol 2 field `desktop.publisher` stays null for Claude so existing clients can decode the response.
+
+For update presentation, prefer this verified maintenance channel over the legacy
+`plan.reason` or `check.manual_reason`. A managed copy can report `unknown_installation`
+because it has no independent updater. A pinned path can report `custom_path`.
+Both remain manual with empty commands, no program and no target key.
+An independent Claude installation can share the same signing identity without
+sharing that maintenance channel. Even byte-identical fixed and downloaded copies
+remain separate selections. Retain each launcher's own search directory and path.
+
 Direct the user to Claude Desktop for updates. The download can outlive the desktop app,
 so the tool never invents a parent bundle path or reports the inner CLI as the parent.
 An invalid signature, mismatched identifier or escaping link cannot authorize a probe.
