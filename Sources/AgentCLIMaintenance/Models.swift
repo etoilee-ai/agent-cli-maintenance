@@ -99,6 +99,7 @@ public struct Check: Decodable, Sendable {
 public struct ClaudeDesktop: Decodable, Sendable {
     public let declaredVersion: SemVer
     public let layout: ClaudeLayout
+    public let publisher: ClaudePublisher?
 }
 
 public struct ClaudeLayout: RawRepresentable, Decodable, Hashable, Sendable {
@@ -106,6 +107,12 @@ public struct ClaudeLayout: RawRepresentable, Decodable, Hashable, Sendable {
     public init(rawValue: String) { self.rawValue = rawValue }
     public static let fixed = Self(rawValue: "fixed")
     public static let download = Self(rawValue: "download")
+}
+
+public struct ClaudePublisher: RawRepresentable, Decodable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let anthropic = Self(rawValue: "anthropic")
 }
 
 public struct CliAuthentication: RawRepresentable, Decodable, Hashable, Sendable {
@@ -212,7 +219,6 @@ public struct DesktopPublisher: RawRepresentable, Decodable, Hashable, Sendable 
     public let rawValue: String
     public init(rawValue: String) { self.rawValue = rawValue }
     public static let openai = Self(rawValue: "openai")
-    public static let anthropic = Self(rawValue: "anthropic")
 }
 
 public struct Discovery: Decodable, Sendable {

@@ -10,14 +10,27 @@ pub(crate) struct Evidence {
 
 impl Evidence {
     pub fn rejected(&self) -> bool {
-        self.desktop
-            .as_ref()
-            .is_some_and(|entry| entry.publisher.is_none())
+        self.desktop.as_ref().is_some_and(|entry| {
+            entry.publisher.is_none()
+                && entry
+                    .claude_desktop
+                    .as_ref()
+                    .is_none_or(|slot| slot.publisher.is_none())
+        })
     }
 }
 
 #[cfg(target_os = "macos")]
 mod claude;
+
+#[cfg(target_os = "macos")]
+pub(crate) use claude::managed;
+
+#[cfg(target_os = "macos")]
+pub(crate) fn supports_claude(target: Target<'_>) -> bool {
+    let provider = crate::providers::CLAUDE_CODE;
+    target.cli.program == provider.cli.program || target.name == provider.name
+}
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -41,7 +54,7 @@ mod mac {
         target: Target<'_>,
         check: &dyn Fn() -> Result<(), crate::Error>,
     ) -> Result<Vec<PathBuf>, crate::Error> {
-        if target.cli == providers::CLAUDE_CODE.cli {
+        if supports_claude(target) {
             return claude::directories(host, check);
         }
         let mut dirs = Vec::new();
@@ -388,7 +401,7 @@ impl Verifier {
         identity: &crate::identity::FileIdentity,
         payloads: &[(std::path::PathBuf, Option<crate::identity::FileIdentity>)],
     ) -> Result<Evidence, crate::Error> {
-        if !mac::codex(target) && target.cli != crate::providers::CLAUDE_CODE.cli {
+        if !mac::codex(target) && !supports_claude(target) {
             return Ok(Evidence::default());
         }
         let inner = payload(&identity.0)
@@ -414,7 +427,7 @@ impl Verifier {
 impl Verifier {
     pub fn evidence(&mut self, host: &HostEnv, target: Target<'_>, path: &Path) -> Evidence {
         #[cfg(target_os = "macos")]
-        if mac::codex(target) || target.cli == crate::providers::CLAUDE_CODE.cli {
+        if mac::codex(target) || supports_claude(target) {
             if let Some(snapshot) = Snapshot::read(path) {
                 return self.evaluate(host, target, path, &snapshot);
             }

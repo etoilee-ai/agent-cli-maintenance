@@ -298,7 +298,8 @@ path. Existing search roots keep their priority. A saved launcher still selects 
 
 `desktop.claude_desktop.layout` is `fixed` or `download`. Its `declared_version` is metadata,
 separate from the version returned by an optional probe. Only trust the managed copy when
-`desktop.publisher` is `anthropic` and `desktop.maintenance` is `parent_application`.
+`desktop.claude_desktop.publisher` is `anthropic` and `desktop.maintenance` is `parent_application`.
+The older protocol 2 field `desktop.publisher` stays null for Claude so existing clients can decode the response.
 Direct the user to Claude Desktop for updates. The download can outlive the desktop app,
 so the tool never invents a parent bundle path or reports the inner CLI as the parent.
 An invalid signature, mismatched identifier or escaping link cannot authorize a probe.

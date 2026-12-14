@@ -67,9 +67,12 @@ export type Check = {
 export type ClaudeDesktop = {
   "declared_version": SemVer;
   "layout": ClaudeLayout;
+  "publisher": (ClaudePublisher | null);
 };
 
 export type ClaudeLayout = "fixed" | "download";
+
+export type ClaudePublisher = "anthropic";
 
 export type CliAuthentication = "authenticated" | "required" | "unknown";
 
@@ -145,7 +148,7 @@ export type DesktopEntry = {
 
 export type DesktopEntryKind = "native" | "wrapper";
 
-export type DesktopPublisher = "openai" | "anthropic";
+export type DesktopPublisher = "openai";
 
 export type Discovery = {
   "candidates": Array<Candidate>;
