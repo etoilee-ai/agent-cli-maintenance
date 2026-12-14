@@ -89,15 +89,17 @@ mod mac {
     // paired payload must still invalidate login keys and selection snapshots.
     // Only recognized wrappers require a payload for launch resolution.
     pub(crate) fn bound_payload(path: &Path) -> Option<PathBuf> {
-        if let Some(required) = payload(path) {
-            return Some(required);
-        }
-        if !path.ends_with("Contents/Resources/codex-cli/bin/codex") {
+        let inner = payload_location(path)?;
+        (payload(path).is_some() || inner.is_file()).then_some(inner)
+    }
+
+    // Checking a captured selection must also find a payload that has disappeared.
+    pub(super) fn payload_location(path: &Path) -> Option<PathBuf> {
+        if !path.ends_with(SCRIPT) {
             return None;
         }
         let root = path.ancestors().nth(5)?;
-        let inner = root.join(PAYLOAD);
-        (root.extension()? == "app" && inner.is_file()).then_some(inner)
+        (root.extension()? == "app").then(|| root.join(PAYLOAD))
     }
 
     pub(crate) fn inside(path: &Path) -> bool {
@@ -520,15 +522,15 @@ impl Verifier {
         identity: &crate::identity::FileIdentity,
         payloads: &[(std::path::PathBuf, Option<crate::identity::FileIdentity>)],
     ) -> Result<Evidence, crate::Error> {
-        let inner = bound_payload(&identity.0)
-            .map(|expected| {
-                payloads
-                    .iter()
-                    .find(|(path, _)| *path == expected)
-                    .and_then(|(_, file)| file.clone())
-                    .ok_or(crate::Error::TargetChanged)
-            })
-            .transpose()?;
+        let inner = mac::payload_location(&identity.0).and_then(|expected| {
+            payloads
+                .iter()
+                .find(|(path, _)| *path == expected)
+                .and_then(|(_, file)| file.clone())
+        });
+        if inner.is_none() && payload(&identity.0).is_some() {
+            return Err(crate::Error::TargetChanged);
+        }
         let captured = Snapshot::read(path).ok_or(crate::Error::TargetChanged)?;
         if captured.launcher != *identity || captured.inner != inner {
             return Err(crate::Error::TargetChanged);
@@ -608,6 +610,16 @@ mod tests {
         fs::write(&inner, b"replaced").unwrap();
         assert!(paired.recheck(&host, target).is_err());
         assert_ne!(select().login_binding(&host, target).unwrap().0, key);
+        let launcher = crate::identity::file_identity(&script).unwrap();
+        let bound = [(
+            inner.clone(),
+            Some(crate::identity::file_identity(&inner).unwrap()),
+        )];
+        let verify = || Verifier::default().verify_selected(&host, &script, &launcher, &bound);
+        assert!(verify().is_ok());
+        fs::remove_file(&inner).unwrap();
+        assert!(matches!(verify(), Err(crate::Error::TargetChanged)));
+        assert!(alone.recheck(&host, target).is_ok());
     }
 
     #[test]
