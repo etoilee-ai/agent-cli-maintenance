@@ -61,6 +61,7 @@ extension DesktopDiscovery {
         public let managedBy: Application?
         let identity: FileIdentity
         let metadata: Metadata?
+        /// Snapshot of the native file and its main plist only. Never a current seal assertion.
         public var isCurrent: Bool { FileIdentity(executable) == identity && metadata?.isCurrent != false }
     }
 
@@ -87,27 +88,29 @@ extension DesktopDiscovery {
         let pinned = URL(fileURLWithPath: "/dev/fd/\(fd)", isDirectory: false)
         #endif
         let claude = candidate.application == .claude
-        let metadata = claude ? Metadata(candidate.bundle) : nil
-        if claude && metadata == nil { return nil }
+        let bundled = claude || candidate.wrapper != nil
+        let nativeBundle = path.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let metadata = bundled ? Metadata(nativeBundle) : nil
+        if bundled && metadata == nil { return nil }
         #if canImport(Darwin)
-        // A standalone CLI in a downloaded .app can seal an external plist.
-        // Bind the read and any reuse to that same file independently of the executable.
+        // Main executables in both CLI bundles can seal external plists.
         let plistGuard = metadata.flatMap { PathGuard($0.url, expected: $0.identity, executable: false) }
-        if claude && plistGuard == nil { return nil }
+        if bundled && plistGuard == nil { return nil }
         #endif
         let team = claude ? "Q6L2SF6YDW" : "2DC432GLL2"
         let identifier = claude ? "com.anthropic.claude-code" : "codex"
         let developer = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists"
             + " and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
             + " and certificate leaf[subject.OU] = \"\(team)\""
-        // Reuse is explicit, scoped to a previously returned snapshot. Never reuse an outer seal.
-        let unchanged = previous?.executable == path && previous?.identity == before
+        // A nested bundle can seal resources beyond its plist. Reuse only for a
+        // standalone Mach-O, never a CLI bundle signature or outer application seal.
+        let unchanged = !bundled && previous?.executable == path && previous?.identity == before
             && previous?.metadata == metadata
             && previous?.teamIdentifier == team && previous?.signingIdentifier == identifier
         guard unchanged || signed(pinned, developer + " and identifier \"\(identifier)\"") else { return nil }
         let owner: Application?
         if claude {
-            guard version(candidate.bundle) == candidate.declaredVersion, metadata?.isCurrent == true else { return nil }
+            guard version(candidate.bundle) == candidate.declaredVersion else { return nil }
             owner = .claude
         } else {
             let seal = developer + " and identifier \"com.openai.codex\""
@@ -115,7 +118,7 @@ extension DesktopDiscovery {
                 + " and info[CFBundleName] = \"\(candidate.application.rawValue)\""
             owner = signed(candidate.bundle, seal) ? candidate.application : nil
         }
-        guard FileIdentity(descriptor: fd) == before, FileIdentity(path) == before else { return nil }
+        guard metadata?.isCurrent != false, FileIdentity(descriptor: fd) == before, FileIdentity(path) == before else { return nil }
         #if canImport(Darwin)
         guard guardPath.unchanged, plistGuard?.unchanged != false else { return nil }
         #endif

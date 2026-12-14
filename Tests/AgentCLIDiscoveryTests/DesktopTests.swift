@@ -88,7 +88,7 @@ private struct Fixture {
     #expect(verified.managedBy == .claude)
     #expect(verified.isCurrent)
     let reused = DesktopDiscovery.verify(selected, reusing: verified) { _, _ in false }
-    #expect(reused != nil)
+    #expect(reused == nil)
     try f.script(selected.executable)
     let invalid = DesktopDiscovery.verify(selected, reusing: verified) { _, _ in false }
     #expect(invalid == nil)
@@ -98,6 +98,31 @@ private struct Fixture {
         return true
     }
     #expect(replaced == nil)
+}
+
+@Test func nestedCodexPlistAndResourcesRequireRevalidation() async throws {
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let entries = try await f.discovery.discover(.codex)
+    let nested = try #require(entries.first { $0.executable == f.nested })
+    let plist = f.nested.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")
+    try Data("original".utf8).write(to: plist)
+    let verified = try #require(DesktopDiscovery.verify(nested) { _, _ in true })
+    let rechecked = DesktopDiscovery.verify(nested, reusing: verified) { _, _ in false }
+    #expect(rechecked == nil)
+    try Data("changed".utf8).write(to: plist, options: .atomic)
+    #expect(!verified.isCurrent)
+    let changed = DesktopDiscovery.verify(nested, reusing: verified) { _, _ in false }
+    #expect(changed == nil)
+    let direct = try #require(entries.first { $0.executable == f.direct })
+    let original = try #require(DesktopDiscovery.verify(direct) { _, _ in true })
+    var checks: [URL] = []
+    let current = try #require(DesktopDiscovery.verify(direct, reusing: original) { url, _ in
+        checks.append(url)
+        return false
+    })
+    #expect(checks == [direct.bundle])
+    #expect(current.managedBy == nil)
 }
 
 @Test func claudePlistIsBoundToTheSignatureAndToReuse() async throws {

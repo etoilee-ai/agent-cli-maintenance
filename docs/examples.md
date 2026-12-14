@@ -105,9 +105,11 @@ Missing, non-executable and redirected entries can be omitted from this narrow v
 A valid CLI signature alone does not prove the outer application's ownership.
 A verified Claude slot identifies the maintenance channel even when the desktop app is absent.
 
-By default each call verifies the publisher. To reuse a successful native check, pass
-`reusing: evidence` for the same unchanged path. The verifier still checks the outer
-application seal or slot metadata. Discard the evidence on replacement. File identity
+By default each call verifies the publisher. For a direct standalone Codex executable,
+pass `reusing: evidence` to reuse its native signature check while the file is unchanged.
+The verifier always checks the outer application seal. Claude and nested Codex CLI
+bundles receive fresh validation because they can seal additional resources.
+Discard the evidence on replacement. File identity
 checks are snapshots and cannot enforce a future launch. Use OS launch constraints in
 the host. A signature cannot establish version output, login or task readiness.
 
