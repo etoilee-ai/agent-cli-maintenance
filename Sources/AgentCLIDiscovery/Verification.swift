@@ -65,7 +65,13 @@ extension DesktopDiscovery {
         guard fd >= 0 else { return nil }
         defer { _ = close(fd) }
         guard FileIdentity(descriptor: fd) == before else { return nil }
+        #if canImport(Darwin)
+        guard let guardPath = PathGuard(path, expected: before) else { return nil }
+        let pinned = path
+        #else
+        // Non-macOS test hosts have no Security framework or bundle verification.
         let pinned = URL(fileURLWithPath: "/dev/fd/\(fd)", isDirectory: false)
+        #endif
         let claude = candidate.application == .claude
         let team = claude ? "Q6L2SF6YDW" : "2DC432GLL2"
         let identifier = claude ? "com.anthropic.claude-code" : "codex"
@@ -87,6 +93,9 @@ extension DesktopDiscovery {
             owner = signed(candidate.bundle, seal) ? candidate.application : nil
         }
         guard FileIdentity(descriptor: fd) == before, FileIdentity(path) == before else { return nil }
+        #if canImport(Darwin)
+        guard guardPath.unchanged else { return nil }
+        #endif
         return Verified(executable: path, teamIdentifier: team, signingIdentifier: identifier,
                         managedBy: owner, identity: before)
     }

@@ -80,7 +80,11 @@ private struct Fixture {
         return rule.contains("Q6L2SF6YDW") && rule.contains("com.anthropic.claude-code")
     })
     #expect(checked.count == 1)
+    #if canImport(Darwin)
+    #expect(checked.first == selected.executable)
+    #else
     #expect(checked.first?.path.hasPrefix("/dev/fd/") == true)
+    #endif
     #expect(verified.managedBy == .claude)
     #expect(verified.isCurrent)
     let reused = DesktopDiscovery.verify(selected, reusing: verified) { _, _ in false }
@@ -119,10 +123,42 @@ private struct Fixture {
             return false
         }
     }
+    #if canImport(Darwin)
+    #expect(observed == other)
+    #else
     let expected = try Data(contentsOf: item.executable)
     #expect(observed == expected)
+    #endif
     #expect(verified == nil)
 }
+
+#if canImport(Darwin)
+@Test func parentSealCannotBeBorrowedFromAnotherInstallation() async throws {
+    let f = try Fixture()
+    defer { try? files.removeItem(at: f.home) }
+    let entries = try await f.discovery.discover(.codex)
+    let item = try #require(entries.first { $0.executable == f.direct })
+    let original = try #require(DesktopDiscovery.verify(item) { path, _ in path == item.executable })
+    #expect(original.managedBy == nil)
+    var checked: [URL] = []
+    let other = f.apps.appendingPathComponent("backup")
+    let result = DesktopDiscovery.verify(item, reusing: original) { bundle, _ in
+        checked.append(bundle)
+        do {
+            try files.moveItem(at: bundle, to: other)
+            try files.createDirectory(at: bundle, withIntermediateDirectories: false)
+            try files.removeItem(at: bundle)
+            try files.moveItem(at: other, to: bundle)
+            return true
+        } catch {
+            Issue.record(error)
+            return false
+        }
+    }
+    #expect(checked == [item.bundle])
+    #expect(result == nil)
+}
+#endif
 
 @Test(.enabled(if: tool != nil))
 func desktopDiscoveryComparison() async throws {
