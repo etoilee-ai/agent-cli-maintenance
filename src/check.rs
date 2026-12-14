@@ -66,6 +66,7 @@ pub(crate) fn collect(
     }
     let mut check = Check {
         application_owner: None,
+        desktop: None,
         launch,
         verification: None,
         authentication: None,
@@ -146,5 +147,6 @@ pub(crate) fn collect(
     check.can_update = plan.installation.plan.automatic && plan.target_key.is_some();
     check.manual_reason = plan.installation.plan.reason;
     check.application_owner = plan.application_owner;
+    check.desktop = plan.desktop;
     Ok(check)
 }

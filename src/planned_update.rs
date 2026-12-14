@@ -13,12 +13,14 @@ use crate::{Error, Installation, Target, cli_update_plan, plan};
 pub fn plan_update(host: &HostEnv, target: Target<'_>) -> UpdatePlan {
     let installation = plan(host, target);
     let target_key = binding(host, target, &installation).map(|binding| binding.key);
+    let evidence = if installation.plan.automatic {
+        Default::default()
+    } else {
+        crate::app_bundle::evidence(host, target, installation.executable.as_deref())
+    };
     UpdatePlan {
-        application_owner: if installation.plan.automatic {
-            None
-        } else {
-            crate::app_bundle::owner(target, installation.executable.as_deref())
-        },
+        application_owner: evidence.owner,
+        desktop: evidence.desktop,
         installation,
         target_key,
     }

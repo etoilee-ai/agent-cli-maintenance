@@ -25,6 +25,29 @@ impl Selection {
         target: Target<'_>,
         remembered: Option<&Path>,
     ) -> Result<Self, Error> {
+        let selected = Self::snapshot(host, target, remembered)?;
+        #[cfg(target_os = "macos")]
+        {
+            let evidence =
+                crate::app_bundle::selected(host, target, &selected.launcher, selected.resolved());
+            if evidence.rejected() {
+                return Err(Error::Message(
+                    "desktop CLI signature or location could not be verified".into(),
+                ));
+            }
+            // Verify the exact files captured before the signature checks.
+            if evidence.desktop.is_some() {
+                selected.recheck(host, target)?;
+            }
+        }
+        Ok(selected)
+    }
+
+    fn snapshot(
+        host: &HostEnv,
+        target: Target<'_>,
+        remembered: Option<&Path>,
+    ) -> Result<Self, Error> {
         let recipe = target
             .recipe
             .ok_or_else(|| Error::Message("adapter has no maintenance recipe".into()))?;
@@ -167,7 +190,7 @@ impl Selection {
     }
 
     pub(crate) fn recheck(&self, host: &HostEnv, target: Target<'_>) -> Result<(), Error> {
-        if Self::discover(host, target).map_err(|_| Error::TargetChanged)? != *self {
+        if Self::snapshot(host, target, None).map_err(|_| Error::TargetChanged)? != *self {
             return Err(Error::TargetChanged);
         }
         Ok(())

@@ -33,9 +33,11 @@ pub(crate) fn collect(
         control.check()?;
         let (context, launch, requires_pin) = candidate_context(host, target, &path)?;
         let executable = path.executable;
+        let evidence = crate::app_bundle::evidence(host, target, Some(&executable));
         if launch.problem.is_none()
             && let Some(first) = candidates.iter_mut().find(|c| {
                 c.launch.problem.is_none()
+                    && c.desktop == evidence.desktop
                     && c.launch.resolved == launch.resolved
                     && c.launch.node == launch.node
                     && c.launch.method == launch.method
@@ -50,6 +52,8 @@ pub(crate) fn collect(
             CandidateProbe::Unavailable
         } else if !probe {
             CandidateProbe::NotRequested
+        } else if evidence.rejected() {
+            CandidateProbe::Unavailable
         } else {
             probe_version(
                 &context,
@@ -61,11 +65,8 @@ pub(crate) fn collect(
             )?
         };
         candidates.push(Candidate {
-            application_owner: if launch.problem.is_none() {
-                crate::app_bundle::owner(target, Some(&executable))
-            } else {
-                None
-            },
+            application_owner: evidence.owner,
+            desktop: evidence.desktop,
             launch,
             search_dir: path.search_dir,
             sources: path.sources,

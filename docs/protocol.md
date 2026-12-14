@@ -75,6 +75,17 @@ manual reason describes the lack of an independent updater. Entries inside app b
 Absent ownership gives no assurance of provenance. Do not infer it from a path, or automatically
 probe an unfamiliar executable. Lightweight `resolve` does not validate application signatures.
 
+On macOS, `discover`, `plan` and `check` may also report `desktop`. Its `kind` describes the
+layout (`native` or `wrapper`). A non-null `publisher` requires offline Developer ID verification
+of the actual CLI, including the team and executable identifier. For the ChatGPT shell entry
+the outer resource seal must also validate. A signed native CLI can remain usable when
+the outer seal is damaged, in which case publisher evidence alone confers no update rights.
+A null publisher on a recognized entry means verification failed. Discovery can list it
+but returns `unavailable` for a requested probe. Execution through selection, including
+login and status, rejects it. A missing `desktop` field gives no trust assurance.
+Evidence describes one snapshot. Hosts launching a CLI themselves must revalidate it.
+Lightweight `resolve` is for path checks only.
+
 For example, suppose the first copy fails and the host chooses a working second copy. Save its `search_dir` and `launch.executable` together. The search root can differ from the executable's parent on Windows. Prepend the saved root before the same original search inputs. Use the remembered launcher as an equality check for `resolve`, `check`, `login` and `plan`. Run login only on explicit request.
 
 ```sh

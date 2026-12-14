@@ -1151,3 +1151,51 @@ fn app_candidates_are_inventory_only_and_bundle_aliases_never_offer_updates() {
     fs::remove_file(&direct).unwrap();
     assert_eq!(changed()["launcher_change"]["reason"], "missing");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn desktop_trust_precedes_probes_and_cannot_be_bypassed_by_an_alias() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let cli = home.join("Applications/Codex.app/Contents/Resources/codex");
+    let alias = home.join(".local/bin/codex");
+    fs::create_dir_all(cli.parent().unwrap()).unwrap();
+    fs::create_dir_all(alias.parent().unwrap()).unwrap();
+    discovery_script(
+        &cli,
+        "#!/bin/sh\necho ran > \"$HOME/ran\"\necho 'codex-cli 1.2.3'\n",
+    );
+    symlink(&cli, &alias).unwrap();
+    let inventory = invoke(&home, &["discover", "codex", "--probe"], true);
+    let first = &inventory["candidates"][0];
+    assert_eq!(first["launch"]["executable"], alias.to_str().unwrap());
+    assert_eq!(first["desktop"]["kind"], "native");
+    assert!(first["desktop"]["publisher"].is_null());
+    assert_eq!(first["probe"]["status"], "unavailable");
+    for operation in ["inspect", "auth-status", "login-plan", "check"] {
+        invoke(&home, &[operation, "codex"], false);
+    }
+    assert!(!home.join("ran").exists());
+
+    // An escaping link cannot claim its ordinary target as a desktop alias.
+    fs::remove_file(&alias).unwrap();
+    fs::rename(&cli, &alias).unwrap();
+    symlink(&alias, &cli).unwrap();
+    let result = invoke(
+        &home,
+        &[
+            "discover",
+            "codex",
+            "--search-dir",
+            cli.parent().unwrap().to_str().unwrap(),
+        ],
+        true,
+    );
+    let entries = result["candidates"].as_array().unwrap();
+    assert_eq!(entries[0]["desktop"]["kind"], "native");
+    assert!(entries[0]["desktop"]["publisher"].is_null());
+    assert!(entries.iter().any(
+        |entry| entry["launch"]["executable"] == alias.to_str().unwrap()
+            && entry.get("desktop").is_none()
+    ));
+}
