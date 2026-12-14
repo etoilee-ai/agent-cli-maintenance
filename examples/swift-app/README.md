@@ -1,6 +1,6 @@
 # Embed the native tool in a Swift app
 
-Use a release that publishes Swift tools. The older 0.3.0 release predates these assets.
+Swift tools are available starting with [v0.4.0](https://github.com/etoilee-ai/agent-cli-maintenance/releases/tag/v0.4.0).
 The build needs Xcode with Swift 6, Python 3.9+ and the downloaded assets. The app uses
 the helper in its own bundle and needs neither Python, Node nor Rust to run maintenance.
 An npm-installed provider can still need Node.

@@ -19,7 +19,7 @@ tool="$PWD/node_modules/@etoilee-ai/agent-cli-maintenance/native/$target/agent-c
 "$demo" "$tool" claude-code --minimum 2.1.90 --update
 ```
 
-This example chooses a binary for the current shell. For cross-builds, select the app's target architecture explicitly. The first call is read-only. The second asks for `yes` before updating. The version is an example of caller policy. To use a source checkout, run `cargo build --locked` and set `tool="$PWD/target/debug/agent-cli-maintenance"`. The example requires protocol 2 with `capabilities` and `check`. The published 0.3.0 package lacks these extensions and an Intel executable. Use a source build until a package with Intel support is available. Treat a missing capability or incompatible protocol as a reason to replace the bundled tool.
+This example chooses a binary for the current shell. For cross-builds, select the app's target architecture explicitly. The first call is read-only. The second asks for `yes` before updating. The version is an example of caller policy. To use a source checkout, run `cargo build --locked` and set `tool="$PWD/target/debug/agent-cli-maintenance"`. The example requires protocol 2 with `capabilities` and `check`. Use the matching npm package or [Swift release assets](../swift-app/README.md) starting with 0.4.0. Treat a missing capability or incompatible protocol as a reason to replace the bundled tool.
 
 ## Multiple installations
 
