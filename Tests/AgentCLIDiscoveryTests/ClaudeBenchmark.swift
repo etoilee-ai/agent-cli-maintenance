@@ -66,6 +66,11 @@ func localClaudeDesktopBenchmark() async throws {
     let client = MaintenanceClient(executable: URL(fileURLWithPath: tool),
                                    environment: ["HOME": benchmarkHome, "PATH": "/usr/bin:/bin"])
     let paths = Set(expected.map { $0.resolvingSymlinksInPath().path })
+    // Rust excludes roots that cannot be represented in a Unix search path.
+    guard !paths.contains(where: { $0.contains(":") }) else {
+        print("Skipping helper comparisons because a slot path contains the PATH separator.")
+        return
+    }
     func check(_ value: Discovery) throws {
         let verified = value.candidates.filter {
             $0.desktop?.claudeDesktop?.publisher == .anthropic && $0.desktop?.maintenance == .parentApplication &&
@@ -79,6 +84,8 @@ func localClaudeDesktopBenchmark() async throws {
             try await client.request(Discovery.self, ["discover", "claude-code"]).value
         }
         try await measure("SDK discover", validate: check) { try await client.discover(.claudeCode).value }
+    } catch let failure as BenchmarkFailure {
+        throw failure
     } catch is CancellationError {
         throw CancellationError()
     } catch {
