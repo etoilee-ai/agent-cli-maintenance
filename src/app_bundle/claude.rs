@@ -83,7 +83,7 @@ fn declared_version(path: &Path) -> Option<semver::Version> {
     (version.pre.is_empty() && version.build.is_empty()).then_some(version)
 }
 
-fn layout(root: &Path, cli: &Path) -> Option<ClaudeLayout> {
+fn layout(root: &Path, cli: &Path) -> Option<(ClaudeLayout, PathBuf)> {
     let directory = cli.ancestors().nth(4)?;
     let mut slots = directory.strip_prefix(root).ok()?.iter();
     let layout = match slots.next()?.to_str()? {
@@ -100,17 +100,12 @@ fn layout(root: &Path, cli: &Path) -> Option<ClaudeLayout> {
     {
         return None;
     }
-    Some(layout)
+    Some((layout, directory.join("claude.app/Contents/Info.plist")))
 }
 
 fn metadata(root: &Path, cli: &Path) -> Result<ClaudeDesktop, DesktopDiagnostic> {
-    let layout = layout(root, cli).ok_or_else(|| failure(Stage::PathValidation))?;
-    let contents = cli
-        .ancestors()
-        .nth(2)
-        .ok_or_else(|| failure(Stage::PathValidation))?;
-    let declared_version =
-        declared_version(&contents.join("Info.plist")).ok_or_else(|| failure(Stage::Metadata))?;
+    let (layout, plist) = layout(root, cli).ok_or_else(|| failure(Stage::PathValidation))?;
+    let declared_version = declared_version(&plist).ok_or_else(|| failure(Stage::Metadata))?;
     Ok(ClaudeDesktop {
         layout,
         publisher: None,
