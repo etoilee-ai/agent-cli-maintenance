@@ -986,15 +986,13 @@ fn discovery_probes_an_alias_after_the_first_launcher_fails() {
         fs::create_dir(bin).unwrap();
         symlink(&entry, bin.join(target.cli.program)).unwrap();
     }
-    // All launchers share one runtime. Only the first invocation fails.
+    // All launchers share one runtime. Only the first launcher fails.
     discovery_script(
         &home.join("node"),
         r#"#!/bin/sh
+printf '%s\n' "$1" >> "$HOME/probes"
 [ "$2" = --version ] || exit 9
-if [ ! -f "$HOME/attempted" ]; then
-    : > "$HOME/attempted"
-    exit 7
-fi
+case "$1" in "$HOME"/first/*) exit 7 ;; esac
 echo 'codex-cli 1.2.3'
 "#,
     );
@@ -1008,10 +1006,13 @@ echo 'codex-cli 1.2.3'
     let [failed, fallback] = probed.as_slice() else {
         panic!("expected a failed launcher and a working fallback: {probed:?}");
     };
+    let first_path = bins[0].join(target.cli.program);
+    let fallback_path = bins[1].join(target.cli.program);
     assert_eq!(
-        failed.launch.executable,
-        Some(bins[0].join(target.cli.program))
+        fs::read_to_string(home.join("probes")).unwrap(),
+        format!("{}\n{}\n", first_path.display(), fallback_path.display())
     );
+    assert_eq!(failed.launch.executable, Some(first_path));
     assert!(matches!(
         failed.probe,
         CandidateProbe::Failed {
@@ -1019,10 +1020,7 @@ echo 'codex-cli 1.2.3'
         }
     ));
     assert!(failed.aliases.is_empty());
-    assert_eq!(
-        fallback.launch.executable,
-        Some(bins[1].join(target.cli.program))
-    );
+    assert_eq!(fallback.launch.executable, Some(fallback_path));
     assert_eq!(fallback.launch.resolved, failed.launch.resolved);
     assert_eq!(fallback.launch.node, failed.launch.node);
     assert!(
@@ -1039,7 +1037,11 @@ fn discovery_reports_a_blocked_version_as_a_candidate_timeout() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();
     let launcher = home.join("fixture-blocked-codex");
-    discovery_script(&launcher, "#!/bin/sh\nexec /bin/sleep 30\n");
+    // Exit after the configured deadline but before the default probe timeout.
+    discovery_script(
+        &launcher,
+        "#!/bin/sh\necho 'codex-cli 1.2.3'\nexec /bin/sleep 1\n",
+    );
     let target = providers::CODEX;
     let host = HostEnv {
         home: home.into(),
