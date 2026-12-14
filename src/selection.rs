@@ -43,6 +43,7 @@ impl Selection {
                 host,
                 &selected.launcher,
                 &selected.identity,
+                selected.plist.as_ref(),
                 &selected.payloads,
             )?;
             if evidence.desktop.is_some() {
@@ -142,14 +143,6 @@ impl Selection {
             .iter()
             .map(|(path, file)| (NativePath(path), file.as_ref().map(identity_key)))
             .collect();
-        #[cfg(target_os = "macos")]
-        let payloads = {
-            let mut files = payloads;
-            if let Some(plist) = &self.plist {
-                files.push((NativePath(&plist.file.0), Some(identity_key(&plist.file))));
-            }
-            files
-        };
         let command = crate::LoginCommand {
             program: self.program().to_owned(),
             args: recipe
@@ -199,6 +192,12 @@ impl Selection {
             paths,
         );
         let bytes = serde_json::to_vec(&binding).map_err(|_| Error::TargetChanged)?;
+        #[cfg(target_os = "macos")]
+        let bytes = match &self.plist {
+            Some(plist) => serde_json::to_vec(&(binding, identity_key(&plist.file), plist.changed))
+                .map_err(|_| Error::TargetChanged)?,
+            None => bytes,
+        };
         Ok((format!("login-v1-{:x}", Sha256::digest(bytes)), command))
     }
 

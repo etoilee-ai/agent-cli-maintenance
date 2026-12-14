@@ -408,14 +408,14 @@ impl Snapshot {
 #[derive(PartialEq, Eq, Hash)]
 pub(crate) struct PlistIdentity {
     pub(crate) file: crate::identity::FileIdentity,
-    changed: (i64, i64),
+    pub(crate) changed: (i64, i64),
 }
 
 #[cfg(target_os = "macos")]
 impl PlistIdentity {
     pub(crate) fn read(path: &Path) -> Option<Self> {
         use std::os::unix::fs::MetadataExt;
-        let inner = payload(path);
+        let inner = bound_payload(path);
         let native = inner.as_deref().unwrap_or(path);
         if !native.ends_with("claude.app/Contents/MacOS/claude")
             && !native.ends_with("CodexCLI.app/Contents/MacOS/codex")
@@ -525,6 +525,8 @@ impl Verifier {
             return None;
         }
         if snapshot.launcher.0 != wrapper
+            || snapshot.plist.is_none()
+            || snapshot.plist != binary_snapshot.plist
             || snapshot.inner.as_ref()? != &binary_snapshot.launcher
             || binary_snapshot.launcher.0 != native
             || Snapshot::read(wrapper).as_ref() != Some(snapshot)
@@ -571,6 +573,7 @@ impl Verifier {
         host: &HostEnv,
         path: &Path,
         identity: &crate::identity::FileIdentity,
+        plist: Option<&PlistIdentity>,
         payloads: &[(std::path::PathBuf, Option<crate::identity::FileIdentity>)],
     ) -> Result<Evidence, crate::Error> {
         let inner = mac::payload_location(&identity.0).and_then(|expected| {
@@ -583,7 +586,10 @@ impl Verifier {
             return Err(crate::Error::TargetChanged);
         }
         let captured = Snapshot::read(path).ok_or(crate::Error::TargetChanged)?;
-        if captured.launcher != *identity || captured.inner != inner {
+        if captured.launcher != *identity
+            || captured.plist.as_ref() != plist
+            || captured.inner != inner
+        {
             return Err(crate::Error::TargetChanged);
         }
         Ok(self.evaluate(host, path, &captured))
@@ -703,8 +709,24 @@ mod tests {
             inner.clone(),
             Some(crate::identity::file_identity(&inner).unwrap()),
         )];
-        let verify = || Verifier::default().verify_selected(&host, &script, &launcher, &bound);
+        let verify =
+            || Verifier::default().verify_selected(&host, &script, &launcher, None, &bound);
         assert!(verify().is_ok());
+        let plist = inner.ancestors().nth(2).unwrap().join("Info.plist");
+        let previous = select();
+        let old_key = previous.login_binding(&host, target).unwrap().0;
+        fs::write(&plist, b"metadata").unwrap();
+        assert!(matches!(verify(), Err(crate::Error::TargetChanged)));
+        assert!(previous.recheck(&host, target).is_err());
+        let with_metadata = select();
+        let new_key = with_metadata.login_binding(&host, target).unwrap().0;
+        assert_ne!(new_key, old_key);
+        let replacement = plist.with_extension("new");
+        fs::copy(&plist, &replacement).unwrap();
+        fs::rename(replacement, &plist).unwrap();
+        assert!(with_metadata.recheck(&host, target).is_err());
+        assert_ne!(new_key, select().login_binding(&host, target).unwrap().0);
+        fs::remove_file(plist).unwrap();
         fs::remove_file(&inner).unwrap();
         assert!(matches!(verify(), Err(crate::Error::TargetChanged)));
         assert!(alone.recheck(&host, target).is_ok());
@@ -876,14 +898,14 @@ mod tests {
         let mut verifier = Verifier::default();
         assert!(
             verifier
-                .verify_selected(&HostEnv::default(), &alias, &id, &[])
+                .verify_selected(&HostEnv::default(), &alias, &id, None, &[])
                 .unwrap()
                 .rejected()
         );
         fs::remove_file(&alias).unwrap();
         fs::write(&alias, b"standalone").unwrap();
         assert!(matches!(
-            verifier.verify_selected(&HostEnv::default(), &alias, &id, &[]),
+            verifier.verify_selected(&HostEnv::default(), &alias, &id, None, &[]),
             Err(crate::Error::TargetChanged)
         ));
     }
