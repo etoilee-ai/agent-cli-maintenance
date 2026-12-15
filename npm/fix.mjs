@@ -206,9 +206,13 @@ async function probeReviewed(state, command, call) {
   for (const [row, key] of state.reviewed) {
     const path = row.launch.executable;
     const result = await call('inspect', { env: pin(command, path), expectedProbe: key });
+    if (!result) {
+      versions.set(key, { status: 'failed' });
+      continue;
+    }
     if (result.executable !== path || result.resolved !== row.launch.resolved)
       throw new Error('Launcher changed. Run fix again.');
-    versions.set(key, result.version);
+    versions.set(key, { status: 'ok', version: result.version });
   }
   return versions;
 }
@@ -222,12 +226,24 @@ export async function guide(
   async function call(op, options = {}) {
     signal.throwIfAborted();
     const result = await invoke(op, agent, { ...options, signal });
+    signal.throwIfAborted();
+    // Only these structured candidate failures can be handled locally. Never
+    // suppress cancellation, changed identities, or an incompatible helper.
+    if (result.kind === 'error' && result.error.error === 'failed') {
+      if (op === 'resolve' && options.bindProbe && result.error.desktop_diagnostic) return null;
+      if (
+        op === 'inspect' &&
+        options.expectedProbe &&
+        result.error.probe &&
+        ['probe', 'timeout'].includes(result.error.category)
+      )
+        return null;
+    }
     if (result.kind === 'error')
       throw new Error(
         result.error.error + ' — ' + display(result.error.detail) + ' Review the current state before retrying.',
       );
     if (!result.ok) throw new Error(op + ' did not pass verification. Recheck the installation.');
-    signal.throwIfAborted();
     return result.value;
   }
   async function inventory(versions = new Map()) {
@@ -249,6 +265,10 @@ export async function guide(
         rememberedLauncher: executable,
         bindProbe: true,
       });
+      if (!bound) {
+        row.probe = { status: 'unavailable' };
+        continue;
+      }
       if (
         bound.executable !== executable ||
         bound.resolved !== resolved ||
@@ -258,7 +278,7 @@ export async function guide(
       )
         throw new Error('Launcher changed. Run fix again to review the current paths.');
       reviewed.set(row, bound.probe_key);
-      if (versions.has(bound.probe_key)) row.probe = { status: 'ok', version: versions.get(bound.probe_key) };
+      if (versions.has(bound.probe_key)) row.probe = versions.get(bound.probe_key);
     }
     const launch = await call('resolve');
     const selected = candidates.find(
@@ -305,6 +325,7 @@ export async function guide(
     const path = selected?.launch.executable;
     const canPlan =
       path &&
+      state.reviewed.has(selected) &&
       !selected.desktop &&
       !selected.application_owner &&
       selected.launch.method &&

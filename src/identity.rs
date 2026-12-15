@@ -49,7 +49,16 @@ pub(crate) fn npm_payloads(
 
 // Include the OS file identity so replacing an executable at the same pathname invalidates
 // the old plan. A normal update may replace it after the last pre-execution check.
-pub(crate) type FileIdentity = (PathBuf, u64, u64, u64, i128);
+// Unix status change time also changes on an in-place rewrite with a restored
+// mtime. Capture both from the same metadata for launchers and their dependencies.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize)]
+pub(crate) struct FileTimes {
+    modified_ns: i128,
+    #[cfg(unix)]
+    changed: (i64, i64),
+}
+
+pub(crate) type FileIdentity = (PathBuf, u64, u64, u64, FileTimes);
 
 pub(crate) fn file_identity(path: &Path) -> std::io::Result<FileIdentity> {
     let resolved = path.canonicalize()?;
@@ -74,7 +83,15 @@ pub(crate) fn file_identity(path: &Path) -> std::io::Result<FileIdentity> {
         Ok(since) => since.as_nanos() as i128,
         Err(before) => -(before.duration().as_nanos() as i128),
     };
-    Ok((resolved, volume, file, metadata.len(), modified_ns))
+    let times = FileTimes {
+        modified_ns,
+        #[cfg(unix)]
+        changed: {
+            use std::os::unix::fs::MetadataExt;
+            (metadata.ctime(), metadata.ctime_nsec())
+        },
+    };
+    Ok((resolved, volume, file, metadata.len(), times))
 }
 
 /// Fingerprints use native path units, not display text or Unicode replacement characters.
@@ -102,7 +119,7 @@ pub(crate) fn serialize_native_path<S: serde::Serializer>(
     }
 }
 
-pub(crate) fn identity_key(value: &FileIdentity) -> (NativePath<'_>, u64, u64, u64, i128) {
+pub(crate) fn identity_key(value: &FileIdentity) -> (NativePath<'_>, u64, u64, u64, FileTimes) {
     (NativePath(&value.0), value.1, value.2, value.3, value.4)
 }
 

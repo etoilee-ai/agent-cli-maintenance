@@ -450,3 +450,69 @@ test('fix refreshes the default after probing and never reorders pinned siblings
   assert.match(output.join(' '), /Pinned entries/);
   assert.doesNotMatch(output.join(' '), /Move the preferred|put the preferred|Save the old order/);
 });
+
+test('fix isolates rejected desktop entries and version failures but stops on stale keys or cancellation', async () => {
+  const launches = ['good', 'desktop', 'failed', 'last'].map(name => ({
+    executable: '/bin/' + name,
+    resolved: '/bin/' + name,
+    method: 'native',
+  }));
+  async function exercise(failure, output, inspected) {
+    const answers = ['v', 'y', 'l', 'p', ''];
+    await guide('codex', {
+      print: line => output.push(line),
+      ask: async () => answers.shift() ?? '',
+      request: async () => ({ ok: true, json: async () => ({ name: '@openai/codex', version: '2.0.0' }) }),
+      invoke: async (op, agent, options) => {
+        const index = options.env ? launches.findIndex(l => l.executable === options.env.AGENT_CLI_CODEX_PATH) : 0;
+        const launch = launches[index];
+        const ok = value => ({ kind: 'response', ok: true, value });
+        const reject = error => ({ kind: 'error', ok: false, error });
+        if (op === 'discover')
+          return ok({
+            candidates: launches.map((launch, i) => ({
+              launch,
+              probe: { status: 'not_requested' },
+              desktop: i === 1 ? {} : null,
+            })),
+          });
+        if (op === 'resolve') {
+          if (!options.bindProbe) return ok(launch);
+          if (index === 1)
+            return reject({
+              error: 'failed',
+              category: 'execution',
+              desktop_diagnostic: { stage: 'signature_validation' },
+            });
+          return ok({ ...launch, probe_key: 'key' + index });
+        }
+        assert.equal(op, 'inspect');
+        inspected.push(index);
+        assert.equal(options.expectedProbe, 'key' + index);
+        if (index === 2) return reject(failure);
+        return ok({ ...launch, version: index === 0 ? '1.0.0' : '3.0.0' });
+      },
+    });
+  }
+  for (const category of ['probe', 'timeout']) {
+    const output = [],
+      inspected = [];
+    await exercise(
+      { error: 'failed', category, probe: { kind: category === 'probe' ? 'version_invalid' : 'version_timeout' } },
+      output,
+      inspected,
+    );
+    assert.deepEqual(inspected, [0, 2, 3]);
+    const text = output.join('\n');
+    assert.match(text, /unavailable.*\/bin\/desktop/);
+    assert.match(text, /failed.*\/bin\/failed/);
+    assert.match(text, /3\.0\.0.*\/bin\/last/);
+    assert.match(text, /Below npm latest/);
+    assert.match(text, /Check the shell/);
+  }
+  for (const error of ['target_changed', 'shutdown', 'busy']) {
+    const inspected = [];
+    await assert.rejects(exercise({ error, detail: 'stop' }, [], inspected), new RegExp(error));
+    assert.deepEqual(inspected, [0, 2]);
+  }
+});

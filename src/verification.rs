@@ -54,14 +54,20 @@ pub(crate) fn inspect_bound_controlled(
     if selection.probe_binding(host, target)? != key {
         return Err(Error::TargetChanged);
     }
-    inspect_snapshot(
+    let result = inspect_snapshot(
         host,
         target,
         &selection,
         install.method,
         interruptible,
         control,
-    )
+    );
+    // A failed version command may itself have replaced the launcher.
+    // Do not let a recoverable probe error mask a changed selection.
+    if matches!(&result, Err(Error::Probe(_))) {
+        selection.recheck(host, target)?;
+    }
+    result
 }
 
 pub(crate) fn inspect_selected(

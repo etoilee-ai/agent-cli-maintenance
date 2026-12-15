@@ -1330,3 +1330,42 @@ fn desktop_trust_precedes_probes_and_cannot_be_bypassed_by_an_alias() {
     let ordinary = invoke(&home, &["inspect", "codex"], true);
     assert_eq!(ordinary["version"], "1.2.3");
 }
+
+#[test]
+fn probe_key_rejects_in_place_rewrites_with_restored_mtime() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let cli = home.join(".local/bin/codex");
+    let node = home.join(".local/bin/node");
+    fs::create_dir_all(cli.parent().unwrap()).unwrap();
+    discovery_script(&cli, "#!/usr/bin/env node\n# A\n");
+    discovery_script(
+        &node,
+        "#!/bin/sh\necho ran > \"$HOME/ran\"\necho codex-cli 1.2.3\n# A\n",
+    );
+    for path in [&cli, &node] {
+        let before = fs::metadata(path).unwrap().modified().unwrap();
+        let prepared = invoke(home, &["resolve", "codex", "--bind-probe"], true);
+        let body = fs::read_to_string(path).unwrap();
+        fs::write(path, body.replace("# A", "# B")).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(before)
+            .unwrap();
+        assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), before);
+        let failure = invoke(
+            home,
+            &[
+                "inspect",
+                "codex",
+                "--expect-probe",
+                prepared["probe_key"].as_str().unwrap(),
+            ],
+            false,
+        );
+        assert_eq!(failure["error"], "target_changed", "{failure}");
+        assert!(!home.join("ran").exists());
+    }
+}
