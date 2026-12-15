@@ -88,7 +88,7 @@ export function advice(data: DoctorReport, tool: string, guided: boolean): Advic
     if (guided && rows.some((r) => r.problem === 'broken_launcher') && selected && !windows)
       steps.push({
         title: 'Review broken links',
-        text: 'Choose cleanup to review eligible unused dangling links in your home bin directories. Moving a link to a backup requires confirmation.',
+        text: 'Verify the selected launcher with [v] before choosing cleanup. Moving an eligible unused dangling link to a backup requires confirmation.',
         command: tool + ' fix ' + agent,
       });
     return result(failed ? 'Launcher needs review' : 'No usable default', 'bad');

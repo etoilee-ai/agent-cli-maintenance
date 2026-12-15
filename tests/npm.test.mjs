@@ -340,10 +340,27 @@ test(
     await session('u', 'UPDATE');
     assert.ok(existsSync(join(home, 'updated')), output.join('\n'));
     assert.match(output.join(' '), /Verified.*1\.2\.3/);
-    await session('c', '');
+    const unexpectedMove = () => assert.fail('MOVE requires a verified selected launcher');
+    await session('c', unexpectedMove);
+    const working = readFileSync(file, 'utf8');
+    writeFileSync(file, '#!/bin/sh\nexit 1\n');
+    await session('v', 'y', 'c', unexpectedMove);
+    assert.match(output.join(' '), /failed.*claude/);
+    assert.ok(lstatSync(old).isSymbolicLink());
+    writeFileSync(file, working);
+    await assert.rejects(
+      session('v', 'y', 'c', () => {
+        writeFileSync(file, working + '# changed\n');
+        return 'MOVE';
+      }),
+      /Selection changed/,
+    );
+    assert.ok(lstatSync(old).isSymbolicLink());
+    writeFileSync(file, working);
+    await session('v', 'y', 'c', '');
     assert.ok(lstatSync(old).isSymbolicLink());
     await assert.rejects(
-      session('c', () => {
+      session('v', 'y', 'c', () => {
         unlinkSync(old);
         symlinkSync(join(home, 'different'), old);
         return 'MOVE';
@@ -353,7 +370,7 @@ test(
     assert.equal(readlinkSync(old), join(home, 'different'));
     unlinkSync(old);
     symlinkSync(join(home, 'gone'), old);
-    await session('c', 'MOVE');
+    await session('v', 'y', 'c', 'MOVE');
     const backup = readdirSync(extra).find(name => name.startsWith('.agent-doctor-'));
     assert.ok(backup, output.join('\n'));
     assert.equal(readlinkSync(join(extra, backup, 'claude')), join(home, 'gone'));
@@ -368,11 +385,11 @@ test(
     assert.equal(readlinkSync(selected), file);
     assert.throws(() => lstatSync(old), { code: 'ENOENT' });
     symlinkSync(file, old);
-    await session('c', 'MOVE');
+    await session('v', 'y', 'c', 'MOVE');
     assert.equal(readlinkSync(old), file);
     unlinkSync(old);
     symlinkSync(join(home, 'Example.app/Contents/MacOS/claude'), old);
-    await session('c', 'MOVE');
+    await session('v', 'y', 'c', 'MOVE');
     assert.ok(lstatSync(old).isSymbolicLink());
   },
 );

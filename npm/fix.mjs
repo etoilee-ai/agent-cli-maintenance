@@ -148,7 +148,9 @@ export function verifyBackup(backup, link) {
   );
 }
 
-async function cleanup(rows, selected, command, home, ask, print, call) {
+async function cleanup(state, command, home, ask, print, call) {
+  const { candidates: rows, selected: keep, reviewed } = state;
+  const selected = keep?.launch.executable;
   print(
     'Keep app-owned copies. Check editor settings and other shells before removing an independent installation.',
   );
@@ -159,14 +161,21 @@ async function cleanup(rows, selected, command, home, ask, print, call) {
     .filter(row => row.launch.executable !== selected)
     .map(row => staleLink(row, command, home))
     .filter(Boolean);
-  if (!selected || !links.length) return print('No eligible unused broken links. No changes made.');
+  if (!links.length) return print('No eligible unused broken links. No changes made.');
+  const key = reviewed.get(keep);
+  if (!selected || !key || keep.probe.status !== 'ok')
+    return print('Keep all links until the selected launcher passes a version check with [v]. No changes made.');
+  async function checkSelection() {
+    const fresh = await call('resolve', { rememberedLauncher: selected, bindProbe: true });
+    if (!fresh || fresh.problem || fresh.executable !== selected || fresh.probe_key !== key)
+      throw new Error('Selection changed. Review the selected path and run fix again.');
+  }
   const [link] = links;
   print('Keep ' + display(selected) + '. Only move this dangling link if you own it and know it is unused.');
   print('The backup will be in a new directory next to the link.');
   print(link.path + ' -> ' + link.target);
   if ((await ask('Type MOVE to back up this link, or press Enter to cancel: ')) !== 'MOVE') return;
-  const current = await call('resolve', { rememberedLauncher: selected });
-  if (current.problem || current.executable !== selected) throw new Error('Selection changed. Run fix again.');
+  await checkSelection();
   const row = rows.find(r => r.launch.executable === link.path);
   function recheck() {
     const fresh = staleLink(row, command, home);
@@ -185,9 +194,7 @@ async function cleanup(rows, selected, command, home, ask, print, call) {
   renameSync(link.path, backup);
   verifyBackup(backup, link);
   print('Backup: ' + backup + '. To undo, move it back to ' + link.path + ' only if that name is still free.');
-  const checked = await call('resolve', { rememberedLauncher: selected });
-  if (checked.problem || checked.executable !== selected)
-    throw new Error('Review the selected path after cleanup.');
+  await checkSelection();
   print('Selected launcher unchanged.');
 }
 
@@ -365,7 +372,7 @@ export async function guide(
       }
     } else if (action === 'p') pathGuide(command, candidates, selected, print);
     else if (action === 'c') {
-      await cleanup(candidates, path, command, home, ask, print, call);
+      await cleanup(state, command, home, ask, print, call);
       return;
     } else if (action === 'i' && missing) {
       state = await inventory();

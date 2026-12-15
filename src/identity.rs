@@ -49,16 +49,41 @@ pub(crate) fn npm_payloads(
 
 // Include the OS file identity so replacing an executable at the same pathname invalidates
 // the old plan. A normal update may replace it after the last pre-execution check.
-// Unix status change time also changes on an in-place rewrite with a restored
-// mtime. Capture both from the same metadata for launchers and their dependencies.
+// Include status change time for in-place rewrites with a restored mtime.
+// Read it from the same metadata or handle for launchers and their dependencies.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize)]
 pub(crate) struct FileTimes {
     modified_ns: i128,
     #[cfg(unix)]
     changed: (i64, i64),
+    #[cfg(windows)]
+    changed: i64,
 }
 
 pub(crate) type FileIdentity = (PathBuf, u64, u64, u64, FileTimes);
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn change_time(file: &std::fs::File) -> std::io::Result<i64> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx},
+    };
+    let mut basic = FILE_BASIC_INFO::default();
+    // SAFETY: file owns the handle for the call, and the writable buffer and
+    // byte count match the requested FileBasicInfo class.
+    unsafe {
+        GetFileInformationByHandleEx(
+            HANDLE(file.as_raw_handle()),
+            FileBasicInfo,
+            (&raw mut basic).cast(),
+            std::mem::size_of_val(&basic) as u32,
+        )
+    }
+    .map_err(std::io::Error::other)?;
+    Ok(basic.ChangeTime)
+}
 
 pub(crate) fn file_identity(path: &Path) -> std::io::Result<FileIdentity> {
     let resolved = path.canonicalize()?;
@@ -70,13 +95,14 @@ pub(crate) fn file_identity(path: &Path) -> std::io::Result<FileIdentity> {
         (metadata, volume, file)
     };
     #[cfg(windows)]
-    let (metadata, volume, file) = {
+    let (metadata, volume, file, changed) = {
         let handle = std::fs::File::open(&resolved)?;
         let info = winapi_util::file::information(&handle)?;
         (
             handle.metadata()?,
             info.volume_serial_number(),
             info.file_index(),
+            change_time(&handle)?,
         )
     };
     let modified_ns = match metadata.modified()?.duration_since(std::time::UNIX_EPOCH) {
@@ -85,6 +111,8 @@ pub(crate) fn file_identity(path: &Path) -> std::io::Result<FileIdentity> {
     };
     let times = FileTimes {
         modified_ns,
+        #[cfg(windows)]
+        changed,
         #[cfg(unix)]
         changed: {
             use std::os::unix::fs::MetadataExt;
