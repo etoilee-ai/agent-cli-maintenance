@@ -49,7 +49,14 @@ test('unverified, invalid, missing, manual and failed cases do not offer automat
     commands(advice(report([], { selection_problem: 'invalid_override' }), 'tool', true)),
     ['type -a codex'],
   );
-  assert.equal(commands(advice(report([]), 'tool', true))[0], 'tool install-plan codex');
+  assert.equal(commands(advice(report([]), 'tool', false))[0], 'tool install-plan codex');
+  for (const [provider, id] of [['Codex', 'codex'], ['Claude Code', 'claude-code']]) {
+    const missing = report([], { provider, selection_problem: 'missing_cli' });
+    const result = advice(missing, 'tool', true);
+    assert.equal(result.steps[0].command, 'tool fix ' + id);
+    assert.match(result.steps[0].text, /\[i\].*trust/);
+    assert.ok(!commands(result).some((command) => command.includes('install-plan')));
+  }
   assert.equal(
     advice(report([local], { findings: [{ code: 'probe_failed' }] }), 'tool', true).tone,
     'bad',
@@ -104,7 +111,9 @@ test('recheck reports path, count and actual version changes only in matching co
   const unmeasured = report([{ ...local, version: null, inferred_version: '1.0.0' }], { probed: false });
   assert.match(comparison(first, unmeasured).headline, /unavailable/);
   assert.equal(comparison(unmeasured, unmeasured).unchanged, false);
-  assert.match(comparison(report([local, { problem: 'broken_launcher' }]), first).note, /Fewer broken/);
+  const broken = report([local, { problem: 'broken_launcher' }]);
+  assert.equal(comparison(broken, first).note, 'Fewer broken launchers reported (1 → 0).');
+  assert.equal(comparison(first, broken).note, 'More broken launchers reported (0 → 1).');
   for (const extra of [{ provider: 'Claude Code' }, { os: 'windows' }, { arch: 'x86_64' }])
     assert.equal(comparison(first, report([local], extra)), null);
 });

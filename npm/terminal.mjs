@@ -77,11 +77,11 @@ export function summary(report, ui) {
     );
     if (report.selection_problem === 'invalid_override')
       next = 'Correct the explicit CLI path before changing PATH.';
-    else if (!launchers.length)
+    else if (!launchers.length && (!report.selection_problem || report.selection_problem === 'missing_cli'))
       next =
-        'Check PATH, then preview installation with install-plan ' +
-        (command === 'codex' ? 'codex' : 'claude-code') +
-        '.';
+        'Check PATH, then run ' +
+        ui.key('fix ' + (command === 'codex' ? 'codex' : 'claude-code')) +
+        ' and choose [i] to preview installation.';
   } else if (has('probe_failed') || has('probe_unavailable') || launchers.some(row => row.problem)) {
     rows.push(ui.error('! Review the flagged launcher before updating.'));
   } else if (projectBin(selected.path)) {

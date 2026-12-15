@@ -82,8 +82,10 @@ export function advice(
     steps.push(
       {
         title: 'Preview installation',
-        text: 'Check the publisher, source and location. This requests a plan and may check an existing CLI’s version. Trust the path first. If you already installed this CLI, check the shell path first.',
-        command: tool + ' install-plan ' + agent,
+        text: guided
+          ? 'Check your shell path first if you already installed this CLI. Choose [i] in the same terminal to preview the source and location. Confirm only if you trust the search paths. The preview may check a newly available CLI’s version.'
+          : 'Check the publisher, source and location. This requests a plan and may check an existing CLI’s version. Trust the path first. If you already installed this CLI, check the shell path first.',
+        command: tool + (guided ? ' fix ' : ' install-plan ') + agent,
       },
       path,
       verify,
@@ -287,8 +289,9 @@ export function comparison(before: DoctorReport, after: DoctorReport) {
   const brokenCount = broken(before);
   const remaining = broken(after);
   const note =
-    brokenCount > remaining
-      ? 'Fewer broken launchers reported (' + brokenCount + ' → ' + remaining + ').'
+    brokenCount !== remaining
+      ? (brokenCount > remaining ? 'Fewer' : 'More') +
+        ' broken launchers reported (' + brokenCount + ' → ' + remaining + ').'
       : unchanged
         ? 'Expected a newer version? Check that you updated this path.'
         : '';

@@ -606,6 +606,10 @@ test('doctor human and JSON modes agree in an npx project without probing inject
     assert.equal(report.launchers.find(r => r.selected).version, '2.1.89');
     assert.match(check([...args, '--human']), /2\.1\.89.*Selected by Doctor/);
     assert.match(check(['doctor', 'claude-code', '--human']), /Files only/);
+    rmSync(launcher);
+    const missing = check([...args, '--human']);
+    assert.match(missing, /fix claude-code.*\[i\]/);
+    assert.doesNotMatch(missing, /install-plan/);
     assert.ok(!existsSync(join(home, 'shadow')));
     const override = JSON.parse(check(args, { AGENT_CLI_CLAUDE_PATH: shadow }));
     assert.equal(override.launchers.find(r => r.selected).version, '2.1.90');
