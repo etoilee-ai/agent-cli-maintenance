@@ -161,10 +161,20 @@ async function cleanup(state, command, home, ask, print, call) {
     .filter(row => row.launch.executable !== selected)
     .map(row => staleLink(row, command, home))
     .filter(Boolean);
-  if (!links.length) return print('No eligible unused broken links. No changes made.');
+  if (!links.length) {
+    print('No eligible unused broken links. No changes made.');
+    return;
+  }
   const key = reviewed.get(keep);
-  if (!selected || !key || keep.probe.status !== 'ok')
-    return print('Keep all links until the selected launcher passes a version check with [v]. No changes made.');
+  if (!selected || !key) {
+    print('No verifiable default launcher. Check PATH and the installation first. No changes made.');
+    return 'menu';
+  }
+  if (keep.probe.status !== 'ok') {
+    print('The selected launcher must pass a version check first. No changes made.');
+    print('Choose [v] only if you trust every path on the confirmation list. Then choose [c] again.');
+    return 'menu';
+  }
   async function checkSelection() {
     const fresh = await call('resolve', { rememberedLauncher: selected, bindProbe: true });
     if (!fresh || fresh.problem || fresh.executable !== selected || fresh.probe_key !== key)
@@ -372,7 +382,7 @@ export async function guide(
       }
     } else if (action === 'p') pathGuide(command, candidates, selected, print);
     else if (action === 'c') {
-      await cleanup(state, command, home, ask, print, call);
+      if ((await cleanup(state, command, home, ask, print, call)) === 'menu') continue;
       return;
     } else if (action === 'i' && missing) {
       state = await inventory();

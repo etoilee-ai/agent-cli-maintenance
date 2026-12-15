@@ -42,7 +42,9 @@ test('unverified, invalid, missing, manual and failed cases do not offer automat
     advice(report([local], { findings: [{ code: 'probe_failed' }] }), 'tool', true).tone,
     'bad',
   );
-  const broken = report([local, { ...npm, problem: 'broken_launcher' }]);
+  const broken = report([local, npm, { path: '~/bin/codex', problem: 'broken_launcher' }]);
+  const cleanup = advice(broken, 'tool', true).steps.find((step) => step.command === 'tool fix codex');
+  assert.match(cleanup.text, /trust every launcher.*runs each one.*separate confirmation/);
   assert.ok(commands(advice(broken, 'tool', true)).includes('tool fix codex'));
   assert.ok(!commands(advice(broken, 'tool', false)).some((c) => c.includes('fix')));
 });

@@ -298,9 +298,9 @@ test(
       guide('claude-code', {
         home,
         print: line => output.push(line),
-        ask: async () => {
+        ask: async question => {
           const answer = answers.shift();
-          return typeof answer === 'function' ? answer() : (answer ?? '');
+          return typeof answer === 'function' ? answer(question) : (answer ?? '');
         },
         invoke: (op, agent, options) =>
           run(op, agent, {
@@ -340,11 +340,17 @@ test(
     await session('u', 'UPDATE');
     assert.ok(existsSync(join(home, 'updated')), output.join('\n'));
     assert.match(output.join(' '), /Verified.*1\.2\.3/);
-    const unexpectedMove = () => assert.fail('MOVE requires a verified selected launcher');
-    await session('c', unexpectedMove);
+    let menuReturns = 0;
+    const backAtMenu = question => {
+      assert.match(question, /Choose an action/);
+      menuReturns++;
+      return '';
+    };
+    await session('c', backAtMenu);
     const working = readFileSync(file, 'utf8');
     writeFileSync(file, '#!/bin/sh\nexit 1\n');
-    await session('v', 'y', 'c', unexpectedMove);
+    await session('v', 'y', 'c', backAtMenu);
+    assert.equal(menuReturns, 2);
     assert.match(output.join(' '), /failed.*claude/);
     assert.ok(lstatSync(old).isSymbolicLink());
     writeFileSync(file, working);
@@ -357,7 +363,7 @@ test(
     );
     assert.ok(lstatSync(old).isSymbolicLink());
     writeFileSync(file, working);
-    await session('v', 'y', 'c', '');
+    await session('v', 'y', 'c', '', () => assert.fail('Cancelled cleanup should exit'));
     assert.ok(lstatSync(old).isSymbolicLink());
     await assert.rejects(
       session('v', 'y', 'c', () => {
@@ -370,7 +376,7 @@ test(
     assert.equal(readlinkSync(old), join(home, 'different'));
     unlinkSync(old);
     symlinkSync(join(home, 'gone'), old);
-    await session('v', 'y', 'c', 'MOVE');
+    await session('c', 'v', 'y', 'c', 'MOVE', () => assert.fail('MOVE should finish cleanup'));
     const backup = readdirSync(extra).find(name => name.startsWith('.agent-doctor-'));
     assert.ok(backup, output.join('\n'));
     assert.equal(readlinkSync(join(extra, backup, 'claude')), join(home, 'gone'));
