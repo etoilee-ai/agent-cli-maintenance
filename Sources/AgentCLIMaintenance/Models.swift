@@ -66,6 +66,7 @@ public struct CandidateSource: RawRepresentable, Decodable, Hashable, Sendable {
 public struct Capabilities: Decodable, Sendable {
     public let arch: String
     public let bundled: Bool
+    public let doctor: Bool?
     public let downloadStallTimeout: Bool?
     public let interactiveLogin: Bool
     public let nativeTimeouts: Bool?

@@ -255,7 +255,10 @@ test('desktop failures retain the native stage and signed OSStatus', { skip: pro
 test('doctor only probes on request, reports a pinned selection and minimizes paths', { skip }, async t => {
   const options = fixture(t);
   const caps = await run('capabilities', 'codex', options);
-  assert.ok(caps.value.operations.includes('doctor'));
+  assert.equal(caps.value.doctor, true);
+  // Older protocol 2 clients have a closed operations enum.
+  assert.ok(!caps.value.operations.includes('doctor'));
+  assert.ok(caps.value.operations.includes('discover'));
   const { value } = await run('doctor', 'codex', options);
   assert.equal(value.probed, false);
   assert.equal(value.launchers[0].version, null);

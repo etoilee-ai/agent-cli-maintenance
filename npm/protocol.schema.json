@@ -256,6 +256,10 @@
         "bundled": {
           "type": "boolean"
         },
+        "doctor": {
+          "description": "Kept separate because older protocol 2 clients reject unknown operation names.",
+          "type": "boolean"
+        },
         "download_stall_timeout": {
           "type": "boolean"
         },

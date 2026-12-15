@@ -12,6 +12,28 @@ esac
 
 """
 
+@Test func doctorUsesSeparateProtocolTwoCapability() async throws {
+    try await withTool(preflightScript + "exit 2") { client in
+        do {
+            _ = try await client.doctor(.codex)
+            Issue.record("Expected missing doctor capability")
+        } catch MaintenanceError.unsupported(.doctor) {}
+    }
+    try await withTool("""
+        case "$*" in
+          '--version --cancel-stdin') echo '{"protocol_version":2}' ;;
+          'capabilities codex --cancel-stdin')
+            echo '{"protocol_version":2,"provider":"Codex","operations":["discover"],"doctor":true,"interactive_login":false,"bundled":true,"os":"macos","arch":"arm64"}' ;;
+          'doctor codex --probe --cancel-stdin')
+            echo '{"provider":"Codex","os":"macos","arch":"arm64","probed":true,"launchers":[],"automatic_update":false,"findings":[]}' ;;
+          *) exit 2 ;;
+        esac
+        """) { client in
+        let result = try await client.doctor(.codex, probe: true)
+        #expect(result.value.probed)
+    }
+}
+
 @Test func typedNativeArguments() async throws {
     try await withTool(preflightScript + """
         case "$*" in

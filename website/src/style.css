@@ -1187,6 +1187,11 @@ footer .row {
 .entry-label .version-info {
   margin-left: auto;
 }
+.more-aliases {
+  margin-top: 8px;
+  font-size: 13px;
+  text-decoration: underline;
+}
 .entry-path {
   display: block;
   color: var(--soft);

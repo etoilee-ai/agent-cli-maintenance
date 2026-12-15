@@ -52,7 +52,7 @@ The check runs at most one version probe and one status probe. No installation, 
 
 ## Doctor reports
 
-Check for `doctor` in `capabilities.operations` before using it with an older tool. The CLI accepts `doctor codex` and `doctor claude-code`. The shortcut `doctor` returns `{"reports":[…]}` for Codex then Claude Code. The shortcut accepts only optional `--probe`. For a specific provider the same search directories, version probe and timeout controls apply as for discovery.
+Check for `capabilities.doctor == true` before requesting a report. An absent flag means unsupported. The optional flag keeps `capabilities.operations` readable by older protocol 2 clients that reject unknown operation names. The CLI accepts `doctor codex` and `doctor claude-code`. The shortcut `doctor` returns `{"reports":[…]}` for Codex then Claude Code. The shortcut accepts only optional `--probe`. For a specific provider the same search directories, version probe and timeout controls apply as for discovery.
 
 ```sh
 agent-cli-maintenance doctor

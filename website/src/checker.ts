@@ -1,6 +1,7 @@
 import type { DoctorLauncher, DoctorReport } from '../../npm/protocol';
 import { agents, providers, url, type Agent } from './site';
 import {
+  aliasPage,
   diagnosis,
   entryName,
   evidence,
@@ -164,7 +165,22 @@ function launcherDetails(
     add(label, 'span', row.aliases?.length ? 'On PATH directly or via alias' : 'On PATH');
   if (separateVersions) versionLabel(label, evidence(row), data.probed);
   add(item, 'code', row.path || 'No path available', 'entry-path');
-  for (const alias of row.aliases ?? []) add(item, 'code', 'Alias · ' + alias, 'entry-path');
+  if (row.aliases?.length) {
+    const aliases = row.aliases;
+    const list = add(item, 'div', '');
+    const more = add(item, 'button', '', 'more-aliases');
+    more.type = 'button';
+    let offset = 0;
+    function nextPage() {
+      const { items, remaining } = aliasPage(aliases, offset);
+      for (const alias of items) add(list, 'code', 'Alias · ' + alias, 'entry-path');
+      offset += items.length;
+      more.hidden = remaining === 0;
+      more.textContent = 'Show more aliases (' + remaining + ' remaining)';
+    }
+    more.onclick = nextPage;
+    nextPage();
+  }
   if (row.problem) add(item, 'p', issues[row.problem], 'bad');
   const index = data.launchers.indexOf(row);
   for (const f of data.findings.filter((f) => f.launcher === index)) {

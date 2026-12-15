@@ -212,6 +212,12 @@ export function groupLaunchers(data: DoctorReport) {
   return [...groups.values()].sort((a, b) => Number(b.selected) - Number(a.selected));
 }
 
+// Bound DOM work even for reports with many short aliases below the byte limit.
+export function aliasPage(aliases: string[], offset: number) {
+  const items = aliases.slice(offset, offset + 8);
+  return { items, remaining: aliases.length - offset - items.length };
+}
+
 export function diagnosis(data: DoctorReport) {
   const groups = groupLaunchers(data);
   const rows = data.launchers;
@@ -229,6 +235,22 @@ export function diagnosis(data: DoctorReport) {
         : selected.method
           ? groups[0].name + ' ' + name + ' selected'
           : 'Selected ' + name + ' launcher';
+  const older =
+    !!selected &&
+    !selected.owner &&
+    !selected.desktop &&
+    has('older_selected_version') &&
+    others.some((r) => r.version);
+  // The finding is global. Only name the newer installation when it is unambiguous.
+  const peers = groups.filter((g) => !g.selected && !g.rows[0].owner && g.rows[0].version);
+  const peer = peers.length === 1 ? peers[0] : null;
+  const comparison =
+    selected?.version && peer && selected.method && peer.rows[0].method
+      ? `${groups[0].name} ${selected.version} is selected. ${peer.name} has ${peer.rows[0].version}.`
+      : 'Another independent installation is newer.';
+  function withVersionWarning(detail: string) {
+    return older ? detail + ' ' + comparison : detail;
+  }
   function result(summary: string, detail: string, warning = false) {
     return { groups, title, summary, detail, warning };
   }
@@ -241,7 +263,11 @@ export function diagnosis(data: DoctorReport) {
       true,
     );
   if (has('desktop_unverified') || rows.some((r) => r.desktop && !r.owner))
-    return result('Review the desktop installation.', messages.desktop_unverified, true);
+    return result(
+      'Review the desktop installation.',
+      withVersionWarning(messages.desktop_unverified),
+      true,
+    );
   if (groups.some((g) => g.attention)) {
     const affected = groups.find((g) => g.attention)!;
     const failure = data.findings.find(
@@ -251,7 +277,9 @@ export function diagnosis(data: DoctorReport) {
     const problem = affected.rows.find((r) => r.problem)?.problem;
     return result(
       affected.name + ' needs attention.',
-      problem ? issues[problem] : failure ? messages[failure.code] : messages.launch_problem,
+      withVersionWarning(
+        problem ? issues[problem] : failure ? messages[failure.code] : messages.launch_problem,
+      ),
       true,
     );
   }
@@ -267,14 +295,6 @@ export function diagnosis(data: DoctorReport) {
     );
   if (others.length) {
     const competing = selected.on_path && others.some((r) => r.on_path);
-    const older = has('older_selected_version') && others.some((r) => r.version);
-    // The finding is global. Only name the newer installation when it is unambiguous.
-    const peers = groups.filter((g) => !g.selected && !g.rows[0].owner && g.rows[0].version);
-    const peer = peers.length === 1 ? peers[0] : null;
-    const comparison =
-      selected.version && peer && selected.method && peer.rows[0].method
-        ? `${groups[0].name} ${selected.version} is selected. ${peer.name} has ${peer.rows[0].version}.`
-        : 'Another independent installation is newer.';
     return result(
       older
         ? comparison

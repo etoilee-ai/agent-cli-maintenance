@@ -41,6 +41,7 @@ export type CandidateSource = "override" | "path" | "local_bin" | "claude_local"
 export type Capabilities = {
   "arch": string;
   "bundled": boolean;
+  "doctor"?: boolean;
   "download_stall_timeout"?: boolean;
   "interactive_login": boolean;
   "native_timeouts"?: boolean;

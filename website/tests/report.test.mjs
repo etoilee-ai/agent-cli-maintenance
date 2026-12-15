@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { diagnosis, entryName, evidence, parseReport, sharedEvidence } from '../src/report.ts';
+import {
+  aliasPage,
+  diagnosis,
+  entryName,
+  evidence,
+  parseReport,
+  sharedEvidence,
+} from '../src/report.ts';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -251,4 +258,38 @@ test('names the newer independent version only when there is one possible peer',
     report([first, npm, { ...npm, method: 'homebrew', version: '0.9.0' }]).summary,
     'Another independent installation is newer.',
   );
+});
+
+test('older selected version stays visible alongside a failing or unverified launcher', () => {
+  for (const code of ['probe_failed', 'desktop_unverified']) {
+    const third =
+      code === 'probe_failed'
+        ? { ...local, selected: false, method: 'homebrew' }
+        : { ...app, owner: null, desktop: { ...app.desktop, publisher: null, maintenance: null } };
+    const report = fixture(
+      [
+        { ...local, version: '1.0.0' },
+        { ...local, selected: false, method: 'npm', version: '1.0.1' },
+        third,
+      ],
+      {
+        probed: true,
+        findings: [
+          { code, severity: 'warning', launcher: 2 },
+          { code: 'older_selected_version', severity: 'warning', launcher: null },
+        ],
+      },
+    );
+    const result = diagnosis(report);
+    assert.match(result.detail, /failed|could not be verified/);
+    assert.match(result.detail, /Standalone 1.0.0 is selected. npm has 1.0.1./);
+    assert.equal(result.warning, true);
+  }
+});
+
+test('a large alias list renders in bounded batches without losing entries', () => {
+  const aliases = fixture([{ ...local, aliases: Array(100000).fill('a') }]).launchers[0].aliases;
+  assert.equal(aliasPage(aliases, 0).items.length, 8);
+  assert.equal(aliasPage(aliases, 8).remaining, 99984);
+  assert.deepEqual(aliasPage(['x', 'y', 'z'], 2), { items: ['z'], remaining: 0 });
 });

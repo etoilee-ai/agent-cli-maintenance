@@ -107,7 +107,8 @@ extension MaintenanceClient {
             return result
         }
         let caps = try await capabilities(selection.provider)
-        guard caps.operations.contains(op), budgets.isEmpty || caps.nativeTimeouts == true,
+        let supported = op == .doctor ? caps.doctor == true : caps.operations.contains(op)
+        guard supported, budgets.isEmpty || caps.nativeTimeouts == true,
               timeouts.downloadStall == nil || caps.downloadStallTimeout == true
         else { throw MaintenanceError.unsupported(op) }
         return try await request(T.self, args + budgets, progress: progress)
