@@ -36,6 +36,13 @@ export function advice(data: DoctorReport, tool: string, guided: boolean): Advic
     text: 'Open a fresh terminal. Once you trust the selected path, check its version, then recheck below and compare the two reports.',
     command: name + ' --version',
   };
+  const pins = new Set(
+    data.findings.filter((f) => f.code === 'requires_pin').map((f) => f.launcher),
+  );
+  const pinned = rows.some((row, i) => pins.has(i) && !row.desktop && !row.owner);
+  const reorder = rows.some(
+    (row, i) => !pins.has(i) && !row.selected && !row.desktop && !row.owner,
+  );
   const switchPath: Step = {
     title: 'Switch the default',
     text:
@@ -132,8 +139,16 @@ export function advice(data: DoctorReport, tool: string, guided: boolean): Advic
           },
     );
   }
-  if (multiple || (app && independent.length)) steps.push(switchPath);
-  else steps.push(path);
+  if (pinned)
+    steps.push({
+      title: 'Use an explicit path',
+      text:
+        'For entries marked as requiring an override, choose the trusted executable explicitly in your app. Reordering PATH cannot separate two entries in the same directory. Check the AGENT_CLI_' +
+        name.toUpperCase() +
+        '_PATH override used by this tool.',
+    });
+  if (reorder) steps.push(switchPath);
+  if (!multiple) steps.push(path);
   if (multiple)
     steps.push({
       title: 'Review cleanup',

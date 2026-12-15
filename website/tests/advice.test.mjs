@@ -74,3 +74,20 @@ test('recheck reports path, count and actual version changes only in matching co
   for (const extra of [{ provider: 'Claude Code' }, { os: 'windows' }, { arch: 'x86_64' }])
     assert.equal(comparison(first, report([local], extra)), null);
 });
+
+test('shadowed Windows siblings require a pin while a third directory can still be reordered', () => {
+  const pin = { code: 'requires_pin', launcher: 1, severity: 'info' };
+  const config = { os: 'windows', findings: [pin] };
+  const sameDir = advice(report([local, npm], config), 'tool', true);
+  assert.match(
+    sameDir.steps.find((step) => step.title === 'Use an explicit path').text,
+    /AGENT_CLI_CODEX_PATH/,
+  );
+  assert.ok(!sameDir.steps.some((step) => step.title === 'Switch the default'));
+  const third = advice(
+    report([local, npm, { ...npm, path: 'C:/another/codex.exe' }], config),
+    'tool',
+    true,
+  );
+  assert.ok(third.steps.some((step) => step.title === 'Switch the default'));
+});

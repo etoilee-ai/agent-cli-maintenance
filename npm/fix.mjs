@@ -54,15 +54,26 @@ function pathGuide(command, rows, print) {
   const windows = process.platform === 'win32';
   print('Check the shell you actually use. Aliases, editor settings and npx can change the selection.');
   print(windows ? 'Get-Command ' + command + ' -All' : 'type -a ' + command);
+  if (rows.some(row => row.requires_pin))
+    print(
+      'Pinned entries need an explicit trusted executable in your app. PATH cannot distinguish launchers in the same directory. Check any AGENT_CLI_' +
+        command.toUpperCase() +
+        '_PATH override.',
+    );
   for (const row of rows) {
     if (!row.desktop && !row.application_owner && row.search_dir && !row.requires_pin && !row.launch.problem)
       print('  ' + (row.launch.method ?? 'Check source') + ' directory  ' + display(row.search_dir));
   }
-  print(
-    windows
-      ? 'Move the preferred trusted directory earlier in your user Path using Environment Variables. Check system Path precedence.'
-      : 'In your shell profile, put the preferred trusted bin directory before competing entries in PATH.',
-  );
+  if (
+    rows.some(
+      row => !row.requires_pin && row.search_dir && !row.launch.problem && !row.desktop && !row.application_owner,
+    )
+  )
+    print(
+      windows
+        ? 'Move the preferred trusted directory earlier in your user Path using Environment Variables. Check system Path precedence.'
+        : 'In your shell profile, put the preferred trusted bin directory before competing entries in PATH.',
+    );
   print('Save the old order first. Reopen the terminal and editor, then check the path again.');
   print('If you trust that path, run ' + command + ' --version. Restore the old order to undo.');
 }
@@ -99,11 +110,35 @@ function staleLink(row, command, home) {
     try {
       statSync(path);
     } catch (error) {
-      if (error.code === 'ENOENT') return { path, target, id: [stat.dev, stat.ino, stat.ctimeNs].join('/') };
+      if (error.code === 'ENOENT') return { path, target, dev: stat.dev, ino: stat.ino, changed: stat.ctimeNs };
     }
   } catch {
     /* Inaccessible or changing entries require manual review. */
   }
+}
+
+// A rename may change ctime. Verify the moved inode and link contents before
+// reporting success. A concurrent installer may already own the original name.
+export function verifyBackup(backup, link) {
+  try {
+    const moved = lstatSync(backup, { bigint: true });
+    if (
+      moved.isSymbolicLink() &&
+      moved.dev === link.dev &&
+      moved.ino === link.ino &&
+      readlinkSync(backup) === link.target
+    )
+      return;
+  } catch {
+    /* Give the recovery location even if the backup cannot be read. */
+  }
+  throw new Error(
+    'Backup identity mismatch. Inspect ' +
+      backup +
+      ' and ' +
+      link.path +
+      ' before restoring. No automatic restore was attempted to avoid overwriting another entry.',
+  );
 }
 
 async function cleanup(rows, selected, command, home, ask, print, call) {
@@ -128,17 +163,85 @@ async function cleanup(rows, selected, command, home, ask, print, call) {
   const row = rows.find(r => r.launch.executable === link.path);
   function recheck() {
     const fresh = staleLink(row, command, home);
-    if (fresh?.id !== link.id || fresh.target !== link.target) throw new Error('Link changed. No move performed.');
+    if (
+      !fresh ||
+      fresh.dev !== link.dev ||
+      fresh.ino !== link.ino ||
+      fresh.changed !== link.changed ||
+      fresh.target !== link.target
+    )
+      throw new Error('Link changed. No move performed.');
   }
   recheck();
   const backup = join(mkdtempSync(join(dirname(link.path), '.agent-doctor-')), command);
   recheck();
   renameSync(link.path, backup);
+  verifyBackup(backup, link);
   print('Backup: ' + backup + '. To undo, move it back to ' + link.path + ' only if that name is still free.');
   const checked = await call('resolve', { rememberedLauncher: selected });
   if (checked.problem || checked.executable !== selected)
     throw new Error('Review the selected path after cleanup.');
   print('Selected launcher unchanged.');
+}
+
+// Remember launcher and interpreter identities before prompting. Probe each
+// reviewed path in an exclusive native override, never the whole search path.
+function fingerprint(launch) {
+  if (launch.problem || !launch.executable || !launch.resolved) return null;
+  try {
+    const files = [launch.executable, launch.resolved, launch.node].filter(Boolean);
+    if (files.some(file => unsafe.test(file) || !isAbsolute(file))) return null;
+    return JSON.stringify(
+      files.map(file => {
+        const stat = statSync(file, { bigint: true });
+        const entry = lstatSync(file, { bigint: true });
+        if (!stat.isFile()) throw new Error('Not a launcher');
+        return [
+          realpathSync.native(file),
+          entry.dev,
+          entry.ino,
+          entry.ctimeNs,
+          stat.dev,
+          stat.ino,
+          stat.size,
+          stat.ctimeNs,
+          stat.mtimeNs,
+        ].map(String);
+      }),
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function probeReviewed(state, command, call) {
+  const key = 'AGENT_CLI_' + command.toUpperCase() + '_PATH';
+  for (const [row, stamp] of state.reviewed) {
+    const launch = row.launch;
+    const env = { ...process.env };
+    for (const name of Object.keys(env)) if (name.toUpperCase() === key) delete env[name];
+    env[key] = launch.executable;
+    const pinned = await call('resolve', { env });
+    const changed = () => new Error('Launcher changed. Run fix again to review the current paths.');
+    if (
+      pinned.executable !== launch.executable ||
+      pinned.resolved !== launch.resolved ||
+      pinned.node !== launch.node ||
+      fingerprint(pinned) !== stamp
+    )
+      throw changed();
+    const { candidates } = await call('discover', { env, probe: true });
+    const [result] = candidates;
+    if (
+      candidates.length !== 1 ||
+      result.launch.executable !== launch.executable ||
+      result.launch.resolved !== launch.resolved ||
+      result.launch.node !== launch.node ||
+      fingerprint(result.launch) !== stamp
+    )
+      throw changed();
+    row.probe = result.probe;
+  }
 }
 
 export async function guide(
@@ -158,8 +261,8 @@ export async function guide(
     signal.throwIfAborted();
     return result.value;
   }
-  async function inventory(probe) {
-    const { candidates } = await call('discover', { probe });
+  async function inventory() {
+    const { candidates } = await call('discover', { probe: false });
     const launch = await call('resolve');
     const selected = candidates.find(
       c =>
@@ -170,12 +273,24 @@ export async function guide(
         c.launch.method === launch.method &&
         c.launch.node === launch.node,
     );
+    const reviewed = new Map();
+    for (const row of candidates) {
+      if (row.probe.status !== 'not_requested') continue;
+      const stamp = fingerprint(row.launch);
+      if (stamp) reviewed.set(row, stamp);
+    }
+    return { candidates, selected, reviewed, missing: !candidates.length && launch.problem === 'missing_cli' };
+  }
+  function show({ candidates, selected, reviewed }) {
     print('\nAgent Doctor · ' + agent + ' · ' + candidates.length + ' launcher(s)');
     for (const row of candidates) {
       const owner =
         row.application_owner?.name ?? (row.desktop?.claude_desktop?.publisher ? 'Claude Desktop' : null);
       const source = owner || (row.desktop ? 'Check app publisher' : (row.launch.method ?? 'Unknown source'));
-      const status = row.launch.problem || row.probe.version || row.probe.status.replaceAll('_', ' ');
+      const status =
+        row.launch.problem ||
+        row.probe.version ||
+        (reviewed.has(row) ? row.probe.status.replaceAll('_', ' ') : 'unavailable');
       print(
         (selected === row ? '* Selected ' : '           ') +
           display(source) +
@@ -190,10 +305,10 @@ export async function guide(
       print('Review the parent app and update it through its publisher.');
     else if (candidates.some(c => c.desktop || c.application_owner))
       print('Keep app-managed copies. Update them separately through their parent apps.');
-    return { candidates, selected, missing: !candidates.length && launch.problem === 'missing_cli' };
   }
 
-  let state = await inventory(false);
+  let state = await inventory();
+  show(state);
   for (;;) {
     const { candidates, selected, missing } = state;
     const path = selected?.launch.executable;
@@ -205,19 +320,27 @@ export async function guide(
       !selected.requires_pin &&
       !unsafe.test(path) &&
       ['not_requested', 'ok'].includes(selected.probe.status);
-    print('\n[v] Run trusted launchers to check versions   [l] Look up npm latest online');
+    if (state.reviewed.size) print('[v] Check the listed available launchers');
+    print('[l] Look up npm latest online');
     print('[p] Review PATH   [c] Review cleanup   [Enter] Keep and exit');
     if (canPlan) print('[u] Preview update for the selected CLI');
     if (missing) print('[i] Preview first installation');
     const action = (await ask('Choose an action: ')).trim().toLowerCase();
     signal.throwIfAborted();
     if (!action || action === 'q') return;
-    if (action === 'v') {
+    if (action === 'v' && state.reviewed.size) {
+      print('Only these paths will be checked:');
+      for (const row of state.reviewed.keys()) {
+        print('  ' + display(row.launch.executable) + ' → ' + display(row.launch.resolved));
+        if (row.launch.node) print('  Node: ' + display(row.launch.node));
+      }
       if (
-        (await ask('Run all available launchers for versions? Continue only if you trust every path. [y/N] ')) ===
+        (await ask('Run these launchers for versions? Continue only if you trust every listed path. [y/N] ')) ===
         'y'
-      )
-        state = await inventory(true);
+      ) {
+        await probeReviewed(state, command, call);
+        show(state);
+      }
     } else if (action === 'l') {
       try {
         const version = await latest(pkg, request, signal);
@@ -232,6 +355,17 @@ export async function guide(
       await cleanup(candidates, path, command, home, ask, print, call);
       return;
     } else if (action === 'i' && missing) {
+      state = await inventory();
+      if (!state.missing) {
+        show(state);
+        continue;
+      }
+      if (
+        (await ask(
+          'The preview may run a version probe if a CLI appears. Continue only if you trust the search paths. [y/N] ',
+        )) !== 'y'
+      )
+        continue;
       const plan = await call('install-plan');
       print(
         display(

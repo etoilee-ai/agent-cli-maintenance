@@ -134,7 +134,7 @@ test('Unix SIGTERM is forwarded and the wrapper waits for child exit', { skip: p
   assert.deepEqual(await exited, { code: 42, signal: null });
 });
 
-const { guide } = await import(pathToFileURL(join(root, 'npm/fix.mjs')).href);
+const { guide, verifyBackup } = await import(pathToFileURL(join(root, 'npm/fix.mjs')).href);
 
 test('fix refuses piped confirmation and unknown arguments without launching a provider', () => {
   for (const args of [['codex'], ['claude-code', '--yes'], ['__proto__'], []]) {
@@ -245,9 +245,13 @@ test('fix keeps network and probe opt-ins separate and compares only validated n
   await local.done;
   assert.equal(requests, 0);
   assert.ok(local.calls.every(([, options]) => !options.probe));
-  const online = fixSession(['v', 'y', 'l', ''], { request });
+  const online = fixSession(['v', 'y', 'l', ''], {
+    request,
+    launch: { executable: process.execPath, resolved: process.execPath },
+  });
   await online.done;
   assert.equal(requests, 1);
+  assert.equal(online.calls.find(([, opts]) => opts.probe)[1].env.AGENT_CLI_CODEX_PATH, process.execPath);
   assert.match(online.output.join(' '), /Below npm latest/);
   for (const bad of [
     undefined,
@@ -295,8 +299,39 @@ test(
           const answer = answers.shift();
           return typeof answer === 'function' ? answer() : (answer ?? '');
         },
-        invoke: (op, agent, options) => run(op, agent, { ...options, env, executable: binary, timeoutMs: 5000 }),
+        invoke: (op, agent, options) =>
+          run(op, agent, {
+            ...options,
+            env: options.env ? { ...env, AGENT_CLI_CLAUDE_PATH: options.env.AGENT_CLI_CLAUDE_PATH } : env,
+            executable: binary,
+            timeoutMs: 5000,
+          }),
       });
+    await session(
+      'v',
+      () => {
+        unlinkSync(old);
+        writeFileSync(old, '#!/bin/sh\necho unexpected > "$HOME/probed"\n', { mode: 0o700 });
+        return 'y';
+      },
+      '',
+    );
+    assert.ok(!existsSync(join(home, 'probed')));
+    unlinkSync(old);
+    symlinkSync(join(home, 'gone'), old);
+    await assert.rejects(
+      session('v', () => {
+        writeFileSync(file, '#!/bin/sh\necho unexpected > "$HOME/probed"\n', { mode: 0o700 });
+        return 'y';
+      }),
+      /Launcher changed/,
+    );
+    assert.ok(!existsSync(join(home, 'probed')));
+    writeFileSync(
+      file,
+      '#!/bin/sh\nif [ "$1" = update ]; then echo yes > "$HOME/updated"; fi\necho "1.2.3 (Claude Code)"\n',
+      { mode: 0o700 },
+    );
     await session('u', '');
     assert.ok(!existsSync(join(home, 'updated')));
     await session('u', 'UPDATE');
@@ -320,6 +355,14 @@ test(
     assert.ok(backup, output.join('\n'));
     assert.equal(readlinkSync(join(extra, backup, 'claude')), join(home, 'gone'));
     assert.equal(readlinkSync(selected), file);
+    const moved = join(extra, backup, 'claude');
+    const original = lstatSync(moved, { bigint: true });
+    const expected = { dev: original.dev, ino: original.ino, target: readlinkSync(moved), path: selected };
+    unlinkSync(moved);
+    writeFileSync(moved, 'replacement');
+    assert.throws(() => verifyBackup(moved, expected), /Backup identity mismatch/);
+    assert.equal(readFileSync(moved, 'utf8'), 'replacement');
+    assert.equal(readlinkSync(selected), file);
     assert.throws(() => lstatSync(old), { code: 'ENOENT' });
     symlinkSync(file, old);
     await session('c', 'MOVE');
@@ -330,3 +373,31 @@ test(
     assert.ok(lstatSync(old).isSymbolicLink());
   },
 );
+
+test('first install preview refreshes discovery and waits for explicit probe consent', async () => {
+  for (const [appears, consent] of [
+    [true, 'y'],
+    [false, 'n'],
+    [false, 'y'],
+  ]) {
+    let scans = 0,
+      plans = 0;
+    const answers = ['i', consent, ''];
+    await guide('codex', {
+      print: () => {},
+      ask: async question => {
+        if (question.includes('[y/N]')) assert.match(question, /version probe/);
+        return answers.shift() ?? '';
+      },
+      invoke: async op => {
+        if (op === 'discover') scans++;
+        if (op === 'install-plan') plans++;
+        const launch = { problem: 'missing_cli' };
+        const candidates = appears && scans === 2 ? [{ launch, probe: { status: 'unavailable' } }] : [];
+        return { kind: 'response', ok: true, value: op === 'discover' ? { candidates } : launch };
+      },
+    });
+    assert.equal(scans, 2);
+    assert.equal(plans, !appears && consent === 'y' ? 1 : 0);
+  }
+});
