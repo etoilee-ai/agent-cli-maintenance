@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.6.2
+
+- The npm CLI restores the original PATH for recognizable npx prefixes in `doctor` and `fix`. Compare Doctor’s selection with the affected shell when aliases, overrides or project launchers are involved.
+- Add `--human` to npm `doctor` for a readable terminal summary. Get color-coded next steps and update previews in `fix`. Cancel a preview to return to the menu. The default Doctor output and native protocol remain JSON.
+- Agent Doctor now highlights one next step and compares measured versions, selected paths and broken launcher counts on recheck. Version checks stay enabled by default on the website. Uncheck before copying for a files-only report.
+- Find both web checkers, terminal commands and developer integration instructions in the English and Chinese quick starts.
+
 ## 0.6.1
 
 - Get provider-specific next steps in Agent Doctor and compare the selected path, measured version and launcher count on recheck. Both checkers now link to the guided repair command for eligible installations.

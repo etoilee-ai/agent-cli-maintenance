@@ -1,5 +1,5 @@
 import type { DoctorLauncher, DoctorReport } from '../../npm/protocol';
-import { advice, comparison, type Advice } from './advice';
+import { advice, comparison, type Step } from './advice';
 import { agents, providers, url, type Agent } from './site';
 import {
   aliasPage,
@@ -35,7 +35,6 @@ const copyLink = document.querySelector<HTMLButtonElement>('#copy-link')!;
 const reset = document.querySelector<HTMLButtonElement>('#reset')!;
 const recheck = document.querySelector<HTMLButtonElement>('#recheck')!;
 let lastReport: DoctorReport | undefined;
-const checkVersions = document.querySelector<HTMLButtonElement>('#check-versions')!;
 const command = document.querySelector<HTMLElement>('#command')!;
 const probe = document.querySelector<HTMLInputElement>('#probe')!;
 const probeOn = document.querySelector<HTMLElement>('#probe-on')!;
@@ -194,42 +193,42 @@ function launcherDetails(
     add(item, 'p', manual[data.manual_reason]);
 }
 
-function showActions(plan: Advice, sample: boolean) {
-  const panel = add(report, 'section', '', 'next');
-  add(panel, 'h3', 'What should I do?');
-  const buttons = add(panel, 'div', '', 'choices');
-  const body = add(panel, 'div', '', 'instructions');
-  plan.steps.forEach((step, index) => {
-    const button = add(buttons, 'button', step.title, 'choice');
-    button.type = 'button';
-    button.onclick = () => {
-      for (const child of buttons.children)
-        child.setAttribute('aria-pressed', String(child === button));
-      body.replaceChildren();
-      add(body, 'p', step.text);
-      if (!step.command || sample) return;
-      const line = add(body, 'div', '', 'command row');
-      const code = add(line, 'code', step.command);
-      const action = add(line, 'button', 'Copy', 'pill');
-      action.type = 'button';
-      action.setAttribute('aria-live', 'polite');
-      action.onclick = async () => {
-        try {
-          await navigator.clipboard.writeText(code.textContent!);
-          action.textContent = 'Copied ✓';
-        } catch {
-          window.getSelection()?.selectAllChildren(code);
-          action.textContent = '⌘C / Ctrl+C';
-        }
-        setTimeout(() => (action.textContent = 'Copy'), 2000);
-      };
-    };
-    if (index === 0) button.click();
-    else button.setAttribute('aria-pressed', 'false');
-  });
-  body.setAttribute('aria-live', 'polite');
-  if (sample)
-    add(panel, 'small', 'Example only. Check your setup for commands tailored to your report.');
+function instructions(parent: HTMLElement, step: Step, sample: boolean) {
+  const body = add(parent, 'div', '', 'instructions');
+  add(body, 'p', step.text);
+  if (!step.command || sample) return;
+  const line = add(body, 'div', '', 'command row');
+  const code = add(line, 'code', step.command);
+  const action = add(line, 'button', 'Copy', 'pill');
+  action.type = 'button';
+  action.setAttribute('aria-live', 'polite');
+  action.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(code.textContent!);
+      action.textContent = 'Copied ✓';
+    } catch {
+      window.getSelection()?.selectAllChildren(code);
+      action.textContent = '⌘C / Ctrl+C';
+    }
+    setTimeout(() => (action.textContent = 'Copy'), 2000);
+  };
+}
+
+function showChange(change: NonNullable<ReturnType<typeof comparison>>) {
+  const panel = add(report, 'section', '', 'change');
+  add(panel, 'h3', change.headline);
+  const columns = add(panel, 'div', '', 'compare');
+  for (const [label, row] of [
+    ['Previous check', change.old],
+    ['This check', change.current],
+  ] as const) {
+    const cell = add(columns, 'div', '');
+    add(cell, 'small', label);
+    add(cell, 'strong', row?.version ?? (row ? 'Not measured' : 'No default'));
+    if (row) add(cell, 'code', row.path);
+  }
+  add(panel, 'p', change.detail);
+  if (change.note) add(panel, 'p', change.note);
 }
 
 function show(data: DoctorReport, sample: boolean) {
@@ -259,17 +258,27 @@ function show(data: DoctorReport, sample: boolean) {
     ].join(' · '),
     'eyebrow',
   );
-  const plan = advice(data, checker.dataset.tool!, checker.dataset.guided === 'true');
-  if (!sample && lastReport) {
-    const change = comparison(lastReport, data);
-    if (change) add(report, 'p', change, 'change');
-  }
-  add(report, 'strong', plan.status, 'health ' + plan.tone);
+  const change = !sample && lastReport ? comparison(lastReport, data) : null;
+  if (change) showChange(change);
+  const plan = advice(
+    data,
+    checker.dataset.tool!,
+    checker.dataset.guided === 'true',
+    change?.unchanged,
+  );
+  if (!change?.unchanged || plan.tone !== 'neutral')
+    add(report, 'strong', plan.status, 'health ' + plan.tone);
   const heading = add(report, 'h2', title);
   heading.tabIndex = -1;
   const callout = add(report, 'div', '', warning ? 'callout warning' : 'callout');
   add(callout, 'strong', summary);
   add(callout, 'p', detail);
+  const [firstStep, ...more] = plan.steps;
+  const panel = add(report, 'section', '', 'next');
+  add(panel, 'h3', firstStep.title);
+  instructions(panel, firstStep, sample);
+  if (sample)
+    add(panel, 'small', 'Example only. Check your setup for commands tailored to your report.');
   groups.forEach((group, index) => {
     const { rows, selected, attention, name } = group;
     const first = rows[0];
@@ -278,7 +287,7 @@ function show(data: DoctorReport, sample: boolean) {
     const toggle = add(details, 'summary', '');
     const info = add(toggle, 'span', '', 'entry-name');
     add(info, 'strong', name);
-    if (selected) add(info, 'span', 'Selected', 'active');
+    if (selected) add(info, 'span', 'Selected by Doctor', 'active');
     if (attention) add(info, 'span', 'Needs review', 'bad');
     if (first.owner) {
       const types = [...new Set(rows.filter((r) => r.desktop).map(entryName))];
@@ -295,19 +304,32 @@ function show(data: DoctorReport, sample: boolean) {
     if (first.owner) add(details, 'p', 'Managed by ' + first.owner + '. Update through the app.');
     for (const row of rows) launcherDetails(details, row, data, rows.length > 1, !shared);
   });
+  if (more.length) {
+    const extras = add(report, 'details', '', 'more-actions');
+    add(extras, 'summary', 'More options (' + more.length + ')');
+    for (const step of more) {
+      const item = add(extras, 'details', '');
+      add(item, 'summary', step.title);
+      instructions(item, step, sample);
+    }
+  }
   const canProbe =
     !data.probed &&
     data.launchers.some((row) => !row.problem && (!row.desktop || row.owner)) &&
     !data.launchers.some((row) => row.desktop && !row.owner);
-  showActions(plan, sample);
-  recheck.hidden = sample || canProbe;
+  if (firstStep.probe && canProbe && !sample) {
+    const action = add(panel, 'button', 'Get version check command →', 'pill primary');
+    action.type = 'button';
+    action.onclick = () => startRecheck(true);
+  }
+  recheck.hidden = sample;
+  recheck.classList.toggle('primary', !firstStep.probe);
   if (!sample) {
     input.value = '';
     clearPrevious();
     lastReport = data;
     setError('');
   }
-  checkVersions.hidden = sample || !canProbe;
   reset.classList.toggle('primary', sample);
   reset.dataset.sample = String(sample);
   reset.textContent = sample ? 'Check my setup →' : 'Clear & start over';
@@ -427,9 +449,10 @@ function clearPrevious() {
   rerun.hidden = true;
 }
 
-checkVersions.onclick = recheck.onclick = () => {
-  report.querySelector('.next')?.remove();
-  report.querySelector('.change')?.remove();
+recheck.onclick = () => startRecheck(!!lastReport?.probed);
+
+function startRecheck(withVersions: boolean) {
+  report.querySelectorAll('.next, .more-actions, .change').forEach((node) => node.remove());
   const card = add(archive, 'div', '', 'report');
   card.append(...Array.from(report.childNodes));
   card.querySelector('.eyebrow')!.textContent = 'Previous report · ' + product.name;
@@ -437,11 +460,13 @@ checkVersions.onclick = recheck.onclick = () => {
   previous.open = false;
   results.hidden = true;
   form.hidden = false;
-  const unverified = lastReport?.launchers.some((row) => row.desktop && !row.owner);
-  setProbe(!unverified && (!checkVersions.hidden || !!lastReport?.probed));
+  const unverified =
+    lastReport?.launchers.some((row) => row.desktop && !row.owner) ||
+    lastReport?.findings.some((f) => f.code === 'desktop_unverified');
+  setProbe(!unverified && withVersions);
   copy.focus({ preventScroll: true });
   form.scrollIntoView({ block: 'start' });
-};
+}
 
 function resetChecker() {
   clearPrevious();

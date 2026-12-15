@@ -35,17 +35,17 @@ const faq=[
         </div>
         <p id="rerun" hidden>Run the command again and paste the new JSON to compare with your previous report.</p>
         <div class="step"><i>1</i>Run this in your terminal</div>
-        <div class="command row">
-          <code id="command" data-prefix={prefix}>{command}</code>
-          <button class="pill" type="button" id="copy" aria-describedby="trust" aria-live="polite">Copy</button>
-        </div>
         <div class="hint">
           <label class="row"><input type="checkbox" id="probe" checked aria-describedby="trust"/>Check versions <small>Recommended</small></label>
           <span id="trust" aria-live="polite">
             {local?'Local build. ':'Node.js 20+ · npx downloads the tool. '}
-            <span id="probe-on">Runs each available CLI. Uncheck before copying if you don’t trust every launcher.</span>
+            <span id="probe-on">Runs each available CLI. If you’re unsure about any launcher, uncheck before copying to inspect files only.</span>
             <span id="probe-off" hidden>Inspects files without running the CLIs. Some versions may be unknown.</span>
           </span>
+        </div>
+        <div class="command row">
+          <code id="command" data-prefix={prefix}>{command}</code>
+          <button class="pill" type="button" id="copy" aria-describedby="trust" aria-live="polite">Copy</button>
         </div>
         <div class="paste-label">
           <label class="step" for="json"><i>2</i>Paste the JSON output</label>
@@ -65,7 +65,7 @@ const faq=[
       </form>
       <div id="results" hidden>
         <div class="report" aria-live="polite"></div>
-        <div class="center formbuttons"><button class="pill primary" id="check-versions" hidden>Get version check command →</button>
+        <div class="center formbuttons">
           <button class="pill primary" type="button" id="recheck" hidden>Recheck setup →</button>
           <button class="pill" id="reset">Check my setup →</button></div>
       </div>

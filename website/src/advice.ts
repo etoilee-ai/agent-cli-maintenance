@@ -7,12 +7,17 @@ export function supportsFix(version: string): boolean {
   return major > 0 || minor > 6 || (minor === 6 && patch >= 1);
 }
 
-export type Step = { title: string; text: string; command?: string };
+export type Step = { title: string; text: string; command?: string; probe?: boolean };
 export type Advice = { status: string; tone: 'good' | 'review' | 'bad' | 'neutral'; steps: Step[] };
 
 // Commands use only build configuration and allowlisted constants. Pasted paths,
 // versions, ownership labels and updater arguments never become shell input.
-export function advice(data: DoctorReport, tool: string, guided: boolean): Advice {
+export function advice(
+  data: DoctorReport,
+  tool: string,
+  guided: boolean,
+  unchanged = false,
+): Advice {
   const codex = data.provider === 'Codex';
   const agent = codex ? 'codex' : 'claude-code';
   const name = codex ? 'codex' : 'claude';
@@ -31,11 +36,15 @@ export function advice(data: DoctorReport, tool: string, guided: boolean): Advic
     !selected.desktop &&
     independent.some((row) => !row.selected && row.version);
   const multiple = independent.length > 1;
+  const project = (path: string) => /(?:^|[\\/])node_modules[\\/]\.bin[\\/]/i.test(path);
+  const localBin = selected && project(selected.path);
   const steps: Step[] = [];
   const result = (status: string, tone: Advice['tone']): Advice => ({ status, tone, steps });
   const path: Step = {
     title: 'Check the shell path',
-    text: 'Run this in the affected terminal. Compare the first result with Selected. Check aliases, overrides and your editor’s executable setting if they differ.',
+    text: localBin
+      ? 'Doctor selected a project launcher. npx may put it ahead of your usual CLI. Compare the first result in your original terminal with the selected path before changing anything.'
+      : 'In the affected terminal, compare the first result with the path selected by Doctor. Aliases, npx and editor settings can change which copy runs.',
     command: windows ? 'Get-Command ' + name + ' -All' : 'type -a ' + name,
   };
   const verify: Step = {
@@ -48,7 +57,7 @@ export function advice(data: DoctorReport, tool: string, guided: boolean): Advic
   );
   const pinned = rows.some((row, i) => pins.has(i) && !row.desktop && !row.owner);
   const reorder = rows.some(
-    (row, i) => !pins.has(i) && !row.selected && !row.desktop && !row.owner,
+    (row, i) => !project(row.path) && !pins.has(i) && !row.selected && !row.desktop && !row.owner,
   );
   const switchPath: Step = {
     title: 'Switch the default',
@@ -73,8 +82,10 @@ export function advice(data: DoctorReport, tool: string, guided: boolean): Advic
     steps.push(
       {
         title: 'Preview installation',
-        text: 'Check the publisher, source and location. This requests a plan and may check an existing CLI’s version. Trust the path first. If you already installed this CLI, check the shell path first.',
-        command: tool + ' install-plan ' + agent,
+        text: guided
+          ? 'Check your shell path first if you already installed this CLI. Choose [i] in the same terminal to preview the source and location. Confirm only if you trust the search paths. The preview may check a newly available CLI’s version.'
+          : 'Check the publisher, source and location. This requests a plan and may check an existing CLI’s version. Trust the path first. If you already installed this CLI, check the shell path first.',
+        command: tool + (guided ? ' fix ' : ' install-plan ') + agent,
       },
       path,
       verify,
@@ -88,7 +99,7 @@ export function advice(data: DoctorReport, tool: string, guided: boolean): Advic
         text:
           data.selection_problem === 'invalid_override'
             ? 'Correct the explicit CLI path or remove its override before changing PATH.'
-            : 'Review the flagged paths above. Repair the affected installation through its original installer or parent app. A failed version check alone does not prove the installation is broken.',
+            : 'Review the flagged paths below. Repair the affected installation through its original installer or parent app. A failed version check alone does not prove the installation is broken.',
       },
       path,
     );
@@ -102,8 +113,23 @@ export function advice(data: DoctorReport, tool: string, guided: boolean): Advic
         !pins.has(index) &&
         (row.path === '~/bin/' + name || row.path === '~/.local/bin/' + name),
     );
-    if (guided && data.os === 'macos' && selected && !selected.problem && !data.selection_problem && homeLink)
-      steps.push({
+    const selectedFailed = data.findings.some(
+      (f) =>
+        (f.code === 'probe_failed' || f.code === 'probe_unavailable') &&
+        f.launcher != null &&
+        rows[f.launcher]?.selected,
+    );
+    if (
+      guided &&
+      data.os === 'macos' &&
+      selected &&
+      !selected.problem &&
+      !selectedFailed &&
+      !data.selection_problem &&
+      !localBin &&
+      homeLink
+    )
+      steps.unshift({
         title: 'Review broken links',
         text: 'Choose [c] first to check whether a broken link can be backed up. If prompted, confirm [v] only if you trust every launcher it lists. It runs each one to check versions. Once the selected launcher passes, choose [c] again. A backup requires separate confirmation.',
         command: tool + ' fix ' + agent,
@@ -112,6 +138,34 @@ export function advice(data: DoctorReport, tool: string, guided: boolean): Advic
   }
   const app = !!(selected.owner || selected.desktop);
   const manager = selected.method;
+  if (!data.probed) {
+    steps.push({
+      title: 'Confirm versions first',
+      text: 'File checks can only give version hints. Review the paths below. If you trust every launcher, run a version check to measure them.',
+      probe: true,
+    });
+  }
+  if (localBin || multiple) steps.push(path);
+  if (localBin) return result('Project launcher selected', 'review');
+  if (!data.probed) {
+    if (!multiple) steps.push(path);
+    return result('Versions not confirmed', 'neutral');
+  }
+  const checkFirst = unchanged && !app && !multiple;
+  if (checkFirst) steps.push(path);
+  if (
+    !unchanged &&
+    !app &&
+    manager &&
+    data.automatic_update &&
+    !multiple &&
+    rows.length === 1 &&
+    selected.version
+  )
+    steps.push({
+      title: 'No repair needed for this check',
+      text: 'Doctor read the version and found no competing launcher. It did not check the latest release.',
+    });
   if (app || (!multiple && rows.some((r) => r.owner))) {
     steps.push({
       title: 'Keep app-managed copies',
@@ -126,8 +180,13 @@ export function advice(data: DoctorReport, tool: string, guided: boolean): Advic
       text: 'Review the selected path and its original installer. Follow that installer’s instructions for manual updates.',
     });
   }
-  if (older || multiple) steps.push(path);
-  if (!app && manager && data.automatic_update) {
+  if (
+    !app &&
+    manager &&
+    data.automatic_update &&
+    selected.version &&
+    !pins.has(rows.indexOf(selected))
+  ) {
     const origin =
       manager === 'npm'
         ? 'npm prefix'
@@ -141,7 +200,7 @@ export function advice(data: DoctorReport, tool: string, guided: boolean): Advic
         ? {
             title: 'Review an update',
             text:
-              'In the terminal, choose the update preview. Check the selected path and ' +
+              'Once the shell path matches, choose [u] to preview the update. Check the selected path and ' +
               origin +
               ' before confirming. The tool rechecks the target and verifies the result.',
             command: tool + ' fix ' + agent,
@@ -165,7 +224,7 @@ export function advice(data: DoctorReport, tool: string, guided: boolean): Advic
         '_PATH override used by this tool.',
     });
   if (reorder) steps.push(switchPath);
-  if (!multiple) steps.push(path);
+  if (!multiple && !checkFirst) steps.push(path);
   if (multiple)
     steps.push({
       title: 'Review cleanup',
@@ -184,34 +243,64 @@ export function advice(data: DoctorReport, tool: string, guided: boolean): Advic
   if (older) return result('Older local version selected', 'review');
   if (multiple) return result('Multiple independent installations', 'review');
   if (!app && !manager) return result('Unknown installation source', 'review');
-  if (!data.probed || rows.some((r) => !r.version))
-    return result('Versions not confirmed', 'neutral');
+  if (rows.some((r) => !r.version)) return result('Versions not confirmed', 'neutral');
+  if (unchanged) return result('Version unchanged', 'neutral');
   if (app && independent.length) return result('App launcher selected', 'review');
   return result(rows.length > 1 ? 'Normal coexistence' : 'Version check passed', 'good');
 }
 
-export function comparison(before: DoctorReport, after: DoctorReport): string | null {
+// Only order measured stable versions. Do not rank metadata, prereleases,
+// or arbitrary strings in pasted reports.
+function versionChange(from: string, to: string) {
+  const stable = /^(0|[1-9]\d{0,19})\.(0|[1-9]\d{0,19})\.(0|[1-9]\d{0,19})$/;
+  if (!stable.test(from) || !stable.test(to)) return 'Measured version changed';
+  const a = from.split('.').map(BigInt);
+  const b = to.split('.').map(BigInt);
+  const i = a.findIndex((v, index) => v !== b[index]);
+  return a[i] > b[i] ? 'Selected version is lower' : 'Selected version is newer';
+}
+
+export function comparison(before: DoctorReport, after: DoctorReport) {
   if (before.provider !== after.provider || before.os !== after.os || before.arch !== after.arch)
     return null;
-  const selected = (d: DoctorReport) => d.launchers.find((row) => row.selected);
-  const old = selected(before);
-  const current = selected(after);
+  const old = before.launchers.find((row) => row.selected);
+  const current = after.launchers.find((row) => row.selected);
+  const samePath = !!old && !!current && old.path === current.path;
   const path = !current
     ? 'No default now'
     : !old
       ? 'Default found'
-      : old.path === current.path
+      : samePath
         ? 'Same selected path'
         : 'Selected path changed';
-  return (
-    path +
-    ' · ' +
-    (old?.version ?? 'unknown') +
-    ' → ' +
-    (current?.version ?? 'unknown') +
-    ' · Launchers ' +
-    before.launchers.length +
-    ' → ' +
-    after.launchers.length
-  );
+  const unchanged = !!(samePath && old.version && old.version === current.version);
+  const headline =
+    !old || !current
+      ? path
+      : !old.version || !current.version
+        ? 'Version comparison unavailable'
+        : unchanged
+          ? 'Same path and version'
+          : old.version === current.version
+            ? 'Different path, same version'
+            : versionChange(old.version, current.version);
+  const broken = (d: DoctorReport) =>
+    d.launchers.filter((row) => row.problem === 'broken_launcher').length;
+  const brokenCount = broken(before);
+  const remaining = broken(after);
+  const note =
+    brokenCount !== remaining
+      ? (brokenCount > remaining ? 'Fewer' : 'More') +
+        ' broken launchers reported (' + brokenCount + ' → ' + remaining + ').'
+      : unchanged
+        ? 'Expected a newer version? Check that you updated this path.'
+        : '';
+  return {
+    headline,
+    note,
+    unchanged,
+    old,
+    current,
+    detail: path + ' · Launchers ' + before.launchers.length + ' → ' + after.launchers.length,
+  };
 }

@@ -1,6 +1,8 @@
 # JSON protocol version 2
 
-Run `agent-cli-maintenance --version` to read `{"name":"agent-cli-maintenance","version":"0.6.1","protocol_version":2}`. The package version changes with releases; protocol version 2 describes the shapes below. `--help` returns `usage` and the supported `agents` array. These metadata operations do not discover a provider or run an installer.
+This document describes the native executable. For npm-only terminal reports and interactive help see [Terminal reports](node.md#terminal-reports).
+
+Run `agent-cli-maintenance --version` to read `{"name":"agent-cli-maintenance","version":"0.6.2","protocol_version":2}`. The package version changes with releases; protocol version 2 describes the shapes below. `--help` returns `usage` and the supported `agents` array. These metadata operations do not discover a provider or run an installer.
 
 For provider operations, use `agent-cli-maintenance OPERATION AGENT [OPTIONS]`. AGENT is `codex` or `claude-code`. The `--probe` and `--bind-probe` switches take no value. Other operation options use separate argument/value pairs. Only `--search-dir DIR` can repeat. Unknown options and incomplete pairs fail. Pass arguments as an array rather than constructing a shell command.
 

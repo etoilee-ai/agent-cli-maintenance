@@ -1254,44 +1254,86 @@ footer .row {
 .health.neutral {
   color: var(--soft);
 }
+.checker form > .command {
+  margin-bottom: 20px;
+}
+.checker .hint {
+  margin-bottom: 10px;
+}
 .change {
-  background: #eef5ff;
-  color: #204e88;
-  padding: 10px 14px;
-  border-radius: 10px;
-  margin: 0 0 14px;
+  background: #f6f8fb;
+  border: 1px solid #dfe5ed;
+  border-radius: 12px;
+  padding: 15px 17px;
+  margin: 0 0 18px;
   font-size: 13px;
-  overflow-wrap: anywhere;
 }
-.next {
-  margin-top: 21px;
+.change p {
+  margin-top: 5px;
 }
-.next h3 {
-  font-size: 17px;
-  letter-spacing: -0.035em;
-}
-.choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+.compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
   margin: 12px 0;
 }
-.choice {
-  font-weight: 550;
-  font-size: 13px;
-  padding: 9px 12px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
+.compare small,
+.compare code {
+  display: block;
+  color: var(--soft);
+  font-size: 12px;
 }
-.choice[aria-pressed='true'] {
-  color: var(--on);
+.compare strong {
+  display: block;
+  font: 600 18px/1.6 var(--mono);
+}
+.compare div + div {
+  border-left: 1px solid #dfe5ed;
+  padding-left: 14px;
+}
+.report .callout,
+.report .callout.warning {
+  padding: 0;
+  background: none;
+  margin: 9px 0 16px;
+}
+.report .active {
+  color: var(--blueink);
+}
+.next {
+  margin: 14px 0;
+  padding: 16px;
+  border-radius: 12px;
+  background: #fff9e6;
+  border: 1px solid #f3e6b6;
+}
+.next h3,
+.change h3 {
+  font-size: 17px;
+  letter-spacing: -0.025em;
+}
+.next .pill {
   background: var(--pop);
-  border-color: #e9b735;
+  color: var(--on);
+  border-color: transparent;
+}
+.next > .pill {
+  margin-top: 10px;
+}
+.report .more-actions summary {
+  grid-template-columns: minmax(0, 1fr) 14px;
+}
+.more-actions details {
+  margin-left: 14px;
+}
+.more-actions details:last-child {
+  border: 0;
+}
+.more-actions .instructions {
+  margin: 0 0 12px;
 }
 .instructions {
-  background: var(--sub);
-  border-radius: 12px;
-  padding: 14px;
+  margin-top: 5px;
   font-size: 14px;
   line-height: 1.55;
 }
@@ -1309,13 +1351,12 @@ footer .row {
   color: var(--soft);
 }
 @media (max-width: 500px) {
-  .choices {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+  .compare {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .choice {
-    padding: 8px 5px;
-    min-height: 44px;
+  .compare div + div {
+    border-left: none;
+    padding-left: 0;
   }
   .instructions .command {
     align-items: flex-start;
