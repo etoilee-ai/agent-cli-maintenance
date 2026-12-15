@@ -256,6 +256,7 @@ pub struct UpdatePlan {
 pub enum Operation {
     Capabilities,
     Discover,
+    Doctor,
     Check,
     Resolve,
     Inspect,
@@ -361,6 +362,9 @@ pub struct Capabilities {
     pub arch: String,
     pub bundled: bool,
     pub operations: Vec<Operation>,
+    /// Kept separate because older protocol 2 clients reject unknown operation names.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub doctor: bool,
     pub interactive_login: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub native_timeouts: bool,
@@ -623,6 +627,7 @@ pub enum ProtocolMessage {
     Request(CommandRequest),
     Launch(LaunchInfo),
     Discovery(Discovery),
+    Doctor(crate::DoctorReport),
     Capabilities(Capabilities),
     Check(Check),
     Inspection(Inspection),

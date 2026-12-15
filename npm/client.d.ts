@@ -1,6 +1,7 @@
-import type { Operation, LoginPlan, Discovery, Check, Capabilities, LaunchInfo, Inspection, Verification, UpdatePlan, CliInstallPlan, Install, Update, Authentication, ErrorResponse, ProgressEvent } from './protocol.js';
+import type { Operation, LoginPlan, DoctorReport, Discovery, Check, Capabilities, LaunchInfo, Inspection, Verification, UpdatePlan, CliInstallPlan, Install, Update, Authentication, ErrorResponse, ProgressEvent } from './protocol.js';
 export * from './protocol.js';
 export interface Responses {
+  doctor: DoctorReport;
   discover: Discovery;
   check: Check;
   capabilities: Capabilities;
@@ -28,7 +29,7 @@ export interface CommonRunOptions {
 export type NativeTimeouts<K extends Operation> = {
   totalMs?: number;
   cleanupMs?: number;
-  probeMs?: K extends 'discover' | 'check' | 'verify' | 'inspect' | 'install-plan' | 'install' | 'update' ? number : never;
+  probeMs?: K extends 'doctor' | 'discover' | 'check' | 'verify' | 'inspect' | 'install-plan' | 'install' | 'update' ? number : never;
   authenticationMs?: K extends 'check' | 'auth-status' | 'login-plan' | 'login' | 'install' ? number : never;
   updateMs?: K extends 'update' ? number : never;
   downloadStallMs?: K extends 'install' ? number : never;
@@ -36,7 +37,7 @@ export type NativeTimeouts<K extends Operation> = {
   loginMs?: K extends 'login' ? number : never;
 };
 export type RunOptions<K extends Operation = Operation> = CommonRunOptions &
-  (K extends 'discover'
+  (K extends 'doctor' | 'discover'
     ? { probe: true; timeouts?: NativeTimeouts<K> } | { probe?: false; timeouts?: { totalMs?: number; probeMs?: never; cleanupMs?: never } }
     : { probe?: never } & (K extends 'capabilities' | 'resolve' | 'plan' ? { timeouts?: never } : { timeouts?: NativeTimeouts<K> })) &
   (K extends 'capabilities' ? { searchDirs?: never } : { searchDirs?: readonly string[] }) &

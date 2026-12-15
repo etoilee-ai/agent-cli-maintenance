@@ -1,0 +1,28 @@
+# Agent Doctor
+
+Three static Astro pages for the Agent CLI Maintenance project. The browser reads pasted reports locally. No backend, analytics or model API is required. The only promotional destination is HeyDeer.
+
+Both checkers suggest `doctor <provider> --probe` by default. This runs available launchers to read their versions. Uncheck **Check versions** before copying to inspect files only. The CLI itself still requires an explicit `--probe` to run launchers.
+
+## Local preview on macOS
+
+Use Node.js 24. From the repository root, build the local binary first so that the checker can show a runnable command before npm publication.
+
+```sh
+cargo build --locked --bin agent-cli-maintenance
+export LOCAL_DOCTOR="$PWD/target/debug/agent-cli-maintenance"
+cd website
+npm ci --ignore-scripts
+npm run check
+npm run build
+DOCTOR_TEST_BINARY="$LOCAL_DOCTOR" npm test
+npm run preview
+```
+
+Open http://127.0.0.1:4873/agent-cli-maintenance/ . The integration test uses local fixtures and overrides both providers. Use `npm run dev` for live updates. The optional LOCAL_DOCTOR override embeds a local shell path in the generated HTML. Never deploy that output.
+
+## GitHub Pages
+
+The production build runs in a clean checkout without LOCAL_DOCTOR. Production commands pin the CLI version from the root package.json. Deployment checks that this version exists on npm. After registry verification for a new version, select **GitHub Actions** as the Pages source, set the repository Actions variable `AGENT_DOCTOR_PAGES=true` and run **Agent Doctor website** on main. Subsequent website changes on main deploy automatically when the pinned version is available. For a version bump, rerun the website workflow on main after publishing the CLI. Pull requests only build and test.
+
+The default canonical home is https://etoilee-ai.github.io/agent-cli-maintenance/ . The sitemap lives at `/agent-cli-maintenance/sitemap.xml`. A project site does not own the host-level robots.txt. To move the site, set SITE_ORIGIN to the new origin and SITE_BASE to the path with leading and trailing slashes. Rebuild, check the sitemap, update incoming links and redirect old URLs.

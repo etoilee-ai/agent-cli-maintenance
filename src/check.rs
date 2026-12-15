@@ -25,6 +25,7 @@ pub fn capabilities(target: Target<'_>) -> Capabilities {
         arch: std::env::consts::ARCH.into(),
         bundled: crate::providers::SUPPORTED_TARGET,
         operations,
+        doctor: true,
         interactive_login: false,
         native_timeouts: true,
         payload_progress: observable,

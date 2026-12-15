@@ -1,6 +1,6 @@
 # JSON protocol version 2
 
-Run `agent-cli-maintenance --version` to read `{"name":"agent-cli-maintenance","version":"0.5.0","protocol_version":2}`. The package version changes with releases; protocol version 2 describes the shapes below. `--help` returns `usage` and the supported `agents` array. These metadata operations do not discover a provider or run an installer.
+Run `agent-cli-maintenance --version` to read `{"name":"agent-cli-maintenance","version":"0.6.0","protocol_version":2}`. The package version changes with releases; protocol version 2 describes the shapes below. `--help` returns `usage` and the supported `agents` array. These metadata operations do not discover a provider or run an installer.
 
 For provider operations, use `agent-cli-maintenance OPERATION AGENT [OPTIONS]`. AGENT is `codex` or `claude-code`. The `--probe` switch takes no value. Other operation options use separate argument/value pairs. Only `--search-dir DIR` can repeat. Unknown options and incomplete pairs fail. Pass arguments as an array rather than constructing a shell command.
 
@@ -12,6 +12,7 @@ Operations that run children also accept [native timeouts](#native-timeouts).
 
 | Operation | Options | Result |
 | --- | --- | --- |
+| `doctor` | `--probe` | Home-relative display paths, selection, advisory update facts and structured findings. |
 | `discover` | `--probe` | Ordered `candidates` array with launch facts, sources and version evidence. |
 | `capabilities` | None | Protocol version, provider, build OS and architecture, packaging and supported operations. |
 | `check` | `--remembered-launcher PATH`, `--minimum VERSION`, `--channel-version VERSION` | Combined facts for one selection. |
@@ -48,6 +49,25 @@ Call `check codex --minimum 1.0.0` with your own requirements and optionally a r
 | `busy`, `manual_required`, `target_changed` or `shutdown` | Follow [structured recovery](#structured-errors-and-recovery). Discard a changed selection. Stop automatic retries on unconfirmed cleanup. |
 
 The check runs at most one version probe and one status probe. No installation, update or sign-in runs. The check does not return an update key or reserve a future launch.
+
+## Doctor reports
+
+Check for `capabilities.doctor == true` before requesting a report. An absent flag means unsupported. The optional flag keeps `capabilities.operations` readable by older protocol 2 clients that reject unknown operation names. The CLI accepts `doctor codex` and `doctor claude-code`. The shortcut `doctor` returns `{"reports":[…]}` for Codex then Claude Code. The shortcut accepts only optional `--probe`. For a specific provider the same search directories, version probe and timeout controls apply as for discovery.
+
+```sh
+agent-cli-maintenance doctor
+agent-cli-maintenance doctor codex --probe
+```
+
+Default inventory does not run candidates. Only pass `--probe` if you trust the discovered launchers. The operation never requests login, installation or updates. A completed report exits 0 even when it contains warnings or errors. Operation failures use the normal error response. Rust callers use `client.doctor(target, &options, probe)`, Swift uses `try await client.doctor(.codex)` and Node uses `run('doctor', 'codex', { probe: true })`.
+
+Each report contains the provider display name, OS, architecture, probe flag, selection problem, update availability and reason, launchers and findings. The optional `launcher` index in a finding is zero-based. Selection matches the resolved environment, including overrides and fallback directories. It does not predict shell aliases or another app’s PATH. The optional `on_path` indicates an exact directory match in the supplied PATH for the launcher or one of its `aliases`. Alias paths refer to the same discovery candidate and are never probed separately.
+
+- `version` records a successful CLI probe. Without one, a recognized native installation can provide an `inferred_version` from the resolved release path. For verified Claude Desktop entries, `desktop.claude_desktop.declared_version` is bundle metadata. Neither hint participates in version comparisons.
+- `owner` identifies the verified managing app. Group Codex native and wrapper entries by owner and `owner_path`, and Claude Desktop fixed and downloaded entries by owner. Keep the individual paths, probe outcomes and selection within each group. `desktop_unverified` means app management could not be established.
+- `different_versions` is informational. `older_selected_version` compares independent launchers only and excludes pre-release alternatives when the selection is stable. No remote latest-version lookup is performed. Always request a new plan before an update.
+
+Home prefixes become `~`. Other paths may contain sensitive text. Reports omit authentication, raw probe errors, updater arguments and target keys. Treat paths as display-only. The web checkers accept either the selected provider’s report or the combined response.
 
 ## Choosing among installations
 

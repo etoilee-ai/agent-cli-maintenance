@@ -159,6 +159,18 @@ impl MaintenanceClient {
         })
     }
 
+    /// Diagnose the selected launcher and alternatives. Only probe trusted executables.
+    pub fn doctor(
+        &self,
+        target: Target<'_>,
+        options: &OperationOptions,
+        probe: bool,
+    ) -> Result<DoctorReport, Error> {
+        self.run(options, Stage::Discovery, |control| {
+            doctor::collect(&self.host, target, probe, false, control)
+        })
+    }
+
     /// Collect version, authentication and available actions against one selection.
     pub fn check(
         &self,

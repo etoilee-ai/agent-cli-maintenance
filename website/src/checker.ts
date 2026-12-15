@@ -1,0 +1,461 @@
+import type { DoctorLauncher, DoctorReport } from '../../npm/protocol';
+import { agents, providers, url, type Agent } from './site';
+import {
+  aliasPage,
+  diagnosis,
+  entryName,
+  evidence,
+  issues,
+  manual,
+  messages,
+  parseReport,
+  ReportMismatch,
+  sizeError,
+  tooLarge,
+  sharedEvidence,
+} from './report';
+
+const checker = document.querySelector<HTMLElement>('.checker')!;
+let agent = checker.dataset.agent as Agent;
+let product = providers[agent];
+const form = document.querySelector('form')!;
+const input = document.querySelector('textarea')!;
+const error = document.querySelector<HTMLElement>('.alert')!;
+const results = document.querySelector<HTMLElement>('#results')!;
+const report = results.querySelector<HTMLElement>('.report')!;
+const previous = document.querySelector<HTMLDetailsElement>('#previous')!;
+const archive = document.querySelector<HTMLElement>('#archive')!;
+const clear = document.querySelector<HTMLButtonElement>('#clear')!;
+const rerun = document.querySelector<HTMLElement>('#rerun')!;
+const analyzeButton = document.querySelector<HTMLButtonElement>('#analyze')!;
+const analyzeLabel = analyzeButton.textContent!;
+let suggestedAgent: Agent | undefined;
+const copyLink = document.querySelector<HTMLButtonElement>('#copy-link')!;
+const reset = document.querySelector<HTMLButtonElement>('#reset')!;
+const checkVersions = document.querySelector<HTMLButtonElement>('#check-versions')!;
+const command = document.querySelector<HTMLElement>('#command')!;
+const probe = document.querySelector<HTMLInputElement>('#probe')!;
+const probeOn = document.querySelector<HTMLElement>('#probe-on')!;
+const probeOff = document.querySelector<HTMLElement>('#probe-off')!;
+const copy = document.querySelector<HTMLButtonElement>('#copy')!;
+
+function example(): DoctorReport {
+  const claude = agent === 'claude-code';
+  const [first, second] = product.paths;
+  const owner = claude ? 'Claude Desktop' : 'ChatGPT';
+  return {
+    provider: product.provider,
+    os: 'macos',
+    arch: 'aarch64',
+    probed: true,
+    selection_problem: null,
+    automatic_update: true,
+    manual_reason: null,
+    launchers: [
+      {
+        method: 'native',
+        path: first[1],
+        on_path: true,
+        selected: true,
+        version: first[2],
+        problem: null,
+        owner: null,
+      },
+      {
+        method: claude ? 'homebrew' : 'npm',
+        path: second[1],
+        on_path: true,
+        selected: false,
+        version: second[2],
+        problem: null,
+        owner: null,
+      },
+      {
+        method: null,
+        path: claude
+          ? '~/Library/Application Support/Claude/claude-code/2.1.90/example/claude.app/Contents/MacOS/claude'
+          : '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex',
+        selected: false,
+        version: second[2],
+        problem: null,
+        owner,
+        desktop: {
+          kind: 'native',
+          maintenance: 'parent_application',
+          publisher: claude ? null : 'openai',
+          claude_desktop: claude
+            ? { layout: 'download', publisher: 'anthropic', declared_version: second[2] }
+            : null,
+        },
+      },
+      {
+        method: null,
+        path: claude
+          ? '~/Library/Application Support/Claude/claude-code-fixed/a/claude.app/Contents/MacOS/claude'
+          : '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex',
+        selected: false,
+        version: second[2],
+        problem: null,
+        owner,
+        desktop: {
+          kind: claude ? 'native' : 'wrapper',
+          maintenance: 'parent_application',
+          publisher: claude ? null : 'openai',
+          claude_desktop: claude
+            ? { layout: 'fixed', publisher: 'anthropic', declared_version: second[2] }
+            : null,
+        },
+      },
+    ],
+    findings: [
+      { code: 'multiple_launchers', severity: 'info', launcher: null },
+      { code: 'different_versions', severity: 'info', launcher: null },
+      { code: 'older_selected_version', severity: 'warning', launcher: null },
+      { code: 'app_managed', severity: 'info', launcher: 2 },
+      { code: 'app_managed', severity: 'info', launcher: 3 },
+    ],
+  };
+}
+
+// Pasted strings are text only. No remote requests, HTML interpolation or generated shell commands.
+function add<K extends keyof HTMLElementTagNameMap>(
+  parent: HTMLElement,
+  tag: K,
+  value: string,
+  style = '',
+) {
+  const child = document.createElement(tag);
+  child.textContent = value;
+  child.className = style;
+  parent.append(child);
+  return child;
+}
+function versionLabel(
+  parent: HTMLElement,
+  first: ReturnType<typeof sharedEvidence>,
+  probed: boolean,
+) {
+  const box = add(parent, 'span', '', 'version-info');
+  if (!first) {
+    add(box, 'span', 'See versions');
+    return;
+  }
+  add(
+    box,
+    'code',
+    first.version ? 'v' + first.version : 'Unknown',
+    first.source === 'Probed' ? 'good' : '',
+  );
+  if (first.source !== 'Probed')
+    add(box, 'small', first.version ? first.source : probed ? 'Unavailable' : 'Probe to check');
+}
+
+function launcherDetails(
+  parent: HTMLElement,
+  row: DoctorLauncher,
+  data: DoctorReport,
+  grouped: boolean,
+  separateVersions: boolean,
+) {
+  const item = add(parent, 'div', '', 'entry');
+  const label = add(item, 'div', '', 'entry-label');
+  if (row.desktop || grouped) add(label, 'strong', entryName(row));
+  if (grouped && row.selected) add(label, 'span', 'Selected', 'active');
+  if (row.on_path)
+    add(label, 'span', row.aliases?.length ? 'On PATH directly or via alias' : 'On PATH');
+  if (separateVersions) versionLabel(label, evidence(row), data.probed);
+  add(item, 'code', row.path || 'No path available', 'entry-path');
+  if (row.aliases?.length) {
+    const aliases = row.aliases;
+    const list = add(item, 'div', '');
+    const more = add(item, 'button', '', 'more-aliases');
+    more.type = 'button';
+    let offset = 0;
+    function nextPage() {
+      const { items, remaining } = aliasPage(aliases, offset);
+      for (const alias of items) add(list, 'code', 'Alias · ' + alias, 'entry-path');
+      offset += items.length;
+      more.hidden = remaining === 0;
+      more.textContent = 'Show more aliases (' + remaining + ' remaining)';
+    }
+    more.onclick = nextPage;
+    nextPage();
+  }
+  if (row.problem) add(item, 'p', issues[row.problem], 'bad');
+  const index = data.launchers.indexOf(row);
+  for (const f of data.findings.filter((f) => f.launcher === index)) {
+    if (f.code === 'app_managed' || (f.code === 'launch_problem' && row.problem)) continue;
+    add(item, 'p', messages[f.code], f.severity === 'info' ? '' : 'bad');
+  }
+  if (row.selected && !row.owner && !row.desktop && !data.automatic_update && data.manual_reason)
+    add(item, 'p', manual[data.manual_reason]);
+}
+
+function show(data: DoctorReport, sample: boolean) {
+  form.hidden = true;
+  results.hidden = false;
+  report.replaceChildren();
+  const { groups, title, summary, detail, warning } = diagnosis(data);
+  const count = data.launchers.length;
+  const measured = data.launchers.filter((row) => row.version).length;
+  const platform = data.os === 'macos' ? 'macOS' : data.os === 'windows' ? 'Windows' : data.os;
+  const arch = data.os === 'macos' && data.arch === 'aarch64' ? 'Apple silicon' : data.arch;
+  add(
+    report,
+    'div',
+    [
+      sample ? 'Example' : 'Your report',
+      platform,
+      arch,
+      count + (count === 1 ? ' launcher' : ' launchers'),
+      ...(data.probed && count
+        ? [
+            measured === count
+              ? 'Versions checked'
+              : measured + ' of ' + count + ' versions checked',
+          ]
+        : []),
+    ].join(' · '),
+    'eyebrow',
+  );
+  const heading = add(report, 'h2', title);
+  heading.tabIndex = -1;
+  const callout = add(report, 'div', '', warning ? 'callout warning' : 'callout');
+  add(callout, 'strong', summary);
+  add(callout, 'p', detail);
+  groups.forEach((group, index) => {
+    const { rows, selected, attention, name } = group;
+    const first = rows[0];
+    const details = add(report, 'details', '');
+    details.open = selected || attention || (index === 0 && !groups[0].selected);
+    const toggle = add(details, 'summary', '');
+    const info = add(toggle, 'span', '', 'entry-name');
+    add(info, 'strong', name);
+    if (selected) add(info, 'span', 'Selected', 'active');
+    if (attention) add(info, 'span', 'Needs review', 'bad');
+    if (first.owner) {
+      const types = [...new Set(rows.filter((r) => r.desktop).map(entryName))];
+      add(
+        info,
+        'small',
+        [rows.length + (rows.length === 1 ? ' launcher' : ' launchers'), ...types].join(' · '),
+      );
+    } else if (!selected && first.method) {
+      add(info, 'code', first.path, 'preview-path');
+    }
+    const shared = sharedEvidence(rows);
+    versionLabel(toggle, shared, data.probed);
+    if (first.owner) add(details, 'p', 'Managed by ' + first.owner + '. Update through the app.');
+    for (const row of rows) launcherDetails(details, row, data, rows.length > 1, !shared);
+  });
+  const canProbe =
+    !data.probed &&
+    data.launchers.some((row) => !row.problem && (!row.desktop || row.owner)) &&
+    !data.launchers.some((row) => row.desktop && !row.owner);
+  if (count) {
+    const verify =
+      data.os === 'windows'
+        ? 'Get-Command ' + product.command + ' -All'
+        : 'type -a ' + product.command;
+    add(add(report, 'p', 'Confirm your shell’s search order with ', 'verify'), 'code', verify);
+    if (canProbe)
+      add(
+        report,
+        'p',
+        'No CLI was run. To confirm versions, run a new command for trusted launchers and paste its output.',
+        'verify',
+      );
+  }
+  if (!sample) {
+    input.value = '';
+    clearPrevious();
+    setError('');
+  }
+  checkVersions.hidden = sample || !canProbe;
+  reset.classList.toggle('primary', sample);
+  reset.dataset.sample = String(sample);
+  reset.textContent = sample ? 'Check my setup →' : 'Clear & start over';
+  heading.focus({ preventScroll: true });
+  report.scrollIntoView({ block: 'start' });
+}
+
+// Switch using only the known route. The pasted text never enters history or storage.
+function selectAgent(next: Agent) {
+  history.replaceState(null, '', url(next));
+  document.body.classList.replace(agent, next);
+  agent = next;
+  checker.dataset.agent = agent;
+  product = providers[agent];
+  document.title = product.name + ' Installation Checker | Agent Doctor';
+  const canonical = document.querySelector<HTMLLinkElement>('link[rel=canonical]')!;
+  canonical.href = new URL(url(agent), canonical.href).href;
+  const image = new URL('../' + agent + '.png', canonical.href).href;
+  const metadata: Record<string, string> = {
+    'og:title': document.title,
+    'og:url': canonical.href,
+    'og:image': image,
+    'og:image:alt': document.title,
+    description: product.description,
+    'og:description': product.description,
+  };
+  document.querySelectorAll<HTMLMetaElement>('meta').forEach((tag) => {
+    const key = tag.name || tag.getAttribute('property');
+    if (key && Object.hasOwn(metadata, key)) tag.content = metadata[key];
+  });
+  const schema = document.querySelector<HTMLScriptElement>('script[type="application/ld+json"]')!;
+  schema.textContent = JSON.stringify({
+    ...JSON.parse(schema.textContent!),
+    name: document.title,
+    description: product.description,
+    url: canonical.href,
+    image,
+  });
+  document.querySelectorAll<HTMLAnchorElement>('nav a').forEach((link) => {
+    if (link.pathname === url(agent)) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
+  document.querySelector('#agent-name')!.textContent = product.name;
+  document.querySelector('#intro')!.textContent = product.intro;
+  document.querySelector('#faq-name')!.textContent = product.name + ' troubleshooting';
+  document.querySelectorAll<HTMLDetailsElement>('.faq details').forEach((item, i) => {
+    item.open = false;
+    if (i >= product.faq.length) return;
+    const [question, answer] = product.faq[i];
+    item.querySelector('summary')!.textContent = question;
+    item.querySelector('p')!.textContent = answer;
+  });
+  input.placeholder = '{ "provider": "' + product.provider + '", "launchers": [ … ] }';
+  setProbe(probe.checked);
+}
+
+function setError(message: string) {
+  suggestedAgent = undefined;
+  analyzeButton.textContent = analyzeLabel;
+  error.textContent = message;
+  input.setAttribute('aria-invalid', String(!!message));
+}
+
+function analyze(target: Agent) {
+  try {
+    const data = parseReport(input.value, providers[target].provider);
+    if (target === agent && !previous.hidden && probe.checked && !data.probed) {
+      setError(
+        'This report has no version checks. Run the command above with --probe and paste the new JSON, or uncheck Check versions to use this report.',
+      );
+      input.focus();
+      return;
+    }
+    if (target !== agent) selectAgent(target);
+    show(data, false);
+  } catch (err) {
+    setError(err instanceof Error ? err.message : 'Check the report format.');
+    if (err instanceof ReportMismatch) {
+      const next = agents.find((key) => providers[key].provider === err.provider);
+      if (next) {
+        error.textContent = 'This is a ' + providers[next].name + ' report.';
+        suggestedAgent = next;
+        analyzeButton.textContent = 'Analyze with ' + providers[next].name + ' →';
+      }
+    }
+    if (suggestedAgent) analyzeButton.focus();
+    else input.focus();
+  }
+}
+
+form.onsubmit = (event) => {
+  event.preventDefault();
+  analyze(suggestedAgent ?? agent);
+};
+input.onpaste = (event) => {
+  const text = event.clipboardData?.getData('text/plain');
+  if (!text) return;
+  const next =
+    input.value.slice(0, input.selectionStart) +
+    text.replace(/\r\n?/g, '\n') +
+    input.value.slice(input.selectionEnd);
+  if (tooLarge(next)) {
+    event.preventDefault();
+    setError(sizeError);
+  }
+};
+input.oninput = () => setError(tooLarge(input.value) ? sizeError : '');
+document.querySelectorAll<HTMLButtonElement>('[data-example]').forEach((button) => {
+  button.onclick = () => show(example(), true);
+});
+
+function clearPrevious() {
+  previous.hidden = clear.hidden = true;
+  previous.open = false;
+  archive.replaceChildren();
+  rerun.hidden = true;
+}
+
+checkVersions.onclick = () => {
+  const card = add(archive, 'div', '', 'report');
+  card.append(...Array.from(report.childNodes));
+  card.querySelector('.eyebrow')!.textContent = 'Previous report · ' + product.name;
+  previous.hidden = clear.hidden = false;
+  previous.open = false;
+  results.hidden = true;
+  form.hidden = false;
+  setProbe(true);
+  copy.focus({ preventScroll: true });
+  form.scrollIntoView({ block: 'start' });
+};
+
+function resetChecker() {
+  clearPrevious();
+  setProbe(probe.defaultChecked);
+  input.value = '';
+  setError('');
+  results.hidden = true;
+  report.replaceChildren();
+  form.hidden = false;
+}
+function returnToForm() {
+  if (reset.dataset.sample === 'true' && !results.hidden) {
+    results.hidden = true;
+    report.replaceChildren();
+    form.hidden = false;
+  } else {
+    resetChecker();
+  }
+  copy.focus({ preventScroll: true });
+  form.scrollIntoView({ block: 'start' });
+}
+reset.onclick = clear.onclick = returnToForm;
+
+function setProbe(enabled: boolean) {
+  probe.checked = enabled;
+  probeOn.hidden = !enabled;
+  probeOff.hidden = enabled;
+  rerun.hidden = !enabled || previous.hidden;
+  command.textContent = command.dataset.prefix! + agent + (enabled ? ' --probe' : '');
+  copy.textContent = 'Copy';
+}
+probe.onchange = () => {
+  setProbe(probe.checked);
+  if (!previous.hidden) setError('');
+};
+window.addEventListener('pageshow', () => setProbe(probe.checked));
+copy.onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(command.textContent!);
+    copy.textContent = 'Copied ✓';
+  } catch {
+    window.getSelection()?.selectAllChildren(command);
+    copy.textContent = '⌘C / Ctrl+C';
+  }
+  setTimeout(() => (copy.textContent = 'Copy'), 2300);
+};
+copyLink.onclick = async () => {
+  const link = new URL(url(agent), location.origin).href;
+  try {
+    await navigator.clipboard.writeText(link);
+    copyLink.textContent = 'Link copied ✓';
+    setTimeout(() => (copyLink.textContent = 'Copy page link'), 2300);
+  } catch {
+    window.prompt('Copy this link to open the checker on your computer', link);
+  }
+};
+window.addEventListener('pagehide', resetChecker);

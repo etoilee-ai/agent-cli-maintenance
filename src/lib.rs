@@ -18,8 +18,10 @@ pub use authentication::{
 };
 mod check;
 mod discovery;
+mod doctor;
 pub use check::{capabilities, check_interruptible};
 pub use discovery::discover_interruptible;
+pub use doctor::doctor_interruptible;
 mod client;
 mod error_response;
 mod host;

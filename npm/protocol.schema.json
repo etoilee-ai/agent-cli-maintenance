@@ -13,6 +13,9 @@
       "$ref": "#/$defs/Discovery"
     },
     {
+      "$ref": "#/$defs/DoctorReport"
+    },
+    {
       "$ref": "#/$defs/Capabilities"
     },
     {
@@ -251,6 +254,10 @@
           "type": "string"
         },
         "bundled": {
+          "type": "boolean"
+        },
+        "doctor": {
+          "description": "Kept separate because older protocol 2 clients reject unknown operation names.",
           "type": "boolean"
         },
         "download_stall_timeout": {
@@ -897,6 +904,192 @@
         "candidates"
       ]
     },
+    "DoctorFinding": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/FindingCode"
+        },
+        "launcher": {
+          "description": "Zero-based index in launchers, or null for an inventory-wide observation.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "severity": {
+          "$ref": "#/$defs/FindingSeverity"
+        }
+      },
+      "required": [
+        "code",
+        "severity",
+        "launcher"
+      ]
+    },
+    "DoctorLauncher": {
+      "type": "object",
+      "properties": {
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "desktop": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DesktopEntry"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inferred_version": {
+          "description": "Hint from a recognized native installation's resolved release path.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SemVer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliUpdateMethod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "on_path": {
+          "description": "Exact directory match for the launcher or an alias in the supplied PATH.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owner_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Home-relative when possible. Never pass this display string back to a command.",
+          "type": "string"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LaunchProblem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "selected": {
+          "type": "boolean"
+        },
+        "version": {
+          "description": "Only populated after a successful probe.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SemVer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "selected",
+        "method",
+        "owner",
+        "version",
+        "problem"
+      ]
+    },
+    "DoctorReport": {
+      "type": "object",
+      "properties": {
+        "arch": {
+          "type": "string"
+        },
+        "automatic_update": {
+          "description": "Advisory only. Obtain a fresh plan before offering an update.",
+          "type": "boolean"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DoctorFinding"
+          }
+        },
+        "launchers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DoctorLauncher"
+          }
+        },
+        "manual_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CliUpdateReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "os": {
+          "type": "string"
+        },
+        "probed": {
+          "type": "boolean"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "selection_problem": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LaunchProblem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "provider",
+        "os",
+        "arch",
+        "probed",
+        "launchers",
+        "selection_problem",
+        "automatic_update",
+        "manual_reason",
+        "findings"
+      ]
+    },
     "ErrorCategory": {
       "type": "string",
       "enum": [
@@ -1026,6 +1219,30 @@
         "error",
         "detail",
         "category"
+      ]
+    },
+    "FindingCode": {
+      "type": "string",
+      "enum": [
+        "no_launchers",
+        "no_selection",
+        "multiple_launchers",
+        "different_versions",
+        "older_selected_version",
+        "launch_problem",
+        "probe_failed",
+        "probe_unavailable",
+        "app_managed",
+        "desktop_unverified",
+        "requires_pin"
+      ]
+    },
+    "FindingSeverity": {
+      "type": "string",
+      "enum": [
+        "info",
+        "warning",
+        "error"
       ]
     },
     "Inspection": {
@@ -1335,6 +1552,7 @@
       "enum": [
         "capabilities",
         "discover",
+        "doctor",
         "check",
         "resolve",
         "inspect",
