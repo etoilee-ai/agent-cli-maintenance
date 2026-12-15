@@ -5,16 +5,14 @@ import { lstatSync, mkdtempSync, readlinkSync, realpathSync, renameSync, statSyn
 import { homedir } from 'node:os';
 import { dirname, join, isAbsolute } from 'node:path';
 import { run } from './client.mjs';
+import { display, palette, projectBin, shellCheck, unsafe } from './terminal.mjs';
 
 const providers = {
   codex: { command: 'codex', package: '@openai/codex' },
   'claude-code': { command: 'claude', package: '@anthropic-ai/claude-code' },
 };
 const usage = 'Usage: agent-cli-maintenance fix <codex|claude-code> (interactive terminal only)';
-const unsafe = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
-function display(text) {
-  return String(text).replace(new RegExp(unsafe, 'gu'), c => '\\u{' + c.codePointAt(0).toString(16) + '}');
-}
+const yes = answer => answer.trim().toLowerCase() === 'y';
 
 const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 async function latest(pkg, request, signal) {
@@ -53,7 +51,11 @@ function comparison(installed, published) {
 function pathGuide(command, rows, selected, print) {
   const windows = process.platform === 'win32';
   print('Check the shell you actually use. Aliases, editor settings and npx can change the selection.');
-  print(windows ? 'Get-Command ' + command + ' -All' : 'type -a ' + command);
+  print(shellCheck(command));
+  if (projectBin(selected?.launch.executable)) {
+    print('Check the project path in your original shell before changing PATH.');
+    return;
+  }
   if (rows.some(row => row.requires_pin))
     print(
       'Pinned entries need an explicit trusted executable in your app. PATH cannot distinguish launchers in the same directory. Check any AGENT_CLI_' +
@@ -69,6 +71,7 @@ function pathGuide(command, rows, selected, print) {
       row =>
         row !== selected &&
         !row.requires_pin &&
+        !projectBin(row.launch.executable) &&
         row.search_dir &&
         !row.launch.problem &&
         !row.desktop &&
@@ -117,7 +120,8 @@ function staleLink(row, command, home) {
     try {
       statSync(path);
     } catch (error) {
-      if (error.code === 'ENOENT') return { path, target, dev: stat.dev, ino: stat.ino, changed: stat.ctimeNs };
+      if (error.code === 'ENOENT')
+        return { path, target, dev: stat.dev, ino: stat.ino, changed: stat.ctimeNs };
     }
   } catch {
     /* Inaccessible or changing entries require manual review. */
@@ -163,7 +167,7 @@ async function cleanup(state, command, home, ask, print, call) {
     .filter(Boolean);
   if (!links.length) {
     print('No eligible unused broken links. No changes made.');
-    return;
+    return 'menu';
   }
   const key = reviewed.get(keep);
   if (!selected || !key) {
@@ -184,7 +188,10 @@ async function cleanup(state, command, home, ask, print, call) {
   print('Keep ' + display(selected) + '. Only move this dangling link if you own it and know it is unused.');
   print('The backup will be in a new directory next to the link.');
   print(link.path + ' -> ' + link.target);
-  if ((await ask('Type MOVE to back up this link, or press Enter to cancel: ')) !== 'MOVE') return;
+  if ((await ask('Type MOVE to back up this link, or press Enter to cancel: ')) !== 'MOVE') {
+    print('Cancelled. No changes made.');
+    return 'menu';
+  }
   await checkSelection();
   const row = rows.find(r => r.launch.executable === link.path);
   function recheck() {
@@ -203,7 +210,9 @@ async function cleanup(state, command, home, ask, print, call) {
   recheck();
   renameSync(link.path, backup);
   verifyBackup(backup, link);
-  print('Backup: ' + backup + '. To undo, move it back to ' + link.path + ' only if that name is still free.');
+  print(
+    'Backup: ' + backup + '. To undo, move it back to ' + link.path + ' only if that name is still free.',
+  );
   await checkSelection();
   print('Selected launcher unchanged.');
 }
@@ -236,7 +245,15 @@ async function probeReviewed(state, command, call) {
 
 export async function guide(
   agent,
-  { ask, print, invoke = run, request = fetch, home = homedir(), signal = new AbortController().signal },
+  {
+    ask,
+    print,
+    ui = palette({ isTTY: false }),
+    invoke = run,
+    request = fetch,
+    home = homedir(),
+    signal = new AbortController().signal,
+  },
 ) {
   if (!Object.hasOwn(providers, agent)) throw new Error(usage);
   const { command, package: pkg } = providers[agent];
@@ -258,7 +275,10 @@ export async function guide(
     }
     if (result.kind === 'error')
       throw new Error(
-        result.error.error + ' — ' + display(result.error.detail) + ' Review the current state before retrying.',
+        result.error.error +
+          ' — ' +
+          display(result.error.detail) +
+          ' Review the current state before retrying.',
       );
     if (!result.ok) throw new Error(op + ' did not pass verification. Recheck the installation.');
     return result.value;
@@ -307,28 +327,56 @@ export async function guide(
         c.launch.method === launch.method &&
         c.launch.node === launch.node,
     );
-    return { candidates, selected, reviewed, missing: !candidates.length && launch.problem === 'missing_cli' };
+    return {
+      candidates,
+      selected,
+      reviewed,
+      missing: !candidates.length && launch.problem === 'missing_cli',
+    };
   }
   function show({ candidates, selected, reviewed }) {
-    print('\nAgent Doctor · ' + agent + ' · ' + candidates.length + ' launcher(s)');
+    print(
+      '\n' +
+        ui.bold('Agent Doctor') +
+        '  /  ' +
+        (agent === 'codex' ? 'Codex CLI' : 'Claude Code') +
+        ui.muted(' · ' + candidates.length + (candidates.length === 1 ? ' launcher' : ' launchers')),
+    );
+    if (projectBin(selected?.launch.executable)) {
+      print(ui.warn('! Project launcher selected. Check your shell path before updating.'));
+      print('npx can put project launchers first on PATH.');
+    }
     for (const row of candidates) {
       const owner =
         row.application_owner?.name ?? (row.desktop?.claude_desktop?.publisher ? 'Claude Desktop' : null);
-      const source = owner || (row.desktop ? 'Check app publisher' : (row.launch.method ?? 'Unknown source'));
-      const status =
+      const source =
+        owner ||
+        (row.desktop
+          ? 'Check app publisher'
+          : projectBin(row.launch.executable)
+            ? 'Project'
+            : (row.launch.method ?? 'Unknown source'));
+      const issue =
         row.launch.problem ||
-        row.probe.version ||
-        (reviewed.has(row) ? row.probe.status.replaceAll('_', ' ') : 'unavailable');
+        (!reviewed.has(row) ? 'unavailable' : row.probe.status === 'failed' ? 'failed' : null);
+      const status = issue
+        ? ui.error(display(issue).replaceAll('_', ' '))
+        : row.probe.version
+          ? ui.ok(display(row.probe.version))
+          : ui.muted('Not checked');
+      const name = selected === row ? ui.key('› ' + display(source)) : '  ' + display(source);
       print(
-        (selected === row ? '* Selected ' : '           ') +
-          display(source) +
-          ' · ' +
-          display(status) +
-          ' · ' +
-          display(row.launch.executable ?? '(no path)'),
+        '\n' +
+          name +
+          '  ' +
+          status +
+          (selected === row ? ui.key('  Selected by Doctor') : '') +
+          '\n  ' +
+          ui.muted(display(row.launch.executable ?? '(no path)')),
       );
     }
-    if (!selected) print('No usable default matched. Check PATH and overrides before installing or repairing.');
+    if (!selected)
+      print(ui.warn('No usable default matched. Check PATH and overrides before installing or repairing.'));
     else if (selected.desktop || selected.application_owner)
       print('Review the parent app and update it through its publisher.');
     else if (candidates.some(c => c.desktop || c.application_owner))
@@ -348,13 +396,33 @@ export async function guide(
       selected.launch.method &&
       !selected.requires_pin &&
       !unsafe.test(path) &&
+      !projectBin(path) &&
       ['not_requested', 'ok'].includes(selected.probe.status);
-    if (state.reviewed.size) print('[v] Check the listed available launchers');
-    print('[l] Look up npm latest online');
-    print('[p] Review PATH   [c] Review cleanup   [Enter] Keep and exit');
-    if (canPlan) print('[u] Preview update for the selected CLI');
-    if (missing) print('[i] Preview first installation');
-    const action = (await ask('Choose an action: ')).trim().toLowerCase();
+    const menu = new Map();
+    if (state.reviewed.size) menu.set('v', 'Check versions');
+    menu.set('p', 'Review PATH');
+    menu.set('l', 'npm latest online');
+    menu.set('c', 'Review cleanup');
+    if (canPlan) menu.set('u', 'Preview update');
+    if (missing) menu.set('i', 'Preview first installation');
+    const multiple = candidates.filter(row => !row.desktop && !row.application_owner).length > 1;
+    const needsReview = candidates.some(row => !state.reviewed.has(row) || row.probe.status === 'failed');
+    let next = 'p';
+    if (missing) next = 'i';
+    else if (selected && !multiple && !needsReview && !projectBin(path)) {
+      if (selected.probe.status === 'not_requested') next = 'v';
+      else if (selected.probe.status === 'ok') next = 'exit';
+    }
+    print('\n' + ui.muted('Recommended'));
+    if (next === 'exit') print(ui.ok('✓ Version checked. No repair required for this check.'));
+    else {
+      print(ui.key('[' + next + '] ' + menu.get(next)) + (next === 'p' ? '  ' + shellCheck(command) : ''));
+      menu.delete(next);
+    }
+    const options = [...menu].map(([key, label]) => '[' + key + '] ' + label);
+    for (let i = 0; i < options.length; i += 3) print(options.slice(i, i + 3).join('   '));
+    print(ui.muted('[Enter] Keep and exit'));
+    const action = (await ask(ui.key('❯ ') + 'Choose an action: ')).trim().toLowerCase();
     signal.throwIfAborted();
     if (!action || action === 'q') return;
     if (action === 'v' && state.reviewed.size) {
@@ -364,8 +432,9 @@ export async function guide(
         if (row.launch.node) print('  Node: ' + display(row.launch.node));
       }
       if (
-        (await ask('Run these launchers for versions? Continue only if you trust every listed path. [y/N] ')) ===
-        'y'
+        yes(
+          await ask('Run these launchers for versions? Continue only if you trust every listed path. [y/N] '),
+        )
       ) {
         const versions = await probeReviewed(state, command, call);
         state = await inventory(versions);
@@ -391,9 +460,11 @@ export async function guide(
         continue;
       }
       if (
-        (await ask(
-          'The preview may run a version probe if a CLI appears. Continue only if you trust the search paths. [y/N] ',
-        )) !== 'y'
+        !yes(
+          await ask(
+            'The preview may run a version probe if a CLI appears. Continue only if you trust the search paths. [y/N] ',
+          ),
+        )
       )
         continue;
       const plan = await call('install-plan');
@@ -415,27 +486,43 @@ export async function guide(
         !plan.program ||
         [plan.program, ...plan.args].some(s => unsafe.test(s))
       ) {
-        print('Manual review required: ' + (plan.plan.reason ?? 'cannot bind this update') + '. No changes made.');
+        print(
+          'Manual review required: ' + (plan.plan.reason ?? 'cannot bind this update') + '. No changes made.',
+        );
         return;
       }
-      print('Update ' + path + ' via ' + plan.method + '. Close active sessions first.');
-      if (selected.probe.version) print('Last measured version: ' + selected.probe.version);
+      print('\n' + ui.bold('Preview update') + '  ·  ' + display(plan.method));
+      print('  Target    ' + ui.key(display(path)));
+      print(
+        '  Version   ' +
+          (selected.probe.version ? display(selected.probe.version) : 'Not checked · Use [v] in the menu'),
+      );
+      print('  Updater   ' + JSON.stringify([plan.program, ...plan.args]));
+      print(ui.warn('! Close active sessions first.'));
       if (plan.remove_env.length) print('Clears for the updater: ' + display(plan.remove_env.join(', ')));
       if (plan.method === 'homebrew') print('Homebrew metadata will be refreshed first.');
-      print('Updater and arguments: ' + JSON.stringify([plan.program, ...plan.args]));
-      if (
-        (await ask('Type UPDATE to run this updater and verify the launcher, or press Enter to cancel: ')) !==
-        'UPDATE'
-      )
-        return;
+      print('Doctor will verify the same path after the update.');
+      if ((await ask('Type ' + ui.warn('UPDATE') + ' to proceed or press Enter to cancel: ')) !== 'UPDATE') {
+        print('Cancelled. No changes made.');
+        continue;
+      }
       const result = await call('update', {
         expectedTarget: plan.target_key,
         onProgress: event => print(display(event.phase)),
       });
       const after = result.after.installation;
-      if (after.executable !== path) throw new Error('Selection changed after update. Recheck the installation.');
-      print('Verified ' + path + ' · ' + (result.before?.version ?? 'unknown') + ' → ' + after.version);
-      if (result.before?.version === after.version) print('The updater did not change the measured version.');
+      if (after.executable !== path)
+        throw new Error('Selection changed after update. Recheck the installation.');
+      print(
+        ui.ok('✓ Verified ') +
+          display(path) +
+          ' · ' +
+          display(result.before?.version ?? 'unknown') +
+          ' → ' +
+          display(after.version),
+      );
+      if (result.before?.version === after.version)
+        print(ui.warn('The updater did not change the measured version.'));
       print('Recheck your shell with ' + command + ' --version and run doctor again.');
       return;
     } else print('Choose a listed action or press Enter to exit.');
@@ -444,7 +531,12 @@ export async function guide(
 
 export async function interactiveFix(args) {
   if (args.length === 1 && ['-h', '--help'].includes(args[0])) return console.log(usage);
-  if (args.length !== 1 || !Object.hasOwn(providers, args[0]) || !process.stdin.isTTY || !process.stdout.isTTY) {
+  if (
+    args.length !== 1 ||
+    !Object.hasOwn(providers, args[0]) ||
+    !process.stdin.isTTY ||
+    !process.stdout.isTTY
+  ) {
     console.error(usage);
     process.exitCode = 2;
     return;
@@ -460,11 +552,14 @@ export async function interactiveFix(args) {
     await guide(args[0], {
       ask: question => terminal.question(question, { signal: stop.signal }),
       print: line => console.log(line),
+      ui: palette(),
       signal: stop.signal,
     });
   } catch (error) {
     console.error(
-      stop.signal.aborted ? 'Cancelled. Check the selected path before retrying.' : display(error.message),
+      palette(process.stderr).error(
+        stop.signal.aborted ? 'Cancelled. Check the selected path before retrying.' : display(error.message),
+      ),
     );
     process.exitCode = 1;
   } finally {

@@ -88,12 +88,23 @@ test('fixed command templates, version gating, Windows guidance and competing la
 
 test('recheck reports path, count and actual version changes only in matching contexts', () => {
   const first = report([local, npm]);
-  assert.match(
-    comparison(first, report([{ ...local, version: '1.0.1' }])),
-    /Same selected path · 1.0.0 → 1.0.1 · Launchers 2 → 1/,
-  );
-  assert.match(comparison(first, report([{ ...npm, selected: true }])), /path changed/);
-  assert.match(comparison(first, report([])), /No default now/);
+  const updated = comparison(first, report([{ ...local, version: '1.0.1' }]));
+  assert.equal(updated.headline, 'Selected version is newer');
+  assert.equal(updated.old.version, '1.0.0');
+  assert.equal(updated.current.version, '1.0.1');
+  assert.equal(updated.detail, 'Same selected path · Launchers 2 → 1');
+  assert.match(comparison(first, report([{ ...npm, selected: true }])).detail, /path changed/);
+  assert.equal(comparison(first, report([])).headline, 'No default now');
+  assert.ok(comparison(first, first).unchanged);
+  assert.match(comparison(first, first).note, /updated this path/);
+  const lower = comparison(first, report([{ ...local, path: '/another', version: '0.99.0' }]));
+  assert.match(lower.headline, /lower/);
+  assert.match(lower.detail, /path changed/);
+  assert.match(comparison(first, report([{ ...local, version: '2.0.0-beta.2' }])).headline, /changed/);
+  const unmeasured = report([{ ...local, version: null, inferred_version: '1.0.0' }], { probed: false });
+  assert.match(comparison(first, unmeasured).headline, /unavailable/);
+  assert.equal(comparison(unmeasured, unmeasured).unchanged, false);
+  assert.match(comparison(report([local, { problem: 'broken_launcher' }]), first).note, /Fewer broken/);
   for (const extra of [{ provider: 'Claude Code' }, { os: 'windows' }, { arch: 'x86_64' }])
     assert.equal(comparison(first, report([local], extra)), null);
 });
@@ -113,4 +124,21 @@ test('shadowed Windows siblings require a pin while a third directory can still 
     true,
   );
   assert.ok(third.steps.some((step) => step.title === 'Switch the default'));
+});
+
+test('primary action follows the diagnosis and keeps file-only reports away from updates', () => {
+  const guide = (rows, options) => advice(report(rows, options), 'tool', true);
+  const files = guide([{ ...local, version: null }], { probed: false });
+  assert.equal(files.steps[0].probe, true);
+  assert.ok(!commands(files).includes('tool fix codex'));
+  assert.match(guide([local]).steps[0].title, /No repair/);
+  assert.equal(guide([local, npm]).steps[0].command, 'type -a codex');
+  const project = guide([{ ...local, path: 'C:\\work\\node_modules\\.bin\\codex.cmd' }, npm], { os: 'windows' });
+  assert.equal(project.steps[0].command, 'Get-Command codex -All');
+  assert.match(project.steps[0].text, /npx/);
+  assert.ok(!commands(project).includes('tool fix codex'));
+  const broken = { problem: 'broken_launcher', path: '~/bin/codex' };
+  assert.equal(guide([local, broken]).steps[0].title, 'Review broken links');
+  const failed = guide([local, broken], { findings: [{ code: 'probe_failed', launcher: 0 }] });
+  assert.ok(!commands(failed).includes('tool fix codex'));
 });

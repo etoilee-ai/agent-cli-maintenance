@@ -40,7 +40,7 @@ assert.deepEqual(packed.files.map((item) => item.path).sort(),
   ['package.json', 'LICENSE', 'README.md', 'README.zh-CN.md', 'CONTRIBUTING.md', 'SECURITY.md', 'CHANGELOG.md',
     'docs/rust.md', 'docs/node.md', 'docs/protocol.md', 'docs/design.md', 'docs/releasing.md', 'docs/examples.md',
     'npm/examples/maintenance.mjs',
-    'npm/cli.mjs', 'npm/fix.mjs', 'npm/index.mjs', 'npm/index.d.ts', 'npm/client.mjs', 'npm/client.d.ts', 'npm/protocol.d.ts', 'npm/protocol.schema.json', ...macs.keys(), win].sort());
+    'npm/cli.mjs', 'npm/terminal.mjs', 'npm/fix.mjs', 'npm/index.mjs', 'npm/index.d.ts', 'npm/client.mjs', 'npm/client.d.ts', 'npm/protocol.d.ts', 'npm/protocol.schema.json', ...macs.keys(), win].sort());
 for (const file of packed.files) {
   if (macs.has(file.path)) assert.equal(file.mode & 0o111, 0o111, `Missing execute bits on ${file.path}`);
 }

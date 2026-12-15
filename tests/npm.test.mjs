@@ -91,7 +91,7 @@ function wrapperFixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'maintenance-npm-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   mkdirSync(join(directory, 'npm'));
-  for (const file of ['cli.mjs', 'index.mjs']) copyFileSync(join(root, 'npm', file), join(directory, 'npm', file));
+  for (const file of ['cli.mjs', 'index.mjs', 'terminal.mjs', 'client.mjs', 'protocol.schema.json']) copyFileSync(join(root, 'npm', file), join(directory, 'npm', file));
   const native = join(directory, 'native', process.platform + '-' + process.arch);
   mkdirSync(native, { recursive: true });
   return { cli: join(directory, 'npm/cli.mjs'), native: join(native, 'agent-cli-maintenance' + (process.platform === 'win32' ? '.exe' : '')) };
@@ -351,7 +351,7 @@ test(
     writeFileSync(file, '#!/bin/sh\nexit 1\n');
     await session('v', 'y', 'c', backAtMenu);
     assert.equal(menuReturns, 2);
-    assert.match(output.join(' '), /failed.*claude/);
+    assert.match(output.join(' '), /failed[\s\S]*claude/);
     assert.ok(lstatSync(old).isSymbolicLink());
     writeFileSync(file, working);
     await assert.rejects(
@@ -363,7 +363,8 @@ test(
     );
     assert.ok(lstatSync(old).isSymbolicLink());
     writeFileSync(file, working);
-    await session('v', 'y', 'c', '', () => assert.fail('Cancelled cleanup should exit'));
+    await session('v', 'y', 'c', '', backAtMenu);
+    assert.equal(menuReturns, 3);
     assert.ok(lstatSync(old).isSymbolicLink());
     await assert.rejects(
       session('v', 'y', 'c', () => {
@@ -468,7 +469,7 @@ test('fix refreshes the default after probing and never reorders pinned siblings
   });
   assert.equal(inspected, 1);
   assert.equal(scanned, 2);
-  assert.match(output.filter(line => line.includes('* Selected')).at(-1), /not requested.*codex\.exe/);
+  assert.match(output.filter(line => line.includes('Selected by Doctor')).at(-1), /Not checked[\s\S]*codex\.exe/);
   assert.match(output.join(' '), /Only measured stable versions/);
   assert.match(output.join(' '), /Pinned entries/);
   assert.doesNotMatch(output.join(' '), /Move the preferred|put the preferred|Save the old order/);
@@ -527,9 +528,9 @@ test('fix isolates rejected desktop entries and version failures but stops on st
     );
     assert.deepEqual(inspected, [0, 2, 3]);
     const text = output.join('\n');
-    assert.match(text, /unavailable.*\/bin\/desktop/);
-    assert.match(text, /failed.*\/bin\/failed/);
-    assert.match(text, /3\.0\.0.*\/bin\/last/);
+    assert.match(text, /unavailable[^\n]*\n  \/bin\/desktop/);
+    assert.match(text, /failed[^\n]*\n  \/bin\/failed/);
+    assert.match(text, /3\.0\.0[^\n]*\n  \/bin\/last/);
     assert.match(text, /Below npm latest/);
     assert.match(text, /Check the shell/);
   }
@@ -538,4 +539,87 @@ test('fix isolates rejected desktop entries and version failures but stops on st
     await assert.rejects(exercise({ error, detail: 'stop' }, [], inspected), new RegExp(error));
     assert.deepEqual(inspected, [0, 2]);
   }
+});
+
+const { doctorPath, palette, summary, help } = await import(pathToFileURL(join(root, 'npm/terminal.mjs')).href);
+
+test('npx removes only its own PATH prefix, retaining project bins on the original PATH', async () => {
+  const { win32, posix } = await import('node:path');
+  const exec = { npm_command: 'exec', npm_lifecycle_event: 'npx' };
+  for (const platform of [win32, posix]) {
+    const base = platform === win32 ? 'C:\\Program Files' : '/usr/local';
+    const dir = (...parts) => platform.join(base, ...parts);
+    const project = dir('project', 'node_modules', '.bin');
+    const marker = dir('npm', 'node_modules', '@npmcli', 'run-script', 'lib', 'node-gyp-bin');
+    const original = [dir('bin'), project, '', dir('bin')].join(platform.delimiter);
+    const PATH = [dir('_npx', 'id', 'node_modules', '.bin'), project, marker, original].join(platform.delimiter);
+    assert.equal(doctorPath({ ...exec, PATH }, platform), original);
+    assert.equal(doctorPath({ PATH }, platform), undefined);
+    assert.equal(doctorPath({ ...exec, PATH: original }, platform), undefined);
+    assert.equal(doctorPath({ ...exec, PATH, npm_lifecycle_event: 'build' }, platform), undefined);
+    assert.equal(doctorPath({ ...exec, PATH: dir('real') + platform.delimiter + PATH }, platform), undefined);
+  }
+});
+
+test('human reports use semantic colors only on capable terminals and escape path controls', () => {
+  const tty = { isTTY: true };
+  const report = {
+    provider: 'Codex', probed: true, findings: [{ code: 'older_selected_version' }],
+    launchers: [{ selected: true, path: '/bin/\x1b[2Jcodex', method: 'native', version: '1.0.0' }],
+  };
+  const colored = summary(report, palette(tty, {}));
+  assert.match(colored, /\x1b\[33m! An older/);
+  assert.match(colored, /\x1b\[36m.*Selected by Doctor/);
+  assert.match(colored, /\x1b\[32m✓/);
+  assert.doesNotMatch(colored, /\x1b\[2J/);
+  for (const ui of [palette({}, {}), palette(tty, { NO_COLOR: '' }), palette(tty, { TERM: 'dumb' })]) {
+    assert.equal(summary(report, ui), colored.replace(/\x1b\[\d+m/g, ''));
+    assert.match(help(ui), /fix <agent>/);
+  }
+});
+
+test('doctor human and JSON modes agree in an npx project without probing injected paths',
+  { skip: process.platform !== 'darwin', timeout: 30000 }, t => {
+    const fixture = wrapperFixture(t);
+    copyFileSync(binary, fixture.native);
+    const home = dirname(dirname(fixture.cli));
+    const bin = join(home, 'bin');
+    const project = join(home, 'project/node_modules/.bin');
+    const mark = join(home, 'npm/@npmcli/run-script/lib/node-gyp-bin');
+    for (const dir of [bin, project]) mkdirSync(dir, { recursive: true });
+    const launcher = join(bin, 'claude');
+    const shadow = join(project, 'claude');
+    writeFileSync(launcher, '#!/bin/sh\necho "2.1.89 (Claude Code)"\n', { mode: 0o700 });
+    writeFileSync(shadow, '#!/bin/sh\necho ran > "$HOME/shadow"\necho "2.1.90 (Claude Code)"\n', { mode: 0o700 });
+    const env = { HOME: home, PATH: [project, mark, bin].join(':'), npm_lifecycle_event: 'npx', npm_command: 'exec' };
+    function check(args, extra = {}) {
+      const r = spawnSync(process.execPath, [fixture.cli, ...args], {
+        encoding: 'utf8', timeout: 10000, env: { ...env, ...extra },
+      });
+      assert.ifError(r.error);
+      assert.equal(r.status, 0, r.stderr);
+      assert.doesNotMatch(r.stdout, /\x1b/);
+      return r.stdout;
+    }
+    const args = ['doctor', 'claude-code', '--probe'];
+    const report = JSON.parse(check(args));
+    assert.equal(report.launchers.find(r => r.selected).version, '2.1.89');
+    assert.match(check([...args, '--human']), /2\.1\.89.*Selected by Doctor/);
+    assert.match(check(['doctor', 'claude-code', '--human']), /Files only/);
+    assert.ok(!existsSync(join(home, 'shadow')));
+    const override = JSON.parse(check(args, { AGENT_CLI_CLAUDE_PATH: shadow }));
+    assert.equal(override.launchers.find(r => r.selected).version, '2.1.90');
+    assert.ok(existsSync(join(home, 'shadow')));
+    const paired = check(['doctor', '--human'], { AGENT_CLI_CODEX_PATH: join(bin, 'missing') });
+    assert.match(paired, /Codex[\s\S]*Claude Code/);
+    assert.match(check(['--help', '--human']), /fix <agent>/);
+    assert.match(JSON.parse(check(['--help', '--json'])).fix, /interactive/);
+  });
+
+test('ordinary Y confirms a probe while cancel and empty cleanup return to the menu', async () => {
+  const session = fixSession(['v', 'Y', 'u', '', 'c', 'p', '']);
+  await session.done;
+  assert.ok(session.calls.some(([op]) => op === 'inspect'));
+  assert.ok(!session.calls.some(([op]) => op === 'update'));
+  assert.match(session.output.join(' '), /Cancelled.*No eligible.*Check the shell/s);
 });

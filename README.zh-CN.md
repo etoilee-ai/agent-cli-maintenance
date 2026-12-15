@@ -2,7 +2,33 @@
 
 [English](README.md) · **简体中文**
 
-**更新应用实际调用的那一份 Codex CLI 或 Claude Code。** 先查明可执行文件的路径和版本，再查看更新计划。更新完成后，复查应用下次启动时会用到的文件和版本。
+**升级后还在用旧版本？** Agent Doctor 能帮你查清当前环境选中了哪一份 Claude Code 或 Codex CLI，哪些副本由桌面应用管理。
+
+[检查 Claude Code](https://etoilee-ai.github.io/agent-cli-maintenance/claude-code/) · [检查 Codex CLI](https://etoilee-ai.github.io/agent-cli-maintenance/codex/) · [模拟 PATH 顺序](https://etoilee-ai.github.io/agent-cli-maintenance/)
+
+## 排查本机 CLI
+
+支持 macOS（Apple 芯片或 Intel）和 Windows x64。使用 Node.js 20+，在出现问题的终端中任选一条命令。`npx` 会下载工具。**`--probe` 会运行可用的启动器来读取版本。** 如果还不确定是否信任它们，去掉 `--probe` 先检查文件。
+
+```sh
+npx @etoilee-ai/agent-cli-maintenance@0.6.2 doctor claude-code --probe --human
+npx @etoilee-ai/agent-cli-maintenance@0.6.2 doctor codex --probe --human
+```
+
+去掉 `--human` 即可获得网页检查器需要的 JSON，粘贴后只在当前标签页分析。省略 `claude-code` 或 `codex` 可同时检查两者。
+
+要更改安装，请先核对路径。用 macOS 的 `type -a claude` 或 PowerShell 的 `Get-Command claude -All` 查看实际顺序。检查 Codex 时把 `claude` 换成 `codex`。再任选一条命令[预览修复](docs/node.md#interactive-repair-in-the-npm-cli)。
+
+```sh
+npx @etoilee-ai/agent-cli-maintenance@0.6.2 fix claude-code
+npx @etoilee-ai/agent-cli-maintenance@0.6.2 fix codex
+```
+
+交互菜单先列出路径。输入 `UPDATE` 才会执行更新，输入 `MOVE` 才会备份符合条件的失效链接。回车可取消预览。
+
+## 开发者接入
+
+**更新应用实际调用的那一份 CLI。** 查看计划，获得用户确认，再复查同一路径和版本。
 
 [crates.io](https://crates.io/crates/agent-cli-maintenance) · [npm](https://www.npmjs.com/package/@etoilee-ai/agent-cli-maintenance) · [桌面示例](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/desktop) · [发布版本](https://github.com/etoilee-ai/agent-cli-maintenance/releases) · [MIT 许可证](LICENSE)
 
@@ -34,7 +60,7 @@
 
 从 0.4.0 起，npm 包包含上表中三种系统与架构组合的可执行文件，不包含 Windows arm64 或 Linux 版本。npm 会分别检查操作系统和 CPU 架构，因此即使安装成功，当前组合也可能不受支持。遇到这种情况，`executablePath()` 会抛出异常。
 
-## 先试一次只读检查
+## 以 JSON 查看一个启动器
 
 在受支持的平台上，如果已有 Node.js 20 或更高版本，并且已安装相应的 CLI，可以任选一条命令运行。`npx` 会下载维护工具包。检查只会调用目标 CLI 查询版本，不会安装或更新它，也不会启动登录流程。
 

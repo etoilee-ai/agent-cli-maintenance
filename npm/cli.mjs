@@ -1,15 +1,84 @@
 #!/usr/bin/env node
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { constants } from 'node:os';
 import { executablePath } from './index.mjs';
+import { display, doctorPath, help, palette, summary } from './terminal.mjs';
 
-if (process.argv[2] === 'fix') {
+const [op, ...args] = process.argv.slice(2);
+const ui = palette();
+if (op === 'doctor' || op === 'fix') {
+  // Scope the adjustment to this CLI process. Every probe, plan and update in
+  // a repair must see the same PATH, including the per-launcher overrides.
+  const original = doctorPath(process.env);
+  if (original !== undefined) process.env.PATH = original;
+}
+if (op === 'fix') {
   const { interactiveFix } = await import('./fix.mjs');
-  await interactiveFix(process.argv.slice(3));
+  await interactiveFix(args);
+} else if (op === 'doctor' && args.includes('--human')) {
+  await humanDoctor();
+} else if (
+  ['--help', '-h'].includes(op) &&
+  (!args.length || (args.length === 1 && ['--human', '--json'].includes(args[0])))
+) {
+  if (args[0] === '--human' || (!args.length && process.stdout.isTTY)) console.log(help(ui));
+  else {
+    try {
+      const result = spawnSync(executablePath(), ['--help'], { encoding: 'utf8' });
+      if (result.error) throw result.error;
+      if (result.status !== 0) throw new Error('Unable to read native help.');
+      console.log(
+        JSON.stringify({
+          ...JSON.parse(result.stdout),
+          fix: 'fix <codex|claude-code> (interactive terminal only)',
+          human: 'doctor [codex|claude-code] [--probe] --human',
+        }),
+      );
+    } catch (error) {
+      console.error(display(error.message));
+      process.exitCode = 1;
+    }
+  }
 } else {
   forward();
 }
 
+async function humanDoctor() {
+  const { run } = await import('./client.mjs');
+  const agents = args.filter(a => !a.startsWith('--'));
+  const probe = args.includes('--probe');
+  if (
+    agents.length > 1 ||
+    agents.some(a => !['codex', 'claude-code'].includes(a)) ||
+    args.length !== agents.length + 1 + Number(probe)
+  ) {
+    console.error('Usage: agent-cli-maintenance doctor [codex|claude-code] [--probe] --human');
+    process.exitCode = 2;
+    return;
+  }
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  process.on('SIGINT', cancel);
+  process.on('SIGTERM', cancel);
+  try {
+    const reports = [];
+    for (const agent of agents.length ? agents : ['codex', 'claude-code']) {
+      const result = await run('doctor', agent, { probe, signal: controller.signal });
+      if (result.kind === 'error') throw new Error(result.error.error + ' — ' + result.error.detail);
+      if (!result.ok) throw new Error('Doctor could not complete the check.');
+      reports.push(summary(result.value, ui));
+    }
+    console.log(reports.join('\n\n'));
+  } catch (error) {
+    console.error(
+      palette(process.stderr).error(controller.signal.aborted ? 'Cancelled.' : display(error.message)),
+    );
+    process.exitCode = 1;
+  } finally {
+    process.off('SIGINT', cancel);
+    process.off('SIGTERM', cancel);
+  }
+}
 function forward() {
   try {
     const child = spawn(executablePath(), process.argv.slice(2), { stdio: 'inherit' });
@@ -19,12 +88,12 @@ function forward() {
       if (process.platform !== 'win32') child.kill('SIGINT');
     });
     process.on('SIGTERM', () => child.kill('SIGTERM'));
-    child.on('error', (error) => {
+    child.on('error', error => {
       console.error(error.message);
       process.exitCode = 1;
     });
     child.on('exit', (code, signal) => {
-      process.exitCode = code ?? (128 + (constants.signals[signal] ?? 1));
+      process.exitCode = code ?? 128 + (constants.signals[signal] ?? 1);
     });
   } catch (error) {
     console.error(error.message);

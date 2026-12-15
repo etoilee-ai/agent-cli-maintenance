@@ -2,7 +2,33 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-**Update the copy of Codex CLI or Claude Code that your app actually launches.** Find its path and version, review an update plan, then check what your app will run next.
+**Still seeing an old version after an update?** Agent Doctor shows which Claude Code or Codex CLI this environment selects and which copies belong to desktop apps.
+
+[Check Claude Code](https://etoilee-ai.github.io/agent-cli-maintenance/claude-code/) · [Check Codex CLI](https://etoilee-ai.github.io/agent-cli-maintenance/codex/) · [Try the PATH simulator](https://etoilee-ai.github.io/agent-cli-maintenance/)
+
+## Check your CLI
+
+On macOS (Apple silicon or Intel) or Windows x64 with Node.js 20+, run either command in the affected terminal. `npx` downloads the tool. **`--probe` runs available launchers to read their versions.** Omit it to check files first if you are unsure which launchers to trust.
+
+```sh
+npx @etoilee-ai/agent-cli-maintenance@0.6.2 doctor claude-code --probe --human
+npx @etoilee-ai/agent-cli-maintenance@0.6.2 doctor codex --probe --human
+```
+
+Omit `--human` for JSON to paste into a checker. The report stays in that tab. Omit the provider to check both CLIs.
+
+Before changing anything, compare the selection with `type -a claude` on macOS or `Get-Command claude -All` in PowerShell. Substitute `codex` for `claude` as needed. Then [preview a repair](docs/node.md#interactive-repair-in-the-npm-cli) with either command.
+
+```sh
+npx @etoilee-ai/agent-cli-maintenance@0.6.2 fix claude-code
+npx @etoilee-ai/agent-cli-maintenance@0.6.2 fix codex
+```
+
+The interactive menu starts with a file inventory. Type `UPDATE` to authorize an update or `MOVE` to back up an eligible broken link. Press Enter to cancel a preview.
+
+## For developers
+
+**Update the copy your app launches.** Review the plan, obtain confirmation and verify the same path and version afterward.
 
 [crates.io](https://crates.io/crates/agent-cli-maintenance) · [npm](https://www.npmjs.com/package/@etoilee-ai/agent-cli-maintenance) · [Desktop example](https://github.com/etoilee-ai/agent-cli-maintenance/tree/main/examples/desktop) · [Releases](https://github.com/etoilee-ai/agent-cli-maintenance/releases) · [MIT](LICENSE)
 
@@ -34,7 +60,7 @@ First installs use the official standalone or native installer. Other listed met
 
 The npm package includes all three native executables starting with 0.4.0. Windows arm64 and Linux have no bundled executable. npm checks OS and CPU separately, so installation alone does not prove the pair is supported. `executablePath()` rejects unsupported pairs.
 
-## Try a read-only inspection
+## Inspect one launcher as JSON
 
 With Node.js 20+ and an existing CLI on a supported platform, run either command. `npx` fetches the maintenance package. Inspection runs the selected CLI's version probe without installing, updating or signing in to the provider.
 
