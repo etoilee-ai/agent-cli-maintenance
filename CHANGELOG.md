@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Swift `AgentCLIDiscovery` callers can replace the default Codex application roots, read application and bundle hints on candidates, and inspect skipped entries with `discoverDetailed`. Claude Desktop version rules and signature checks are unchanged.
+
 ## 0.5.0
 
 - Discover Claude Desktop's fixed and downloaded Claude Code installations on macOS. Keep each path independently selectable, report the declared version and direct users to Claude Desktop for updates when publisher verification succeeds.

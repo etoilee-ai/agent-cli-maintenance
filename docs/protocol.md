@@ -355,4 +355,6 @@ Use `result.verified` as with `verifyNative` and inspect `result.diagnostic` for
 stage and optional `osStatus`. Cancellation still throws `CancellationError`.
 Inventory-only Swift wrappers return no evidence and no diagnostic.
 An inaccessible directory or a candidate filtered during inventory can yield no row
-and therefore no verification diagnostic.
+and therefore no verification diagnostic. Swift callers can use
+[`discoverDetailed`](examples.md#swift-desktop-inventory) for separate inventory
+diagnostics before verification. These are local to the Swift discovery product.

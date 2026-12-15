@@ -6,7 +6,7 @@ import AgentCLIMaintenance
 private var files: FileManager { .default }
 private let tool = ProcessInfo.processInfo.environment["MAINTENANCE_EMBEDDED_TOOL"]
 
-private struct Fixture {
+struct Fixture {
     let home: URL
     let apps: URL
     let nested: URL
