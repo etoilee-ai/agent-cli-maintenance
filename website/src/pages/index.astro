@@ -1,0 +1,89 @@
+---
+import Layout from '../components/Layout.astro'
+import Stage from '../components/Stage.astro'
+import Wire from '../components/Wire.astro'
+import { agents, base, providers, repo, url } from '../site'
+const snippets = {
+  TypeScript: `import { run } from
+  '@etoilee-ai/agent-cli-maintenance/client';
+
+const result = await run('doctor', 'codex');`,
+  Rust: `let client = MaintenanceClient::from_process()?;
+let report = client.doctor(
+    providers::CODEX,
+    &OperationOptions::default(),
+    false,
+)?;`,
+  Swift: `let client = MaintenanceClient(
+    executable: bundledTool
+)
+let report = try await client.doctor(.codex)`
+}
+---
+<Layout>
+  <div class="lead">
+    <h1>One command. <span>Two versions.</span></h1>
+    <p>Updated your CLI but still seeing the old version?<br/>See which <a href={url('claude-code')}>Claude Code</a> or <a href={url('codex')}>Codex CLI</a> runs first.</p>
+  </div>
+  <Stage>
+    <div class="center demo-tools">
+      <span class="demo-label">macOS example</span>
+      <div class="switch" role="group" aria-label="Example CLI">
+        {agents.map((key,i)=><button data-agent={key} aria-pressed={i===0}><img src={base+providers[key].icon+'.svg'} alt="" width="17" height="17"/>{providers[key].name}</button>)}
+      </div>
+    </div>
+    {agents.map((key,i)=>
+      <div data-demo={key} hidden={i!==0}>
+        <div class="diagram">
+          <div class="computer"><img src={base+'doctor.svg'} width="125" height="105" alt=""/><code>$ {providers[key].command}</code></div>
+          <Wire/>
+          <div class="paths">
+            {providers[key].paths.map(([label,path,v])=>
+              <div class="path" data-name={label} data-version={v}>
+                <strong>{label}<span class="active">Runs first</span></strong>
+                <code>{path}</code><span class="version">v{v}</span>
+              </div>)}
+          </div>
+        </div>
+        <div class="center">
+          <a class="pill primary" href={url(key)}>Check my setup <span aria-hidden="true">→</span></a>
+          <button class="pill swap"><svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" aria-hidden="true"><path d="M7 20V4l-4 4m4-4 4 4m6-4v16l-4-4m4 4 4-4"/></svg>Simulate PATH swap</button>
+        </div>
+        <p class="caption" aria-live="polite">{providers[key].paths[0][0]} comes first in PATH, so the shell runs {providers[key].paths[0][2]}.</p>
+      </div>
+    )}
+  </Stage>
+  <section class="section two">
+    <div><div class="eyebrow">For developers</div><h2>Which copy does your app launch?</h2>
+      <p>Desktop apps can see a different PATH from your terminal. Use the open-source Agent CLI Maintenance library to inspect launchers, preview an update and verify the same path afterward.</p>
+      <a class="inline" href={repo+'#readme'}>Read the integration guide ↗</a>
+    </div>
+    <div class="editor">
+      <div class="row" role="group" aria-label="Client language">{Object.keys(snippets).map((lang,i)=><button data-lang={lang} aria-pressed={i===0}>{lang}</button>)}</div>
+      {Object.entries(snippets).map(([lang,code],i)=><pre hidden={i!==0} data-snippet={lang}><code>{code}</code></pre>)}
+    </div>
+  </section>
+</Layout>
+<script>
+  function switcher(buttons:string, panels:string, field:string, target:string){
+    const list = document.querySelectorAll<HTMLButtonElement>(buttons)
+    for(const button of list) button.onclick=()=>{
+      list.forEach(b=>b.setAttribute('aria-pressed',String(b===button)))
+      document.querySelectorAll<HTMLElement>(panels).forEach(p=>p.hidden=p.dataset[target]!==button.dataset[field])
+    }
+  }
+  switcher('[data-agent]','[data-demo]','agent','demo')
+  switcher('[data-lang]','[data-snippet]','lang','snippet')
+  document.querySelectorAll<HTMLElement>('[data-demo]').forEach(demo=>{
+    const paths=demo.querySelector<HTMLElement>('.paths')!
+    demo.querySelector<HTMLButtonElement>('.swap')!.onclick=()=>{
+      const next=paths.lastElementChild as HTMLElement
+      const distance=next.offsetTop-(paths.firstElementChild as HTMLElement).offsetTop
+      paths.prepend(next)
+      if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+        Array.from(paths.children).forEach((row,i)=>row.animate([{transform:'translateY('+(i?-distance:distance)+'px)'},{transform:'translateY(0)'}],{duration:260,easing:'ease-out'}))
+      }
+      demo.querySelector('.caption')!.textContent=next.dataset.name+' comes first in PATH, so the shell runs '+next.dataset.version+'.'
+    }
+  })
+</script>

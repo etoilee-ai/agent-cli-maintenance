@@ -2,16 +2,16 @@ import { isAbsolute } from 'node:path';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 const schema = JSON.parse(readFileSync(new URL('./protocol.schema.json', import.meta.url)));
-const shapes = { discover: 'Discovery', check: 'Check', capabilities: 'Capabilities', resolve: 'LaunchInfo', inspect: 'Inspection', verify: 'Verification', plan: 'UpdatePlan', 'install-plan': 'CliInstallPlan', install: 'Install', update: 'Update', 'login-plan': 'LoginPlan', 'auth-status': 'Authentication', login: 'Authentication' };
+const shapes = { doctor: 'DoctorReport', discover: 'Discovery', check: 'Check', capabilities: 'Capabilities', resolve: 'LaunchInfo', inspect: 'Inspection', verify: 'Verification', plan: 'UpdatePlan', 'install-plan': 'CliInstallPlan', install: 'Install', update: 'Update', 'login-plan': 'LoginPlan', 'auth-status': 'Authentication', login: 'Authentication' };
 const timeoutOperations = {
-  probeMs: ['discover', 'check', 'verify', 'inspect', 'install-plan', 'install', 'update'],
+  probeMs: ['doctor', 'discover', 'check', 'verify', 'inspect', 'install-plan', 'install', 'update'],
   authenticationMs: ['check', 'auth-status', 'login-plan', 'login', 'install'],
   updateMs: ['update'],
   installMs: ['install'],
   downloadStallMs: ['install'],
   loginMs: ['login'],
-  cleanupMs: ['discover', 'check', 'verify', 'inspect', 'install-plan', 'install', 'update', 'auth-status', 'login-plan', 'login'],
-  totalMs: ['discover', 'check', 'verify', 'inspect', 'install-plan', 'install', 'update', 'auth-status', 'login-plan', 'login'],
+  cleanupMs: ['doctor', 'discover', 'check', 'verify', 'inspect', 'install-plan', 'install', 'update', 'auth-status', 'login-plan', 'login'],
+  totalMs: ['doctor', 'discover', 'check', 'verify', 'inspect', 'install-plan', 'install', 'update', 'auth-status', 'login-plan', 'login'],
 };
 function matches(value, shape) {
   if (Object.hasOwn(shape, 'const')) return value === shape.const;
@@ -54,7 +54,7 @@ export function run(operation, agent, options = {}) {
     }
   }
   if (options.probe !== undefined) {
-    if (operation !== 'discover' || typeof options.probe !== 'boolean') return Promise.reject(new TypeError('Invalid probe'));
+    if (!['doctor', 'discover'].includes(operation) || typeof options.probe !== 'boolean') return Promise.reject(new TypeError('Invalid probe'));
     if (options.probe) args.push('--probe');
   }
   if (options.searchDirs !== undefined) {
@@ -73,7 +73,7 @@ export function run(operation, agent, options = {}) {
     const limits = options.timeouts;
     if (!limits || typeof limits !== 'object' || Array.isArray(limits) || ['plan', 'resolve', 'capabilities'].includes(operation)) return Promise.reject(new TypeError('Invalid timeouts'));
     for (const [key, ms] of Object.entries(limits)) {
-      if (operation === 'discover' && !options.probe && key !== 'totalMs') return Promise.reject(new TypeError('Phase timeouts require probe'));
+      if (['doctor', 'discover'].includes(operation) && !options.probe && key !== 'totalMs') return Promise.reject(new TypeError('Phase timeouts require probe'));
       if (!Object.hasOwn(timeoutOperations, key) || !timeoutOperations[key].includes(operation)) return Promise.reject(new TypeError(`Unsupported timeout ${key} for ${operation}`));
       if (!Number.isInteger(ms) || ms < 1 || ms > 0xffffffff) return Promise.reject(new TypeError(`Invalid timeout ${key}`));
       const phase = key === 'downloadStallMs' ? 'download-stall' : key.slice(0, -2);

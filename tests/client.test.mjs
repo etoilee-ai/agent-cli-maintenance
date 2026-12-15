@@ -251,3 +251,28 @@ test('desktop failures retain the native stage and signed OSStatus', { skip: pro
   assert.equal(result.kind, 'error');
   assert.deepEqual(result.error.desktop_diagnostic, diagnostic);
 });
+
+test('doctor only probes on request, reports a pinned selection and minimizes paths', { skip }, async t => {
+  const options = fixture(t);
+  const caps = await run('capabilities', 'codex', options);
+  assert.equal(caps.value.doctor, true);
+  // Older protocol 2 clients have a closed operations enum.
+  assert.ok(!caps.value.operations.includes('doctor'));
+  assert.ok(caps.value.operations.includes('discover'));
+  const { value } = await run('doctor', 'codex', options);
+  assert.equal(value.probed, false);
+  assert.equal(value.launchers[0].version, null);
+  assert.equal(value.launchers[0].selected, true);
+  assert.match(value.launchers[0].path, /^~[/\\]codex/);
+  assert.ok(value.findings.some(f => f.code === 'requires_pin' && f.launcher === 0));
+  assert.ok(!JSON.stringify(value).includes(options.env.HOME));
+  await assert.rejects(run('doctor', 'codex', { timeouts: { probeMs: 100 } }), TypeError);
+  const probed = await run('doctor', 'codex', { ...options, probe: true });
+  assert.equal(probed.value.launchers[0].version, '0.1.0');
+  assert.equal(probed.value.probed, true);
+  options.env.AGENT_CLI_CODEX_PATH = join(options.env.HOME, 'missing');
+  const missing = await run('doctor', 'codex', options);
+  assert.equal(missing.value.selection_problem, 'invalid_override');
+  assert.equal(missing.value.automatic_update, false);
+  assert.ok(missing.value.launchers.every(row => !row.selected));
+});

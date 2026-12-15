@@ -57,7 +57,7 @@ public struct Timeouts: Sendable {
 
     fileprivate func arguments(for op: MaintenanceOperation, probing: Bool) throws -> [String] {
         let limits: [(String, UInt32?, Bool)] = [
-            ("total", total, true), ("cleanup", cleanup, op != .discover || probing),
+            ("total", total, true), ("cleanup", cleanup, ![.discover, .doctor].contains(op) || probing),
             ("probe", probe, probing || [.check, .inspect, .verify, .installPlan, .install, .update].contains(op)),
             ("authentication", authentication, [.check, .authStatus, .loginPlan, .login, .install].contains(op)),
             ("install", install, op == .install), ("download-stall", downloadStall, op == .install),
@@ -107,10 +107,16 @@ extension MaintenanceClient {
             return result
         }
         let caps = try await capabilities(selection.provider)
-        guard caps.operations.contains(op), budgets.isEmpty || caps.nativeTimeouts == true,
+        let supported = op == .doctor ? caps.doctor == true : caps.operations.contains(op)
+        guard supported, budgets.isEmpty || caps.nativeTimeouts == true,
               timeouts.downloadStall == nil || caps.downloadStallTimeout == true
         else { throw MaintenanceError.unsupported(op) }
         return try await request(T.self, args + budgets, progress: progress)
+    }
+
+    public func doctor(_ provider: Provider, searchDirs: [String] = [], probe: Bool = false,
+                       timeouts: Timeouts = .init()) async throws -> OperationResult<DoctorReport> {
+        try await run(.doctor, Selection(provider, searchDirs: searchDirs), probe: probe, timeouts: timeouts)
     }
 
     public func discover(_ provider: Provider, searchDirs: [String] = [], probe: Bool = false,

@@ -66,6 +66,7 @@ public struct CandidateSource: RawRepresentable, Decodable, Hashable, Sendable {
 public struct Capabilities: Decodable, Sendable {
     public let arch: String
     public let bundled: Bool
+    public let doctor: Bool?
     public let downloadStallTimeout: Bool?
     public let interactiveLogin: Bool
     public let nativeTimeouts: Bool?
@@ -257,6 +258,38 @@ public struct Discovery: Decodable, Sendable {
     public let candidates: [Candidate]
 }
 
+public struct DoctorFinding: Decodable, Sendable {
+    public let code: FindingCode
+    public let launcher: UInt32?
+    public let severity: FindingSeverity
+}
+
+public struct DoctorLauncher: Decodable, Sendable {
+    public let aliases: [String]?
+    public let desktop: DesktopEntry?
+    public let inferredVersion: SemVer?
+    public let method: CliUpdateMethod?
+    public let onPath: Bool?
+    public let owner: String?
+    public let ownerPath: String?
+    public let path: String
+    public let problem: LaunchProblem?
+    public let selected: Bool
+    public let version: SemVer?
+}
+
+public struct DoctorReport: Decodable, Sendable {
+    public let arch: String
+    public let automaticUpdate: Bool
+    public let findings: [DoctorFinding]
+    public let launchers: [DoctorLauncher]
+    public let manualReason: CliUpdateReason?
+    public let os: String
+    public let probed: Bool
+    public let provider: String
+    public let selectionProblem: LaunchProblem?
+}
+
 public struct ErrorCategory: RawRepresentable, Decodable, Hashable, Sendable {
     public let rawValue: String
     public init(rawValue: String) { self.rawValue = rawValue }
@@ -299,6 +332,30 @@ public struct ErrorResponse: Decodable, Sendable {
     public let probe: CliProbeError?
     public let reason: ShutdownError?
     public let stage: Stage?
+}
+
+public struct FindingCode: RawRepresentable, Decodable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let noLaunchers = Self(rawValue: "no_launchers")
+    public static let noSelection = Self(rawValue: "no_selection")
+    public static let multipleLaunchers = Self(rawValue: "multiple_launchers")
+    public static let differentVersions = Self(rawValue: "different_versions")
+    public static let olderSelectedVersion = Self(rawValue: "older_selected_version")
+    public static let launchProblem = Self(rawValue: "launch_problem")
+    public static let probeFailed = Self(rawValue: "probe_failed")
+    public static let probeUnavailable = Self(rawValue: "probe_unavailable")
+    public static let appManaged = Self(rawValue: "app_managed")
+    public static let desktopUnverified = Self(rawValue: "desktop_unverified")
+    public static let requiresPin = Self(rawValue: "requires_pin")
+}
+
+public struct FindingSeverity: RawRepresentable, Decodable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let info = Self(rawValue: "info")
+    public static let warning = Self(rawValue: "warning")
+    public static let error = Self(rawValue: "error")
 }
 
 public struct Inspection: Decodable, Sendable {
@@ -404,6 +461,7 @@ public struct MaintenanceOperation: RawRepresentable, Decodable, Hashable, Senda
     public init(rawValue: String) { self.rawValue = rawValue }
     public static let capabilities = Self(rawValue: "capabilities")
     public static let discover = Self(rawValue: "discover")
+    public static let doctor = Self(rawValue: "doctor")
     public static let check = Self(rawValue: "check")
     public static let resolve = Self(rawValue: "resolve")
     public static let inspect = Self(rawValue: "inspect")

@@ -123,6 +123,7 @@ Run `agent-cli-maintenance --help` for commands or `--version` for the package a
 
 | Command | When to use it |
 | --- | --- |
+| [`doctor`](docs/protocol.md#doctor-reports) | Diagnose local launchers and compare versions with optional `--probe`. Omit the provider for both. |
 | [`discover`](docs/protocol.md#choosing-among-installations) | List candidate launchers and sources. Add `--probe` for per-copy version checks. |
 | `capabilities` | List operations supported by the adapter and build. |
 | `check` | Read launch, verification, authentication and maintenance facts together. |

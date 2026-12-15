@@ -1,4 +1,6 @@
 //! Shared maintenance request, result and shutdown types for embedded hosts.
+mod doctor;
+pub use doctor::*;
 pub mod protocol;
 pub mod shutdown;
 pub use protocol::*;

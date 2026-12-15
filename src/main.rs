@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = concat!(
     env!("CARGO_BIN_NAME"),
-    " <capabilities|discover|check|resolve|inspect|plan|update|verify|install-plan|install|auth-status|login-plan|login> <agent-id> [--minimum VERSION] [--channel-version VERSION] [--expect-target KEY] [--remembered-launcher PATH] [--search-dir DIR]... [--probe] [--<probe|authentication|update|install|download-stall|login|cleanup|total>-timeout-ms MS]..."
+    " <capabilities|discover|doctor|check|resolve|inspect|plan|update|verify|install-plan|install|auth-status|login-plan|login> <agent-id> [--minimum VERSION] [--channel-version VERSION] [--expect-target KEY] [--remembered-launcher PATH] [--search-dir DIR]... [--probe] [--<probe|authentication|update|install|download-stall|login|cleanup|total>-timeout-ms MS]..."
 );
 
 fn main() -> ExitCode {
@@ -41,7 +41,7 @@ fn run() -> Result<(Value, bool), Error> {
     args.retain(|arg| arg != "--cancel-stdin");
     if args == ["--help"] || args == ["-h"] {
         return Ok((
-            json!({"usage": USAGE, "agents": ["codex", "claude-code"]}),
+            json!({"usage": USAGE, "doctor": "doctor [codex|claude-code] [--probe]", "agents": ["codex", "claude-code"]}),
             true,
         ));
     }
@@ -50,6 +50,20 @@ fn run() -> Result<(Value, bool), Error> {
             json!({"name": env!("CARGO_BIN_NAME"), "version": env!("CARGO_PKG_VERSION"), "protocol_version": agent_cli_maintenance::PROTOCOL_VERSION}),
             true,
         ));
+    }
+    // The provider-less shortcut is CLI-only. Typed transports request one report.
+    if !cancel_stdin && (args == ["doctor"] || args == ["doctor", "--probe"]) {
+        let host = agent_cli_maintenance::host_env_from_process()
+            .map_err(|e| Error::from(e).at_stage(agent_cli_maintenance::Stage::Environment))?;
+        let reports = [
+            agent_cli_maintenance::providers::CODEX,
+            agent_cli_maintenance::providers::CLAUDE_CODE,
+        ]
+        .into_iter()
+        .map(|target| agent_cli_maintenance::doctor_interruptible(&host, target, args.len() == 2))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.at_stage(agent_cli_maintenance::Stage::Discovery))?;
+        return Ok((json!({"reports": reports}), true));
     }
     let usage = || Error::Message(USAGE.into());
     let [operation, agent, options @ ..] = &args[..] else {
@@ -71,7 +85,7 @@ fn run() -> Result<(Value, bool), Error> {
     let mut probe = false;
     let mut options = options.iter();
     while let Some(option) = options.next() {
-        if operation == "discover" && option == "--probe" && !probe {
+        if matches!(operation.as_str(), "discover" | "doctor") && option == "--probe" && !probe {
             probe = true;
             continue;
         }
@@ -90,7 +104,7 @@ fn run() -> Result<(Value, bool), Error> {
                     "check" | "auth-status" | "login-plan" | "login" | "install",
                     "authentication",
                 ) => &mut limits.authentication_ms,
-                ("discover", "probe") => &mut limits.probe_ms,
+                ("discover" | "doctor", "probe") => &mut limits.probe_ms,
                 ("install", "download-stall")
                     if agent_cli_maintenance::capabilities(target).download_stall_timeout =>
                 {
@@ -145,7 +159,7 @@ fn run() -> Result<(Value, bool), Error> {
         }
         *slot = Some(Version::parse(value).map_err(|e| Error::Message(e.to_string()))?);
     }
-    if operation == "discover"
+    if matches!(operation.as_str(), "discover" | "doctor")
         && !probe
         && budgets
             .as_ref()
@@ -161,7 +175,7 @@ fn run() -> Result<(Value, bool), Error> {
         "verify" => agent_cli_maintenance::Stage::Verify,
         "update" => agent_cli_maintenance::Stage::Update,
         "install" => agent_cli_maintenance::Stage::Install,
-        "discover" | "check" | "resolve" | "plan" | "install-plan" => {
+        "discover" | "doctor" | "check" | "resolve" | "plan" | "install-plan" => {
             agent_cli_maintenance::Stage::Discovery
         }
         "auth-status" | "login-plan" => agent_cli_maintenance::Stage::Authentication,
@@ -204,6 +218,12 @@ fn run() -> Result<(Value, bool), Error> {
         .map_err(|error| error.at_stage(stage));
     }
     let execute = || match operation.as_str() {
+        "doctor" => Ok((
+            encode(&agent_cli_maintenance::doctor_interruptible(
+                &host, target, probe,
+            )?)?,
+            true,
+        )),
         "discover" => Ok((
             encode(&agent_cli_maintenance::discover_interruptible(
                 &host, target, probe,
@@ -320,6 +340,7 @@ fn client_run(
     probe: bool,
 ) -> Result<(Value, bool), Error> {
     match operation {
+        "doctor" => Ok((encode(&client.doctor(target, options, probe)?)?, true)),
         "discover" => Ok((encode(&client.discover(target, options, probe)?)?, true)),
         "check" => Ok((encode(&client.check(target, options, remembered)?)?, true)),
         "resolve" => Ok((encode(&client.resolve(target, options, remembered)?)?, true)),

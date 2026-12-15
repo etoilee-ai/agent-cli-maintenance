@@ -8,7 +8,9 @@ async function consume() {
       if (candidate.probe.status === 'failed') candidate.probe.error.kind.toUpperCase();
     }
   }
-  // @ts-expect-error only discover takes probe
+  const report = await run('doctor', 'codex', { probe: true });
+  if (report.kind === 'response') report.value.findings.map(f => f.code);
+  // @ts-expect-error only doctor and discover take probe
   await run('check', 'codex', { probe: true });
   // @ts-expect-error a filesystem-only inventory does not run probes
   await run('discover', 'codex', { timeouts: { probeMs: 10 } });

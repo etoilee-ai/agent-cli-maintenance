@@ -41,6 +41,7 @@ export type CandidateSource = "override" | "path" | "local_bin" | "claude_local"
 export type Capabilities = {
   "arch": string;
   "bundled": boolean;
+  "doctor"?: boolean;
   "download_stall_timeout"?: boolean;
   "interactive_login": boolean;
   "native_timeouts"?: boolean;
@@ -172,6 +173,38 @@ export type Discovery = {
   "candidates": Array<Candidate>;
 };
 
+export type DoctorFinding = {
+  "code": FindingCode;
+  "launcher": number | null;
+  "severity": FindingSeverity;
+};
+
+export type DoctorLauncher = {
+  "aliases"?: Array<string>;
+  "desktop"?: (DesktopEntry | null);
+  "inferred_version"?: (SemVer | null);
+  "method": (CliUpdateMethod | null);
+  "on_path"?: boolean | null;
+  "owner": string | null;
+  "owner_path"?: string | null;
+  "path": string;
+  "problem": (LaunchProblem | null);
+  "selected": boolean;
+  "version": (SemVer | null);
+};
+
+export type DoctorReport = {
+  "arch": string;
+  "automatic_update": boolean;
+  "findings": Array<DoctorFinding>;
+  "launchers": Array<DoctorLauncher>;
+  "manual_reason": (CliUpdateReason | null);
+  "os": string;
+  "probed": boolean;
+  "provider": string;
+  "selection_problem": (LaunchProblem | null);
+};
+
 export type ErrorCategory = "invalid_input" | "environment" | "io" | "probe" | "execution" | "state" | "cancellation" | "timeout" | "verification";
 
 export type ErrorCode = "manual_required" | "target_changed" | "manual_login" | "busy" | "shutdown" | "timed_out" | "installer_failed" | "plan_changed" | "integrity_failed" | "verification_failed" | "failed";
@@ -189,6 +222,10 @@ export type ErrorResponse = {
   "reason"?: (ShutdownError | null);
   "stage"?: (Stage | null);
 };
+
+export type FindingCode = "no_launchers" | "no_selection" | "multiple_launchers" | "different_versions" | "older_selected_version" | "launch_problem" | "probe_failed" | "probe_unavailable" | "app_managed" | "desktop_unverified" | "requires_pin";
+
+export type FindingSeverity = "info" | "warning" | "error";
 
 export type Inspection = {
   "executable": string;
@@ -252,7 +289,7 @@ export type LoginPlan = {
   "target_key": string | null;
 };
 
-export type Operation = "capabilities" | "discover" | "check" | "resolve" | "inspect" | "plan" | "update" | "verify" | "install-plan" | "install" | "auth-status" | "login-plan" | "login";
+export type Operation = "capabilities" | "discover" | "doctor" | "check" | "resolve" | "inspect" | "plan" | "update" | "verify" | "install-plan" | "install" | "auth-status" | "login-plan" | "login";
 
 export type PayloadTransfer = {
   "exit_code"?: number | null;

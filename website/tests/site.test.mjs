@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
+const read = (file) => readFileSync('dist/' + file, 'utf8');
+const cli = JSON.parse(readFileSync('../package.json', 'utf8'));
+const origin = process.env.SITE_ORIGIN ?? 'https://etoilee-ai.github.io';
+const base = process.env.SITE_BASE ?? '/agent-cli-maintenance/';
+const sitemap = read('sitemap.xml');
+const titles = new Set();
+for (const path of ['', 'claude-code/', 'codex/']) {
+  test('static metadata and paths for ' + base + path, () => {
+    const html = read(path + 'index.html');
+    const url = new URL(base + path, origin).href;
+    assert.ok(sitemap.includes('<loc>' + url + '</loc>'));
+    assert.ok(html.includes('rel="canonical" href="' + url + '"'));
+    assert.ok(html.includes('property="og:url" content="' + url + '"'));
+    assert.equal(html.match(/<h1>/g).length, 1);
+    const title = html.match(/<title>(.*?)<\/title>/)[1];
+    assert.ok(!titles.has(title));
+    titles.add(title);
+    assert.ok(html.includes('name="description"'));
+    const schema = JSON.parse(
+      html.match(/<script type="application\/ld\+json">(.*?)<\/script>/)[1],
+    );
+    assert.equal(schema.url, url);
+    assert.ok(existsSync('dist/' + new URL(schema.image).pathname.slice(base.length)));
+    assert.ok(html.includes('https://heydeer.ai/'));
+    assert.doesNotMatch(html, /\bCatch\b/);
+    if (path) {
+      const command = html.match(/<code id="command"[^>]*>([^<]+)<\/code>/)[1];
+      const suffix = ' doctor ' + path.slice(0, -1) + ' --probe';
+      assert.ok(command.endsWith(suffix));
+      if (!process.env.LOCAL_DOCTOR)
+        assert.equal(command, 'npx @etoilee-ai/agent-cli-maintenance@' + cli.version + suffix);
+      assert.match(html, /<input [^>]*id="probe"[^>]*\bchecked\b/);
+      assert.ok(html.includes('Runs each available CLI.'));
+      assert.match(html, /<span id="probe-off" hidden/);
+    }
+    for (const [, link] of html.matchAll(/(?:src|href)="(\/[^"]*)"/g)) {
+      assert.ok(link.startsWith(base), link);
+      assert.ok(existsSync('dist/' + link.slice(base.length)), link);
+    }
+  });
+}
