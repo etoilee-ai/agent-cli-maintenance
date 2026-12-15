@@ -25,11 +25,17 @@ pub fn version_output<'a>(
     )
 }
 
+struct ProbeHost<'a> {
+    home: &'a Path,
+    recheck: &'a dyn Fn() -> Result<(), Error>,
+}
+
 pub(crate) fn for_host(
     name: &str,
     executable: &Path,
     path: &OsStr,
     host: &crate::HostEnv,
+    recheck: &dyn Fn() -> Result<(), Error>,
     interruptible: bool,
     control: Option<&crate::operation::Control>,
 ) -> Result<Vec<u8>, Error> {
@@ -40,7 +46,10 @@ pub(crate) fn for_host(
         host.vars
             .iter()
             .map(|(key, value)| (key.as_os_str(), value.as_os_str())),
-        Some(&host.home),
+        Some(ProbeHost {
+            home: &host.home,
+            recheck,
+        }),
         interruptible,
         control,
     )
@@ -51,7 +60,7 @@ fn output<'a>(
     executable: &Path,
     path: &OsStr,
     environment: impl IntoIterator<Item = (&'a OsStr, &'a OsStr)>,
-    home: Option<&Path>,
+    host: Option<ProbeHost<'_>>,
     interruptible: bool,
     control: Option<&crate::operation::Control>,
 ) -> Result<Vec<u8>, Error> {
@@ -65,7 +74,7 @@ fn output<'a>(
         let mut interrupt = crate::interrupt::Interrupt::new(interruptible)?;
         let gate = &control.shutdown;
         let mut command = process_wrap::tokio::CommandWrap::with_new(executable, |command| {
-            crate::host::command_environment(command, environment, path, home);
+            crate::host::command_environment(command, environment, path, host.as_ref().map(|h| h.home));
             command
                 .arg("--version")
                 .stdin(Stdio::null())
@@ -74,6 +83,10 @@ fn output<'a>(
         });
         crate::process::contain(&mut command);
         control.check()?;
+        if let Some(host) = &host {
+            (host.recheck)()?;
+            control.check()?;
+        }
         let mut admission = gate.admit()?;
         let completion = admission.completion();
         let (mut child, work) =

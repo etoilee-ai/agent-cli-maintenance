@@ -14,6 +14,12 @@ async function consume() {
   await run('check', 'codex', { probe: true });
   // @ts-expect-error a filesystem-only inventory does not run probes
   await run('discover', 'codex', { timeouts: { probeMs: 10 } });
+  const reviewed = await run('resolve','codex',{bindProbe:true});
+  if (reviewed.kind === 'response' && reviewed.value.probe_key) {
+    await run('inspect','codex',{expectedProbe:reviewed.value.probe_key});
+  }
+  // @ts-expect-error probe consent cannot authorize an update
+  await run('update','codex',{expectedProbe:'key'});
   const plan = await run('login-plan', 'codex', { rememberedLauncher: '/bin/codex', timeouts: { authenticationMs: 10000 } });
   if (plan.kind === 'response' && plan.value.command && plan.value.target_key) {
     const args: string[] = plan.value.command.args;

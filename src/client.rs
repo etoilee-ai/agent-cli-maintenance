@@ -202,6 +202,48 @@ impl MaintenanceClient {
         })
     }
 
+    /// Prepare a version check without running the launcher. Review the returned
+    /// path before passing the key to inspect_bound in the same environment.
+    pub fn prepare_probe(
+        &self,
+        target: Target<'_>,
+        options: &OperationOptions,
+        remembered: Option<&std::path::Path>,
+    ) -> Result<(LaunchInfo, String), Error> {
+        self.run(options, Stage::Discovery, |control| {
+            let launch = launch::resolve(&self.host, target, remembered)?;
+            if launch.problem.is_some() {
+                return Err(Error::TargetChanged);
+            }
+            let selection = selection::Selection::discover_for(
+                &self.host,
+                target,
+                launch.executable.as_deref(),
+            )?;
+            let key = selection.probe_binding(&self.host, target)?;
+            selection.recheck(&self.host, target)?;
+            control.check()?;
+            if launch::resolve(&self.host, target, remembered)? != launch
+                || launch.resolved.as_deref() != Some(selection.resolved())
+            {
+                return Err(Error::TargetChanged);
+            }
+            Ok((launch, key))
+        })
+    }
+
+    /// Probe only the reviewed execution identity. Never fall back to an unbound probe.
+    pub fn inspect_bound(
+        &self,
+        target: Target<'_>,
+        options: &OperationOptions,
+        key: &str,
+    ) -> Result<Inspection, Error> {
+        self.run(options, Stage::Inspect, |control| {
+            verification::inspect_bound_controlled(&self.host, target, key, false, Some(control))
+        })
+    }
+
     pub fn inspect(
         &self,
         target: Target<'_>,

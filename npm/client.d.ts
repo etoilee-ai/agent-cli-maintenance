@@ -5,7 +5,7 @@ export interface Responses {
   discover: Discovery;
   check: Check;
   capabilities: Capabilities;
-  resolve: LaunchInfo;
+  resolve: LaunchInfo & { probe_key?: string };
   inspect: Inspection;
   verify: Verification;
   plan: UpdatePlan;
@@ -45,6 +45,8 @@ export type RunOptions<K extends Operation = Operation> = CommonRunOptions &
     ? { minimum?: string; channelVersion?: string }
     : { minimum?: never; channelVersion?: never }) &
   (K extends 'check' | 'resolve' | 'plan' | 'login' | 'login-plan' | 'auth-status' ? { rememberedLauncher?: string } : { rememberedLauncher?: never }) &
+  (K extends 'resolve' ? { bindProbe?: boolean } : { bindProbe?: never }) &
+  (K extends 'inspect' ? { expectedProbe?: string } : { expectedProbe?: never }) &
   (K extends 'update' | 'auth-status' ? { expectedTarget?: string } : { expectedTarget?: never });
 export type Result<T> = { kind: 'response'; ok: boolean; value: T } | { kind: 'error'; ok: false; error: ErrorResponse };
 export declare class TransportError extends Error {}

@@ -1,4 +1,5 @@
 import type { DoctorLauncher, DoctorReport } from '../../npm/protocol';
+import { advice, comparison, type Advice } from './advice';
 import { agents, providers, url, type Agent } from './site';
 import {
   aliasPage,
@@ -32,6 +33,8 @@ const analyzeLabel = analyzeButton.textContent!;
 let suggestedAgent: Agent | undefined;
 const copyLink = document.querySelector<HTMLButtonElement>('#copy-link')!;
 const reset = document.querySelector<HTMLButtonElement>('#reset')!;
+const recheck = document.querySelector<HTMLButtonElement>('#recheck')!;
+let lastReport: DoctorReport | undefined;
 const checkVersions = document.querySelector<HTMLButtonElement>('#check-versions')!;
 const command = document.querySelector<HTMLElement>('#command')!;
 const probe = document.querySelector<HTMLInputElement>('#probe')!;
@@ -191,6 +194,44 @@ function launcherDetails(
     add(item, 'p', manual[data.manual_reason]);
 }
 
+function showActions(plan: Advice, sample: boolean) {
+  const panel = add(report, 'section', '', 'next');
+  add(panel, 'h3', 'What should I do?');
+  const buttons = add(panel, 'div', '', 'choices');
+  const body = add(panel, 'div', '', 'instructions');
+  plan.steps.forEach((step, index) => {
+    const button = add(buttons, 'button', step.title, 'choice');
+    button.type = 'button';
+    button.onclick = () => {
+      for (const child of buttons.children)
+        child.setAttribute('aria-pressed', String(child === button));
+      body.replaceChildren();
+      add(body, 'p', step.text);
+      if (!step.command || sample) return;
+      const line = add(body, 'div', '', 'command row');
+      const code = add(line, 'code', step.command);
+      const action = add(line, 'button', 'Copy', 'pill');
+      action.type = 'button';
+      action.setAttribute('aria-live', 'polite');
+      action.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(code.textContent!);
+          action.textContent = 'Copied ✓';
+        } catch {
+          window.getSelection()?.selectAllChildren(code);
+          action.textContent = '⌘C / Ctrl+C';
+        }
+        setTimeout(() => (action.textContent = 'Copy'), 2000);
+      };
+    };
+    if (index === 0) button.click();
+    else button.setAttribute('aria-pressed', 'false');
+  });
+  body.setAttribute('aria-live', 'polite');
+  if (sample)
+    add(panel, 'small', 'Example only. Check your setup for commands tailored to your report.');
+}
+
 function show(data: DoctorReport, sample: boolean) {
   form.hidden = true;
   results.hidden = false;
@@ -218,6 +259,12 @@ function show(data: DoctorReport, sample: boolean) {
     ].join(' · '),
     'eyebrow',
   );
+  const plan = advice(data, checker.dataset.tool!, checker.dataset.guided === 'true');
+  if (!sample && lastReport) {
+    const change = comparison(lastReport, data);
+    if (change) add(report, 'p', change, 'change');
+  }
+  add(report, 'strong', plan.status, 'health ' + plan.tone);
   const heading = add(report, 'h2', title);
   heading.tabIndex = -1;
   const callout = add(report, 'div', '', warning ? 'callout warning' : 'callout');
@@ -252,23 +299,12 @@ function show(data: DoctorReport, sample: boolean) {
     !data.probed &&
     data.launchers.some((row) => !row.problem && (!row.desktop || row.owner)) &&
     !data.launchers.some((row) => row.desktop && !row.owner);
-  if (count) {
-    const verify =
-      data.os === 'windows'
-        ? 'Get-Command ' + product.command + ' -All'
-        : 'type -a ' + product.command;
-    add(add(report, 'p', 'Confirm your shell’s search order with ', 'verify'), 'code', verify);
-    if (canProbe)
-      add(
-        report,
-        'p',
-        'No CLI was run. To confirm versions, run a new command for trusted launchers and paste its output.',
-        'verify',
-      );
-  }
+  showActions(plan, sample);
+  recheck.hidden = sample || canProbe;
   if (!sample) {
     input.value = '';
     clearPrevious();
+    lastReport = data;
     setError('');
   }
   checkVersions.hidden = sample || !canProbe;
@@ -384,13 +420,16 @@ document.querySelectorAll<HTMLButtonElement>('[data-example]').forEach((button) 
 });
 
 function clearPrevious() {
+  lastReport = undefined;
   previous.hidden = clear.hidden = true;
   previous.open = false;
   archive.replaceChildren();
   rerun.hidden = true;
 }
 
-checkVersions.onclick = () => {
+checkVersions.onclick = recheck.onclick = () => {
+  report.querySelector('.next')?.remove();
+  report.querySelector('.change')?.remove();
   const card = add(archive, 'div', '', 'report');
   card.append(...Array.from(report.childNodes));
   card.querySelector('.eyebrow')!.textContent = 'Previous report · ' + product.name;
@@ -398,7 +437,8 @@ checkVersions.onclick = () => {
   previous.open = false;
   results.hidden = true;
   form.hidden = false;
-  setProbe(true);
+  const unverified = lastReport?.launchers.some((row) => row.desktop && !row.owner);
+  setProbe(!unverified && (!checkVersions.hidden || !!lastReport?.probed));
   copy.focus({ preventScroll: true });
   form.scrollIntoView({ block: 'start' });
 };
@@ -429,7 +469,7 @@ function setProbe(enabled: boolean) {
   probe.checked = enabled;
   probeOn.hidden = !enabled;
   probeOff.hidden = enabled;
-  rerun.hidden = !enabled || previous.hidden;
+  rerun.hidden = previous.hidden;
   command.textContent = command.dataset.prefix! + agent + (enabled ? ' --probe' : '');
   copy.textContent = 'Copy';
 }

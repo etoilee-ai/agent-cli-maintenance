@@ -71,7 +71,8 @@ pub use planned_update::plan_update;
 pub use probe::version_output;
 pub use semver::Version;
 pub use verification::{
-    inspect, inspect_interruptible, parse_version, verify, verify_interruptible,
+    inspect, inspect_bound_interruptible, inspect_interruptible, parse_version, verify,
+    verify_interruptible,
 };
 
 #[derive(Debug, thiserror::Error)]

@@ -204,6 +204,23 @@ impl Selection {
         Ok((format!("login-v1-{:x}", Sha256::digest(bytes)), command))
     }
 
+    /// Domain separate probe keys from login and update keys. Reuse the execution
+    /// snapshot, including the npm entry, platform payloads, interpreter and plist.
+    /// Computing this digest performs no authentication or child execution.
+    pub(crate) fn probe_binding(
+        &self,
+        host: &HostEnv,
+        target: Target<'_>,
+    ) -> Result<String, Error> {
+        use sha2::{Digest, Sha256};
+        let (identity, _) = self.login_binding(host, target)?;
+        let digest = Sha256::new()
+            .chain_update(b"probe-v1")
+            .chain_update(identity)
+            .finalize();
+        Ok(format!("probe-v1-{digest:x}"))
+    }
+
     pub(crate) fn resolved(&self) -> &Path {
         &self.identity.0
     }

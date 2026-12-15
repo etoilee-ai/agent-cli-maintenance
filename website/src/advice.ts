@@ -1,0 +1,200 @@
+import type { DoctorReport } from '../../npm/protocol';
+
+export type Step = { title: string; text: string; command?: string };
+export type Advice = { status: string; tone: 'good' | 'review' | 'bad' | 'neutral'; steps: Step[] };
+
+// Commands use only build configuration and allowlisted constants. Pasted paths,
+// versions, ownership labels and updater arguments never become shell input.
+export function advice(data: DoctorReport, tool: string, guided: boolean): Advice {
+  const codex = data.provider === 'Codex';
+  const agent = codex ? 'codex' : 'claude-code';
+  const name = codex ? 'codex' : 'claude';
+  const windows = data.os === 'windows';
+  const rows = data.launchers;
+  const selected = rows.find((row) => row.selected);
+  const independent = rows.filter((row) => !row.owner && !row.desktop);
+
+  const has = (code: string) => data.findings.some((f) => f.code === code);
+  const untrusted = has('desktop_unverified') || rows.some((row) => row.desktop && !row.owner);
+  const failed = has('probe_failed') || has('probe_unavailable') || rows.some((row) => row.problem);
+  const older =
+    has('older_selected_version') &&
+    selected?.version &&
+    !selected.owner &&
+    !selected.desktop &&
+    independent.some((row) => !row.selected && row.version);
+  const multiple = independent.length > 1;
+  const steps: Step[] = [];
+  const result = (status: string, tone: Advice['tone']): Advice => ({ status, tone, steps });
+  const path: Step = {
+    title: 'Check the shell path',
+    text: 'Run this in the affected terminal. Compare the first result with Selected. Check aliases, overrides and your editor’s executable setting if they differ.',
+    command: windows ? 'Get-Command ' + name + ' -All' : 'type -a ' + name,
+  };
+  const verify: Step = {
+    title: 'Verify the result',
+    text: 'Open a fresh terminal. Once you trust the selected path, check its version, then recheck below and compare the two reports.',
+    command: name + ' --version',
+  };
+  const pins = new Set(
+    data.findings.filter((f) => f.code === 'requires_pin').map((f) => f.launcher),
+  );
+  const pinned = rows.some((row, i) => pins.has(i) && !row.desktop && !row.owner);
+  const reorder = rows.some(
+    (row, i) => !pins.has(i) && !row.selected && !row.desktop && !row.owner,
+  );
+  const switchPath: Step = {
+    title: 'Switch the default',
+    text:
+      (windows
+        ? 'In Environment Variables, save your user Path and move the preferred trusted bin directory earlier. Check system Path priority too.'
+        : 'Save your shell profile, then put the preferred trusted bin directory before competing entries in PATH.') +
+      ' Avoid app-internal paths. Restart the terminal and editor. Restore the old order to undo.',
+    command: path.command,
+  };
+  if (untrusted) {
+    steps.push(
+      {
+        title: 'Check the publisher first',
+        text: 'Verify the app’s source and location before running any launcher. Recheck with Check versions off until you trust every entry.',
+      },
+      path,
+    );
+    return result('Unverified desktop app', 'bad');
+  }
+  if (!rows.length && (!data.selection_problem || data.selection_problem === 'missing_cli')) {
+    steps.push(
+      {
+        title: 'Preview installation',
+        text: 'Check the publisher, source and location. This requests a plan and may check an existing CLI’s version. Trust the path first. If you already installed this CLI, check the shell path first.',
+        command: tool + ' install-plan ' + agent,
+      },
+      path,
+      verify,
+    );
+    return result('No installation found', 'neutral');
+  }
+  if (!selected || data.selection_problem || failed) {
+    steps.push(
+      {
+        title: 'Review the affected launcher',
+        text:
+          data.selection_problem === 'invalid_override'
+            ? 'Correct the explicit CLI path or remove its override before changing PATH.'
+            : 'Review the flagged paths above. Repair the affected installation through its original installer or parent app. A failed version check alone does not prove the installation is broken.',
+      },
+      path,
+    );
+    if (guided && rows.some((r) => r.problem === 'broken_launcher') && selected && !windows)
+      steps.push({
+        title: 'Review broken links',
+        text: 'Confirm [v] only if you trust every launcher it lists. It runs each one to check versions. Once the selected launcher passes, choose [c] to review unused broken links. A backup requires separate confirmation.',
+        command: tool + ' fix ' + agent,
+      });
+    return result(failed ? 'Launcher needs review' : 'No usable default', 'bad');
+  }
+  const app = !!(selected.owner || selected.desktop);
+  const manager = selected.method;
+  if (app || (!multiple && rows.some((r) => r.owner))) {
+    steps.push({
+      title: 'Keep app-managed copies',
+      text: app
+        ? 'Update this CLI through its parent application. To use a different terminal copy, check your shell path first.'
+        : 'No cleanup needed for the app entries. The desktop app updates its own CLI. Leave those files in place even when their versions differ.',
+    });
+  }
+  if (!app && (!manager || !data.automatic_update)) {
+    steps.push({
+      title: 'Confirm the installer',
+      text: 'Review the selected path and its original installer. Follow that installer’s instructions for manual updates.',
+    });
+  }
+  if (older || multiple) steps.push(path);
+  if (!app && manager && data.automatic_update) {
+    const origin =
+      manager === 'npm'
+        ? 'npm prefix'
+        : manager === 'homebrew'
+          ? 'Homebrew cask'
+          : manager === 'winget'
+            ? 'WinGet package'
+            : 'native installation';
+    steps.push(
+      guided
+        ? {
+            title: 'Review an update',
+            text:
+              'In the terminal, choose the update preview. Check the selected path and ' +
+              origin +
+              ' before confirming. The tool rechecks the target and verifies the result.',
+            command: tool + ' fix ' + agent,
+          }
+        : {
+            title: 'Preview an update',
+            text:
+              'Match the plan’s executable to the intended path and confirm the ' +
+              origin +
+              '. This command makes no changes. Use the original installer for that copy, then verify it below.',
+            command: tool + ' plan ' + agent,
+          },
+    );
+  }
+  if (pinned)
+    steps.push({
+      title: 'Use an explicit path',
+      text:
+        'For entries marked as requiring an override, choose the trusted executable explicitly in your app. Reordering PATH cannot separate two entries in the same directory. Check the AGENT_CLI_' +
+        name.toUpperCase() +
+        '_PATH override used by this tool.',
+    });
+  if (reorder) steps.push(switchPath);
+  if (!multiple) steps.push(path);
+  if (multiple)
+    steps.push({
+      title: 'Review cleanup',
+      text: 'Keep both if other apps use them. Check editor settings and other shells first. Only remove a confirmed unused copy via its original manager. Never delete bundled files or aliases by hand.',
+    });
+  if (!app && manager)
+    steps.push({
+      title: 'Compare with npm latest',
+      text: 'Optional online lookup of the official npm package. Native, desktop and other release channels can differ. No report is sent.',
+      command:
+        "npm view '" +
+        (codex ? '@openai/codex' : '@anthropic-ai/claude-code') +
+        "@latest' version --registry=https://registry.npmjs.org/",
+    });
+  steps.push(verify);
+  if (older) return result('Older local version selected', 'review');
+  if (multiple) return result('Multiple independent installations', 'review');
+  if (!app && !manager) return result('Unknown installation source', 'review');
+  if (!data.probed || rows.some((r) => !r.version))
+    return result('Versions not confirmed', 'neutral');
+  if (app && independent.length) return result('App launcher selected', 'review');
+  return result(rows.length > 1 ? 'Normal coexistence' : 'Version check passed', 'good');
+}
+
+export function comparison(before: DoctorReport, after: DoctorReport): string | null {
+  if (before.provider !== after.provider || before.os !== after.os || before.arch !== after.arch)
+    return null;
+  const selected = (d: DoctorReport) => d.launchers.find((row) => row.selected);
+  const old = selected(before);
+  const current = selected(after);
+  const path = !current
+    ? 'No default now'
+    : !old
+      ? 'Default found'
+      : old.path === current.path
+        ? 'Same selected path'
+        : 'Selected path changed';
+  return (
+    path +
+    ' · ' +
+    (old?.version ?? 'unknown') +
+    ' → ' +
+    (current?.version ?? 'unknown') +
+    ' · Launchers ' +
+    before.launchers.length +
+    ' → ' +
+    after.launchers.length
+  );
+}

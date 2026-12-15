@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -67,6 +67,7 @@ test('client rejects unsupported options and malformed versions before spawning'
   // A missing executable would produce TransportError if validation started a process.
   const executable = join(tmpdir(), 'nonexistent-maintenance-command');
   for (const [operation, options] of [
+    ['inspect', { bindProbe: true }], ['update', { expectedProbe: 'key' }], ['inspect', { expectedProbe: '' }],
     ['plan', { minimum: '1.0.0' }], ['inspect', { expectedTarget: 'key' }],
     ['auth-status', { channelVersion: '1.0.0' }], ['install', { expectedTarget: 'key' }],
   ]) await assert.rejects(run(operation, 'codex', { ...options, executable }), TypeError);
@@ -276,3 +277,46 @@ test('doctor only probes on request, reports a pinned selection and minimizes pa
   assert.equal(missing.value.automatic_update, false);
   assert.ok(missing.value.launchers.every(row => !row.selected));
 });
+
+test('native probe keys reject a changed target at the same path before running it', { skip }, async t => {
+  const opts = fixture(t);
+  const planned = await run('resolve', 'codex', { ...opts, bindProbe: true });
+  assert.equal(planned.kind, 'response');
+  const expectedProbe = planned.value.probe_key;
+  assert.match(expectedProbe, /^probe-v1-/);
+  const ok = await run('inspect', 'codex', { ...opts, expectedProbe });
+  assert.equal(ok.value.version, '0.1.0');
+  writeFileSync(
+    opts.env.AGENT_CLI_CODEX_PATH,
+    process.platform === 'win32'
+      ? '@echo off\r\necho unexpected > "%USERPROFILE%\\unexpected"\r\necho codex-cli 1.2.3\r\n'
+      : '#!/bin/sh\necho unexpected > "$HOME/unexpected"\necho codex-cli 1.2.3\n',
+  );
+  const result = await run('inspect', 'codex', { ...opts, expectedProbe });
+  assert.equal(result.kind, 'error');
+  assert.equal(result.error.error, 'target_changed');
+  assert.ok(!existsSync(join(opts.env.HOME, 'unexpected')));
+});
+
+test(
+  'a Windows npm shim cannot use a reviewed key after its package entry changes',
+  { skip: skip || process.platform !== 'win32' },
+  async t => {
+    const opts = fixture(t);
+    const dir = join(opts.env.HOME, 'node_modules', '@openai', 'codex', 'bin');
+    mkdirSync(dir, { recursive: true });
+    const entry = join(dir, 'codex.js');
+    writeFileSync(entry, 'console.log("codex-cli 1.0.0")\n');
+    writeFileSync(
+      opts.env.AGENT_CLI_CODEX_PATH,
+      '@echo off\r\necho unexpected > "%USERPROFILE%\\unexpected"\r\nnode "%~dp0node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n',
+    );
+    const planned = await run('resolve', 'codex', { ...opts, bindProbe: true });
+    assert.equal(planned.kind, 'response');
+    writeFileSync(entry, 'console.log("codex-cli 2.0.0 (changed)")\n');
+    const result = await run('inspect', 'codex', { ...opts, expectedProbe: planned.value.probe_key });
+    assert.equal(result.kind, 'error');
+    assert.equal(result.error.error, 'target_changed');
+    assert.ok(!existsSync(join(opts.env.HOME, 'unexpected')));
+  },
+);

@@ -53,6 +53,14 @@ export function run(operation, agent, options = {}) {
       args.push(flag, options[key]);
     }
   }
+  if (options.bindProbe !== undefined) {
+    if (operation !== 'resolve' || typeof options.bindProbe !== 'boolean') return Promise.reject(new TypeError('Invalid bindProbe'));
+    if (options.bindProbe) args.push('--bind-probe');
+  }
+  if (options.expectedProbe !== undefined) {
+    if (operation !== 'inspect' || typeof options.expectedProbe !== 'string' || !options.expectedProbe) return Promise.reject(new TypeError('Invalid expectedProbe'));
+    args.push('--expect-probe', options.expectedProbe);
+  }
   if (options.probe !== undefined) {
     if (!['doctor', 'discover'].includes(operation) || typeof options.probe !== 'boolean') return Promise.reject(new TypeError('Invalid probe'));
     if (options.probe) args.push('--probe');
@@ -143,7 +151,8 @@ export function run(operation, agent, options = {}) {
       if (typeof response.error === 'string') {
         if (code === 0 || !matches(response, schema.$defs.ErrorResponse)) { reject(new TransportError('Inconsistent maintenance error response')); return; }
         resolve({ kind: 'error', ok: false, error: response });
-      } else if (!matches(response, schema.$defs[shapes[operation]])) reject(new TransportError('Maintenance response does not match the protocol'));
+      } else if ((options.bindProbe && (typeof response.probe_key !== 'string' || !response.probe_key)) ||
+        !matches(response, schema.$defs[shapes[operation]])) reject(new TransportError('Maintenance response does not match the protocol'));
       else resolve({ kind: 'response', ok: code === 0, value: response });
     });
   });

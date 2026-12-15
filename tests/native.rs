@@ -1978,3 +1978,37 @@ fn ambiguous_and_unavailable_login_plans_withhold_execution() {
         assert!(plan["command"].is_null() && plan["target_key"].is_null());
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn probe_key_rejects_windows_rewrite_with_restored_mtime() {
+    use agent_cli_maintenance::{MaintenanceClient, OperationOptions};
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let target = providers::CODEX;
+    let cli = home.join("codex.cmd");
+    let script = "@echo off\r\necho codex-cli 1.2.3\r\n";
+    fs::write(&cli, script).unwrap();
+    let original = fs::metadata(&cli).unwrap().modified().unwrap();
+    let client = MaintenanceClient::new(HostEnv {
+        home: home.into(),
+        vars: [(target.cli.override_variable.into(), cli.clone().into())].into(),
+    });
+    let opts = OperationOptions::default();
+    let (_, key) = client.prepare_probe(target, &opts, Some(&cli)).unwrap();
+    // Give the Windows system clock time to advance between the two writes.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    fs::write(&cli, script.replace("1.2.3", "1.2.4")).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&cli)
+        .unwrap()
+        .set_modified(original)
+        .unwrap();
+    assert_eq!(fs::metadata(&cli).unwrap().modified().unwrap(), original);
+    let error = client.inspect_bound(target, &opts, &key).unwrap_err();
+    assert!(matches!(
+        error.root(),
+        agent_cli_maintenance::Error::TargetChanged
+    ));
+}

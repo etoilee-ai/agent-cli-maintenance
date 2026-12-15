@@ -2,7 +2,7 @@
 
 Run `agent-cli-maintenance --version` to read `{"name":"agent-cli-maintenance","version":"0.6.0","protocol_version":2}`. The package version changes with releases; protocol version 2 describes the shapes below. `--help` returns `usage` and the supported `agents` array. These metadata operations do not discover a provider or run an installer.
 
-For provider operations, use `agent-cli-maintenance OPERATION AGENT [OPTIONS]`. AGENT is `codex` or `claude-code`. The `--probe` switch takes no value. Other operation options use separate argument/value pairs. Only `--search-dir DIR` can repeat. Unknown options and incomplete pairs fail. Pass arguments as an array rather than constructing a shell command.
+For provider operations, use `agent-cli-maintenance OPERATION AGENT [OPTIONS]`. AGENT is `codex` or `claude-code`. The `--probe` and `--bind-probe` switches take no value. Other operation options use separate argument/value pairs. Only `--search-dir DIR` can repeat. Unknown options and incomplete pairs fail. Pass arguments as an array rather than constructing a shell command.
 
 Every normal return writes one JSON object and newline to stdout. Exit 0 means the requested operation succeeded; exit 1 means an error, a login that did not authenticate, or unmet version requirements. A signal or forced termination can prevent any response. Consumers must tolerate unknown object fields and must not parse human-readable `detail` text as a machine code. Changes to existing field meanings or removal of fields require a protocol version change.
 
@@ -16,8 +16,8 @@ Operations that run children also accept [native timeouts](#native-timeouts).
 | `discover` | `--probe` | Ordered `candidates` array with launch facts, sources and version evidence. |
 | `capabilities` | None | Protocol version, provider, build OS and architecture, packaging and supported operations. |
 | `check` | `--remembered-launcher PATH`, `--minimum VERSION`, `--channel-version VERSION` | Combined facts for one selection. |
-| `resolve` | `--remembered-launcher PATH` | Launch facts and optional problem without executing the provider. |
-| `inspect` | None | An inspection: `executable`, `resolved`, `version`, `method`. |
+| `resolve` | `--remembered-launcher PATH`, `--bind-probe` | Launch facts and optional problem without executing the provider. |
+| `inspect` | `--expect-probe KEY` | An inspection: `executable`, `resolved`, `version`, `method`. |
 | `plan` | `--remembered-launcher PATH` | `plan`, `program`, `args`, `executable`, `remove_env`, `target_key`, optional execution `method`. |
 | `update` | `--expect-target KEY`, `--minimum VERSION`, `--channel-version VERSION` | `before` inspection or null, optional `before_error`, and `after` verification. |
 | `verify` | `--minimum VERSION`, `--channel-version VERSION` | A verification object. |
@@ -68,6 +68,10 @@ Each report contains the provider display name, OS, architecture, probe flag, se
 - `different_versions` is informational. `older_selected_version` compares independent launchers only and excludes pre-release alternatives when the selection is stable. No remote latest-version lookup is performed. Always request a new plan before an update.
 
 Home prefixes become `~`. Other paths may contain sensitive text. Reports omit authentication, raw probe errors, updater arguments and target keys. Treat paths as display-only. The web checkers accept either the selected provider’s report or the combined response.
+
+## Version checks with a confirmation step
+
+Newer helpers accept `resolve --bind-probe` (Node `bindProbe: true`) to include a `probe_key` in the launch facts without executing the CLI. Review the executable and resolved path. Keep the same environment, including any single-launcher override. Pass the opaque key to `inspect --expect-probe KEY` (Node `expectedProbe`) only after confirmation. Rust clients use `prepare_probe` and `inspect_bound`. The helper checks file identities for the launcher, recognized npm entry and known payloads immediately before spawning and after probing. On Unix and Windows this includes file status change time as well as modification time. It also checks Node for recognized Node shebangs on Unix and Node-backed npm .cmd entries on Windows. Other interpreters such as /bin/sh and arbitrary scripts or dependencies loaded at runtime fall outside the check. File metadata cannot prove file contents or publisher identity. Only approve paths you trust. Discard stale keys. If an older helper rejects either option or lacks a key, stop and upgrade the helper. Never retry with an unbound inspection. Probe keys cannot authorize an update or login.
 
 ## Choosing among installations
 

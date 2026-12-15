@@ -28,6 +28,48 @@ pub fn inspect_interruptible(host: &HostEnv, target: Target<'_>) -> Result<Inspe
     })
 }
 
+/// Standalone version check bound to a reviewed probe key, with signal cancellation.
+pub fn inspect_bound_interruptible(
+    host: &HostEnv,
+    target: Target<'_>,
+    key: &str,
+) -> Result<Inspection, Error> {
+    crate::interrupt::scope(true, || {
+        inspect_bound_controlled(host, target, key, true, None)
+    })
+}
+
+pub(crate) fn inspect_bound_controlled(
+    host: &HostEnv,
+    target: Target<'_>,
+    key: &str,
+    interruptible: bool,
+    control: Option<&crate::operation::Control>,
+) -> Result<Inspection, Error> {
+    if crate::Maintenance::is_busy(host)? {
+        return Err(Error::Busy);
+    }
+    let install = plan(host, target);
+    let selection = Selection::discover_for(host, target, install.executable.as_deref())?;
+    if selection.probe_binding(host, target)? != key {
+        return Err(Error::TargetChanged);
+    }
+    let result = inspect_snapshot(
+        host,
+        target,
+        &selection,
+        install.method,
+        interruptible,
+        control,
+    );
+    // A failed version command may itself have replaced the launcher.
+    // Do not let a recoverable probe error mask a changed selection.
+    if matches!(&result, Err(Error::Probe(_))) {
+        selection.recheck(host, target)?;
+    }
+    result
+}
+
 pub(crate) fn inspect_selected(
     host: &HostEnv,
     target: Target<'_>,
@@ -90,6 +132,7 @@ pub(crate) fn inspect_snapshot(
         &executable,
         &std::env::join_paths(dirs)?,
         host,
+        &|| selection.recheck(host, target),
         interruptible,
         control,
     )?;

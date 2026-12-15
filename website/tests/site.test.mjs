@@ -30,6 +30,9 @@ for (const path of ['', 'claude-code/', 'codex/']) {
       const command = html.match(/<code id="command"[^>]*>([^<]+)<\/code>/)[1];
       const suffix = ' doctor ' + path.slice(0, -1) + ' --probe';
       assert.ok(command.endsWith(suffix));
+      assert.ok(html.includes('id="recheck"'));
+      if (!process.env.LOCAL_DOCTOR && cli.version === '0.6.0')
+        assert.ok(html.includes('data-guided="false"'));
       if (!process.env.LOCAL_DOCTOR)
         assert.equal(command, 'npx @etoilee-ai/agent-cli-maintenance@' + cli.version + suffix);
       assert.match(html, /<input [^>]*id="probe"[^>]*\bchecked\b/);
