@@ -27,11 +27,11 @@ public struct DesktopDiscovery: Sendable {
 
     public struct SkippedEntry: Sendable {
         public enum Reason: String, Sendable {
-            case redirectedDirectory, unreadableDirectory
+            case redirectedEntry, unreadableDirectory
             case invalidExecutable, invalidMetadata, unexpectedBundleIdentifier, unsupportedVersion
         }
 
-        /// Local directory or executable that failed inventory. May contain private user paths.
+        /// Local entry that failed inventory. May contain private user paths.
         public let url: URL
         public let reason: Reason
     }
@@ -153,7 +153,7 @@ public struct DesktopDiscovery: Sendable {
     func slotDirectories(_ parent: URL, onSkip: SkipHandler? = nil) throws -> [URL] {
         try Task.checkCancellation()
         guard parent.resolvingSymlinksInPath().path == parent.path else {
-            onSkip?(parent, .redirectedDirectory)
+            onSkip?(parent, .redirectedEntry)
             return []
         }
         // Keep the supplied root spelling (including Darwin's /var alias).
@@ -162,25 +162,39 @@ public struct DesktopDiscovery: Sendable {
             if let onSkip, !Self.isMissing(parent) { onSkip(parent, .unreadableDirectory) }
             return []
         }
+        return try Self.inspectSlots(in: parent, names: names, onSkip: onSkip)
+    }
+
+    static func inspectSlots(in parent: URL, names: [String], onSkip: SkipHandler?) throws -> [URL] {
         var result: [URL] = []
+        var reportedUnreadable = false
         for name in names where !name.hasPrefix(".") {
             try Task.checkCancellation()
-            let child = parent.appendingPathComponent(name, isDirectory: true)
+            // Do not follow a link to decide what kind of entry it points to.
+            let child = parent.appendingPathComponent(name, isDirectory: false)
             var info = stat()
-            guard lstat(child.path, &info) == 0 else { continue }
+            guard lstat(child.path, &info) == 0 else {
+                // A directory may allow listing names but deny search. Ignore vanished entries.
+                if errno != ENOENT && !reportedUnreadable {
+                    onSkip?(parent, .unreadableDirectory)
+                    reportedUnreadable = true
+                }
+                continue
+            }
             let kind = info.st_mode & mode_t(S_IFMT)
-            if kind == mode_t(S_IFLNK) { onSkip?(child, .redirectedDirectory) }
-            if kind == mode_t(S_IFDIR) { result.append(child) }
+            if kind == mode_t(S_IFLNK) { onSkip?(child, .redirectedEntry) }
+            if kind == mode_t(S_IFDIR) { result.append(parent.appendingPathComponent(name, isDirectory: true)) }
         }
         return result
     }
 
     static func version(_ bundle: URL, onSkip: SkipHandler? = nil) -> String? {
-        guard let plist = readMetadata(bundle) else {
+        guard let plist = readMetadata(bundle),
+              let identifier = plist["CFBundleIdentifier"] as? String, !identifier.isEmpty else {
             onSkip?(bundle, .invalidMetadata)
             return nil
         }
-        guard plist["CFBundleIdentifier"] as? String == "com.anthropic.claude-code" else {
+        guard identifier == "com.anthropic.claude-code" else {
             onSkip?(bundle, .unexpectedBundleIdentifier)
             return nil
         }

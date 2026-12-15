@@ -120,7 +120,10 @@ let unsupported = report.skipped.filter { $0.reason == .unsupportedVersion }
 ```
 
 `discoverDetailed` returns the same ordered candidates as `discover` plus skipped
-entries. A directory URL identifies a redirected or unreadable Claude directory.
+entries. A `redirectedEntry` identifies a redirected Claude group or a symbolic
+link in a slot listing without following it to classify the destination.
+An `unreadableDirectory` identifies a group that cannot be listed or whose
+children cannot be inspected. Entries that disappear during listing are ignored.
 An executable URL marks a failed file check, including a missing executable in
 a Claude slot. A bundle URL identifies invalid metadata, an unexpected bundle
 identifier or an unsupported version. Claude requires three canonical unsigned

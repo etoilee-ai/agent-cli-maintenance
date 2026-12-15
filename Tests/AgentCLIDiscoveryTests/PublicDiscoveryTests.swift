@@ -54,8 +54,14 @@ import Testing
     let fixed = f.claude.appendingPathComponent("claude-code-fixed")
     try f.slot("claude-code-fixed/malformed", "1.0.0")
     try Data("invalid".utf8).write(to: fixed.appendingPathComponent("malformed/claude.app/Contents/Info.plist"))
+    try f.slot("claude-code-fixed/no-id", "1.0.0")
+    let invalid = fixed.appendingPathComponent("no-id/claude.app")
+    try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": 42], format: .binary, options: 0)
+        .write(to: invalid.appendingPathComponent("Contents/Info.plist"))
     let link = fixed.appendingPathComponent("redirect")
     try files.createSymbolicLink(at: link, withDestinationURL: fixed.appendingPathComponent("a"))
+    let fileLink = fixed.appendingPathComponent("file-link")
+    try files.createSymbolicLink(at: fileLink, withDestinationURL: f.direct)
     let discovery = DesktopDiscovery(home: f.home, applications: [])
     let report = try await discovery.discoverDetailed(.claudeCode)
     let ordinary = try await discovery.discover(.claudeCode)
@@ -64,13 +70,16 @@ import Testing
     let first = try #require(report.candidates.first)
     #expect(first.application == .claude)
     #expect(first.bundle.path == fixed.appendingPathComponent("a/claude.app").path)
-    #expect(report.skipped.count == versions.count + 3)
+    #expect(report.skipped.count == versions.count + 5)
     for version in versions {
         let bundle = fixed.appendingPathComponent(version + "/claude.app")
         #expect(report.skipped.contains { $0.url.path == bundle.path && $0.reason == .unsupportedVersion })
     }
-    #expect(report.skipped.contains { $0.url.path == link.path && $0.reason == .redirectedDirectory })
+    for redirect in [link, fileLink] {
+        #expect(report.skipped.contains { $0.url.path == redirect.path && $0.reason == .redirectedEntry })
+    }
     #expect(report.skipped.contains { $0.reason == .unexpectedBundleIdentifier })
-    #expect(report.skipped.contains { $0.reason == .invalidMetadata })
+    #expect(report.skipped.contains { $0.url.path == invalid.path && $0.reason == .invalidMetadata })
+    #expect(report.skipped.filter { $0.reason == .invalidMetadata }.count == 2)
     #expect(!files.fileExists(atPath: f.home.appendingPathComponent("ran").path))
 }
