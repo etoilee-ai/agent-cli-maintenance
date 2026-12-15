@@ -1,0 +1,311 @@
+// The npm UI is a host of the existing JSON protocol. Reports and shell display
+// strings never authorize execution. Only a fresh native plan can do that.
+import { createInterface } from 'node:readline/promises';
+import { lstatSync, mkdtempSync, readlinkSync, realpathSync, renameSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, isAbsolute } from 'node:path';
+import { run } from './client.mjs';
+
+const providers = {
+  codex: { command: 'codex', package: '@openai/codex' },
+  'claude-code': { command: 'claude', package: '@anthropic-ai/claude-code' },
+};
+const usage = 'Usage: agent-cli-maintenance fix <codex|claude-code> (interactive terminal only)';
+const unsafe = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
+function display(text) {
+  return String(text).replace(new RegExp(unsafe, 'gu'), c => '\\u{' + c.codePointAt(0).toString(16) + '}');
+}
+
+const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+async function latest(pkg, request, signal) {
+  const url = 'https://registry.npmjs.org/' + pkg.replace('/', '%2f') + '/latest';
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const timer = setTimeout(abort, 8000);
+  signal.addEventListener('abort', abort, { once: true });
+  let data;
+  try {
+    const response = await request(url, { redirect: 'error', signal: controller.signal });
+    if (!response.ok) throw new Error('Registry unavailable');
+    data = await response.json();
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
+  }
+  if (
+    data.name !== pkg ||
+    typeof data.version !== 'string' ||
+    data.version.length > 64 ||
+    !stable.test(data.version)
+  )
+    throw new Error('Invalid registry response');
+  return data.version;
+}
+
+function comparison(installed, published) {
+  if (!installed || !stable.test(installed)) return 'Only measured stable versions are compared.';
+  const a = installed.split('.').map(BigInt);
+  const b = published.split('.').map(BigInt);
+  const i = a.findIndex((v, index) => v !== b[index]);
+  return i < 0 ? 'Matches npm latest.' : a[i] < b[i] ? 'Below npm latest.' : 'Above npm latest.';
+}
+
+function pathGuide(command, rows, print) {
+  const windows = process.platform === 'win32';
+  print('Check the shell you actually use. Aliases, editor settings and npx can change the selection.');
+  print(windows ? 'Get-Command ' + command + ' -All' : 'type -a ' + command);
+  for (const row of rows) {
+    if (!row.desktop && !row.application_owner && row.search_dir && !row.requires_pin && !row.launch.problem)
+      print('  ' + (row.launch.method ?? 'Check source') + ' directory  ' + display(row.search_dir));
+  }
+  print(
+    windows
+      ? 'Move the preferred trusted directory earlier in your user Path using Environment Variables. Check system Path precedence.'
+      : 'In your shell profile, put the preferred trusted bin directory before competing entries in PATH.',
+  );
+  print('Save the old order first. Reopen the terminal and editor, then check the path again.');
+  print('If you trust that path, run ' + command + ' --version. Restore the old order to undo.');
+}
+
+// Conservative cleanup: quarantine only a broken, user-owned link in a private
+// user bin directory. Never touch its target, an app, a working CLI or a package.
+function staleLink(row, command, home) {
+  if (
+    process.platform !== 'darwin' ||
+    row.launch.problem !== 'broken_launcher' ||
+    row.desktop ||
+    row.application_owner ||
+    row.requires_pin ||
+    row.launch.method ||
+    !isAbsolute(home) ||
+    unsafe.test(home)
+  )
+    return;
+  const path = row.launch.executable;
+  if (![join(home, 'bin', command), join(home, '.local/bin', command)].includes(path)) return;
+  try {
+    const parent = dirname(path);
+    if (realpathSync(parent) !== parent) return;
+    for (let dir = parent; ; dir = dirname(dir)) {
+      const info = lstatSync(dir);
+      if (!info.isDirectory() || info.uid !== process.getuid() || info.mode & 0o022) return;
+      if (dir === home) break;
+      if (dirname(dir) === dir) return;
+    }
+    const stat = lstatSync(path, { bigint: true });
+    if (!stat.isSymbolicLink() || stat.uid !== BigInt(process.getuid())) return;
+    const target = readlinkSync(path);
+    if (unsafe.test(target) || /\.app\/|node_modules\/|Cellar\/|Caskroom\//i.test(target)) return;
+    try {
+      statSync(path);
+    } catch (error) {
+      if (error.code === 'ENOENT') return { path, target, id: [stat.dev, stat.ino, stat.ctimeNs].join('/') };
+    }
+  } catch {
+    /* Inaccessible or changing entries require manual review. */
+  }
+}
+
+async function cleanup(rows, selected, command, home, ask, print, call) {
+  print(
+    'Keep app-owned copies. Check editor settings and other shells before removing an independent installation.',
+  );
+  print(
+    'For working copies use the original manager after checking its package and prefix. Never delete individual package files.',
+  );
+  const links = rows
+    .filter(row => row.launch.executable !== selected)
+    .map(row => staleLink(row, command, home))
+    .filter(Boolean);
+  if (!selected || !links.length) return print('No eligible unused broken links. No changes made.');
+  const [link] = links;
+  print('Keep ' + display(selected) + '. Only move this dangling link if you own it and know it is unused.');
+  print('The backup will be in a new directory next to the link.');
+  print(link.path + ' -> ' + link.target);
+  if ((await ask('Type MOVE to back up this link, or press Enter to cancel: ')) !== 'MOVE') return;
+  const current = await call('resolve', { rememberedLauncher: selected });
+  if (current.problem || current.executable !== selected) throw new Error('Selection changed. Run fix again.');
+  const row = rows.find(r => r.launch.executable === link.path);
+  function recheck() {
+    const fresh = staleLink(row, command, home);
+    if (fresh?.id !== link.id || fresh.target !== link.target) throw new Error('Link changed. No move performed.');
+  }
+  recheck();
+  const backup = join(mkdtempSync(join(dirname(link.path), '.agent-doctor-')), command);
+  recheck();
+  renameSync(link.path, backup);
+  print('Backup: ' + backup + '. To undo, move it back to ' + link.path + ' only if that name is still free.');
+  const checked = await call('resolve', { rememberedLauncher: selected });
+  if (checked.problem || checked.executable !== selected)
+    throw new Error('Review the selected path after cleanup.');
+  print('Selected launcher unchanged.');
+}
+
+export async function guide(
+  agent,
+  { ask, print, invoke = run, request = fetch, home = homedir(), signal = new AbortController().signal },
+) {
+  if (!Object.hasOwn(providers, agent)) throw new Error(usage);
+  const { command, package: pkg } = providers[agent];
+  async function call(op, options = {}) {
+    signal.throwIfAborted();
+    const result = await invoke(op, agent, { ...options, signal });
+    if (result.kind === 'error')
+      throw new Error(
+        result.error.error + ' — ' + display(result.error.detail) + ' Review the current state before retrying.',
+      );
+    if (!result.ok) throw new Error(op + ' did not pass verification. Recheck the installation.');
+    signal.throwIfAborted();
+    return result.value;
+  }
+  async function inventory(probe) {
+    const { candidates } = await call('discover', { probe });
+    const launch = await call('resolve');
+    const selected = candidates.find(
+      c =>
+        !launch.problem &&
+        !c.launch.problem &&
+        c.launch.executable === launch.executable &&
+        c.launch.resolved === launch.resolved &&
+        c.launch.method === launch.method &&
+        c.launch.node === launch.node,
+    );
+    print('\nAgent Doctor · ' + agent + ' · ' + candidates.length + ' launcher(s)');
+    for (const row of candidates) {
+      const owner =
+        row.application_owner?.name ?? (row.desktop?.claude_desktop?.publisher ? 'Claude Desktop' : null);
+      const source = owner || (row.desktop ? 'Check app publisher' : (row.launch.method ?? 'Unknown source'));
+      const status = row.launch.problem || row.probe.version || row.probe.status.replaceAll('_', ' ');
+      print(
+        (selected === row ? '* Selected ' : '           ') +
+          display(source) +
+          ' · ' +
+          display(status) +
+          ' · ' +
+          display(row.launch.executable ?? '(no path)'),
+      );
+    }
+    if (!selected) print('No usable default matched. Check PATH and overrides before installing or repairing.');
+    else if (selected.desktop || selected.application_owner)
+      print('Review the parent app and update it through its publisher.');
+    else if (candidates.some(c => c.desktop || c.application_owner))
+      print('Keep app-managed copies. Update them separately through their parent apps.');
+    return { candidates, selected, missing: !candidates.length && launch.problem === 'missing_cli' };
+  }
+
+  let state = await inventory(false);
+  for (;;) {
+    const { candidates, selected, missing } = state;
+    const path = selected?.launch.executable;
+    const canPlan =
+      path &&
+      !selected.desktop &&
+      !selected.application_owner &&
+      selected.launch.method &&
+      !selected.requires_pin &&
+      !unsafe.test(path) &&
+      ['not_requested', 'ok'].includes(selected.probe.status);
+    print('\n[v] Run trusted launchers to check versions   [l] Look up npm latest online');
+    print('[p] Review PATH   [c] Review cleanup   [Enter] Keep and exit');
+    if (canPlan) print('[u] Preview update for the selected CLI');
+    if (missing) print('[i] Preview first installation');
+    const action = (await ask('Choose an action: ')).trim().toLowerCase();
+    signal.throwIfAborted();
+    if (!action || action === 'q') return;
+    if (action === 'v') {
+      if (
+        (await ask('Run all available launchers for versions? Continue only if you trust every path. [y/N] ')) ===
+        'y'
+      )
+        state = await inventory(true);
+    } else if (action === 'l') {
+      try {
+        const version = await latest(pkg, request, signal);
+        print(pkg + ' · npm latest ' + version + '. ' + comparison(selected?.probe.version, version));
+        print('Other channels can differ. This lookup does not choose an update target.');
+      } catch {
+        signal.throwIfAborted();
+        print('Could not verify npm latest. No version assumed. Local checks are still available.');
+      }
+    } else if (action === 'p') pathGuide(command, candidates, print);
+    else if (action === 'c') {
+      await cleanup(candidates, path, command, home, ask, print, call);
+      return;
+    } else if (action === 'i' && missing) {
+      const plan = await call('install-plan');
+      print(
+        display(
+          [plan.action, plan.publisher, plan.source, plan.location, plan.detail].filter(Boolean).join(' · '),
+        ),
+      );
+      print('No installation requested. Review the source and location before using install.');
+    } else if (action === 'u' && canPlan) {
+      const plan = await call('plan', { rememberedLauncher: path });
+      if (
+        plan.executable !== path ||
+        plan.method !== selected.launch.method ||
+        plan.application_owner ||
+        plan.desktop ||
+        !plan.plan.automatic ||
+        !plan.target_key ||
+        !plan.program ||
+        [plan.program, ...plan.args].some(s => unsafe.test(s))
+      ) {
+        print('Manual review required: ' + (plan.plan.reason ?? 'cannot bind this update') + '. No changes made.');
+        return;
+      }
+      print('Update ' + path + ' via ' + plan.method + '. Close active sessions first.');
+      if (selected.probe.version) print('Last measured version: ' + selected.probe.version);
+      if (plan.remove_env.length) print('Clears for the updater: ' + display(plan.remove_env.join(', ')));
+      if (plan.method === 'homebrew') print('Homebrew metadata will be refreshed first.');
+      print('Updater and arguments: ' + JSON.stringify([plan.program, ...plan.args]));
+      if (
+        (await ask('Type UPDATE to run this updater and verify the launcher, or press Enter to cancel: ')) !==
+        'UPDATE'
+      )
+        return;
+      const result = await call('update', {
+        expectedTarget: plan.target_key,
+        onProgress: event => print(display(event.phase)),
+      });
+      const after = result.after.installation;
+      if (after.executable !== path) throw new Error('Selection changed after update. Recheck the installation.');
+      print('Verified ' + path + ' · ' + (result.before?.version ?? 'unknown') + ' → ' + after.version);
+      if (result.before?.version === after.version) print('The updater did not change the measured version.');
+      print('Recheck your shell with ' + command + ' --version and run doctor again.');
+      return;
+    } else print('Choose a listed action or press Enter to exit.');
+  }
+}
+
+export async function interactiveFix(args) {
+  if (args.length === 1 && ['-h', '--help'].includes(args[0])) return console.log(usage);
+  if (args.length !== 1 || !Object.hasOwn(providers, args[0]) || !process.stdin.isTTY || !process.stdout.isTTY) {
+    console.error(usage);
+    process.exitCode = 2;
+    return;
+  }
+  const terminal = createInterface({ input: process.stdin, output: process.stdout });
+  const stop = new AbortController();
+  const cancel = () => stop.abort();
+  terminal.on('SIGINT', cancel);
+  terminal.on('close', cancel);
+  process.on('SIGINT', cancel);
+  process.on('SIGTERM', cancel);
+  try {
+    await guide(args[0], {
+      ask: question => terminal.question(question, { signal: stop.signal }),
+      print: line => console.log(line),
+      signal: stop.signal,
+    });
+  } catch (error) {
+    console.error(
+      stop.signal.aborted ? 'Cancelled. Check the selected path before retrying.' : display(error.message),
+    );
+    process.exitCode = 1;
+  } finally {
+    terminal.close();
+    process.off('SIGINT', cancel);
+    process.off('SIGTERM', cancel);
+  }
+}

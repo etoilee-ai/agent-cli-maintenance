@@ -2,6 +2,16 @@
 
 Install with `npm install @etoilee-ai/agent-cli-maintenance`. The package has no runtime dependencies or install scripts. On macOS, `executablePath()` follows the Node process architecture, including x64 Node running under Rosetta. When packaging a desktop app for a different architecture, copy the file for the target app from `native/darwin-arm64/` or `native/darwin-x64/`.
 
+## Interactive repair in the npm CLI
+
+The next npm build adds `agent-cli-maintenance fix codex` and `agent-cli-maintenance fix claude-code`. The published 0.6.0 wrapper supports `plan` but lacks `fix`. This terminal interface requires interactive stdin and stdout. It runs on top of the typed client. Native JSON commands and the library protocol are unchanged.
+
+- Start with a file inventory. Check the selected path against `type -a codex` or `Get-Command codex -All` (substitute `claude` as needed). An editor, alias or npx process may use a different PATH.
+- Choose **v** only if you trust every launcher. This runs version probes. **l** independently queries the official package’s npm latest tag at registry.npmjs.org with no report or local paths. Only measured stable versions are compared. Desktop, native and package-manager channels may differ.
+- Choose **u** to preview the selected updater. Review the path and arguments and close active sessions. Type **UPDATE** to execute the fresh plan using its target key. The result reports the version at the same launcher after verification. A changed target, missing key or manual plan stops execution. Check the result before retrying any failure or interruption.
+- **p** shows how to change and restore PATH. **c** reviews cleanup. Keep desktop entries and use the original manager for independent packages. On macOS, if another working launcher is selected, **MOVE** can back up an unused dangling symlink in a user-owned `~/bin` or `~/.local/bin` directory. The backup stays in a private directory next to the link. Restore it to its original name only if that name is still free. No automatic uninstall or profile rewrite is performed.
+- If the CLI is missing, **i** previews the installation source and destination. Press Enter at the menu to exit. Run `doctor` again in the same environment to compare results.
+
 ## Typed asynchronous client
 
 The optional `/client` export runs the same native command, drains both output streams, validates the response shape, and exposes generated protocol types. It makes no installation or retry decision.

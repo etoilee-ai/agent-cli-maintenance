@@ -133,3 +133,200 @@ test('Unix SIGTERM is forwarded and the wrapper waits for child exit', { skip: p
   child.kill('SIGTERM');
   assert.deepEqual(await exited, { code: 42, signal: null });
 });
+
+const { guide } = await import(pathToFileURL(join(root, 'npm/fix.mjs')).href);
+
+test('fix refuses piped confirmation and unknown arguments without launching a provider', () => {
+  for (const args of [['codex'], ['claude-code', '--yes'], ['__proto__'], []]) {
+    const result = spawnSync(process.execPath, [join(root, 'npm/cli.mjs'), 'fix', ...args], {
+      input: 'u\nUPDATE\n',
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /interactive terminal only/);
+  }
+});
+
+function fixSession(answers, overrides = {}) {
+  const launch = { executable: '/bin/codex', resolved: '/bin/codex', method: 'native', ...overrides.launch };
+  const calls = [];
+  const output = [];
+  const invoke = async (op, agent, options) => {
+    assert.equal(agent, 'codex');
+    calls.push([op, options]);
+    if (op === 'update' && overrides.error) return { kind: 'error', error: overrides.error };
+    const value = {
+      discover: {
+        candidates: [
+          {
+            launch,
+            probe: options.probe ? { status: 'ok', version: '0.9.0' } : { status: 'not_requested' },
+            ...overrides.row,
+          },
+        ],
+      },
+      resolve: launch,
+      plan: {
+        executable: launch.executable,
+        method: 'native',
+        program: 'codex',
+        args: ['update'],
+        remove_env: [],
+        plan: { automatic: true },
+        target_key: 'snapshot',
+        ...overrides.plan,
+      },
+      update: { after: { installation: { executable: launch.executable, version: '1.0.0', ...overrides.after } } },
+    }[op];
+    assert.ok(value, op);
+    return { kind: 'response', ok: true, value };
+  };
+  return {
+    calls,
+    output,
+    done: guide('codex', {
+      invoke,
+      print: line => output.push(line),
+      ask: async () => answers.shift() ?? '',
+      request:
+        overrides.request ??
+        (async () => {
+          throw new Error('Offline');
+        }),
+    }),
+  };
+}
+
+test('fix requires a fresh automatic bound plan, explicit confirmation and matching verified launcher', async () => {
+  for (const config of [
+    { plan: { target_key: null } },
+    { plan: { executable: '/elsewhere' } },
+    { plan: { plan: { automatic: false } } },
+    { row: { desktop: {} } },
+    { row: { requires_pin: true } },
+    { launch: { executable: '/bin/\x1b[31mcodex' } },
+    { plan: { args: ['\nUPDATE'] } },
+  ]) {
+    const attempt = fixSession(['u', 'UPDATE'], config);
+    await attempt.done;
+    assert.ok(!attempt.calls.some(([op]) => op === 'update'));
+    assert.doesNotMatch(attempt.output.join(''), /\x1b/);
+  }
+  const cancelled = fixSession(['u', 'y']);
+  await cancelled.done;
+  assert.deepEqual(
+    cancelled.calls.map(([op]) => op),
+    ['discover', 'resolve', 'plan'],
+  );
+  const approved = fixSession(['u', 'UPDATE']);
+  await approved.done;
+  assert.equal(approved.calls[2][1].rememberedLauncher, '/bin/codex');
+  assert.equal(approved.calls[3][1].expectedTarget, 'snapshot');
+  assert.match(approved.output.join(' '), /Verified.*1\.0\.0/);
+  const changed = fixSession(['u', 'UPDATE'], { error: { error: 'target_changed', detail: 'Replan' } });
+  await assert.rejects(changed.done, /target_changed/);
+  assert.equal(changed.calls.filter(([op]) => op === 'update').length, 1);
+  await assert.rejects(
+    fixSession(['u', 'UPDATE'], { after: { executable: '/different' } }).done,
+    /Selection changed/,
+  );
+});
+
+test('fix keeps network and probe opt-ins separate and compares only validated npm metadata', async () => {
+  let requests = 0;
+  const request = async (url, options) => {
+    requests++;
+    assert.equal(url, 'https://registry.npmjs.org/@openai%2fcodex/latest');
+    assert.equal(options.redirect, 'error');
+    return { ok: true, json: async () => ({ name: '@openai/codex', version: '0.10.0' }) };
+  };
+  const local = fixSession(['v', 'n', 'p', ''], { request });
+  await local.done;
+  assert.equal(requests, 0);
+  assert.ok(local.calls.every(([, options]) => !options.probe));
+  const online = fixSession(['v', 'y', 'l', ''], { request });
+  await online.done;
+  assert.equal(requests, 1);
+  assert.match(online.output.join(' '), /Below npm latest/);
+  for (const bad of [
+    undefined,
+    async () => ({ ok: true, json: async () => ({ name: 'wrong', version: '1.0.0' }) }),
+  ]) {
+    const offline = fixSession(['l', ''], { request: bad });
+    await offline.done;
+    assert.match(offline.output.join(' '), /No version assumed/);
+  }
+});
+
+test(
+  'fix uses the native updater and moves only a reviewed unused dangling link',
+  {
+    skip: process.platform !== 'darwin',
+    timeout: 30000,
+  },
+  async t => {
+    const { realpathSync, symlinkSync, readlinkSync, readdirSync, lstatSync, unlinkSync } =
+      await import('node:fs');
+    const { run } = await import('@etoilee-ai/agent-cli-maintenance/client');
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'maintenance-fix-')));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const dir = join(home, '.local/bin');
+    const extra = join(home, 'bin');
+    const versions = join(home, '.local/share/claude/versions');
+    for (const path of [dir, extra, versions]) mkdirSync(path, { recursive: true, mode: 0o700 });
+    const selected = join(dir, 'claude');
+    const old = join(extra, 'claude');
+    const file = join(versions, '1.2.3');
+    writeFileSync(
+      file,
+      '#!/bin/sh\nif [ "$1" = update ]; then echo yes > "$HOME/updated"; fi\necho "1.2.3 (Claude Code)"\n',
+      { mode: 0o700 },
+    );
+    symlinkSync(file, selected);
+    symlinkSync(join(home, 'gone'), old);
+    const env = { HOME: home, PATH: dir + ':' + extra };
+    const output = [];
+    const session = (...answers) =>
+      guide('claude-code', {
+        home,
+        print: line => output.push(line),
+        ask: async () => {
+          const answer = answers.shift();
+          return typeof answer === 'function' ? answer() : (answer ?? '');
+        },
+        invoke: (op, agent, options) => run(op, agent, { ...options, env, executable: binary, timeoutMs: 5000 }),
+      });
+    await session('u', '');
+    assert.ok(!existsSync(join(home, 'updated')));
+    await session('u', 'UPDATE');
+    assert.ok(existsSync(join(home, 'updated')), output.join('\n'));
+    assert.match(output.join(' '), /Verified.*1\.2\.3/);
+    await session('c', '');
+    assert.ok(lstatSync(old).isSymbolicLink());
+    await assert.rejects(
+      session('c', () => {
+        unlinkSync(old);
+        symlinkSync(join(home, 'different'), old);
+        return 'MOVE';
+      }),
+      /Link changed/,
+    );
+    assert.equal(readlinkSync(old), join(home, 'different'));
+    unlinkSync(old);
+    symlinkSync(join(home, 'gone'), old);
+    await session('c', 'MOVE');
+    const backup = readdirSync(extra).find(name => name.startsWith('.agent-doctor-'));
+    assert.ok(backup, output.join('\n'));
+    assert.equal(readlinkSync(join(extra, backup, 'claude')), join(home, 'gone'));
+    assert.equal(readlinkSync(selected), file);
+    assert.throws(() => lstatSync(old), { code: 'ENOENT' });
+    symlinkSync(file, old);
+    await session('c', 'MOVE');
+    assert.equal(readlinkSync(old), file);
+    unlinkSync(old);
+    symlinkSync(join(home, 'Example.app/Contents/MacOS/claude'), old);
+    await session('c', 'MOVE');
+    assert.ok(lstatSync(old).isSymbolicLink());
+  },
+);

@@ -9,7 +9,11 @@ export function getStaticPaths() {
 const agent=Astro.params.agent as Agent
 const product=providers[agent]
 const local=import.meta.env.LOCAL_DOCTOR
-const prefix=(local ? "'"+local.replaceAll("'", "'\\''") + "'" : 'npx '+cli.name+'@'+cli.version)+' doctor '
+const tool=(local ? "'"+local.replaceAll("'", "'\\''") + "'" : 'npx '+cli.name+'@'+cli.version)
+const [major, minor] = cli.version.split('.').map(Number)
+// The published 0.6.0 wrapper and native JSON binaries only support plan.
+const guided = local ? import.meta.env.LOCAL_FIX === '1' : major > 0 || minor >= 7
+const prefix=tool+' doctor '
 const command=prefix+agent+' --probe'
 const faq=[
   ...product.faq,
@@ -24,13 +28,13 @@ const faq=[
     <p><span id="intro">{product.intro}</span><br/>macOS (Apple silicon and Intel) · Windows x64</p>
   </div>
   <Stage>
-    <div class="checker" data-agent={agent}>
+    <div class="checker" data-agent={agent} data-tool={tool} data-guided={String(guided)}>
       <form autocomplete="off">
         <div class="mobile-tools center">
           <button class="pill" type="button" data-example>▷ &nbsp;Try example</button>
           <button type="button" id="copy-link" aria-live="polite">Copy page link</button>
         </div>
-        <p id="rerun" hidden>Run this command again with <code>--probe</code>, then paste the new JSON below.</p>
+        <p id="rerun" hidden>Run the command again and paste the new JSON to compare with your previous report.</p>
         <div class="step"><i>1</i>Run this in your terminal</div>
         <div class="command row">
           <code id="command" data-prefix={prefix}>{command}</code>
@@ -63,6 +67,7 @@ const faq=[
       <div id="results" hidden>
         <div class="report" aria-live="polite"></div>
         <div class="center formbuttons"><button class="pill primary" id="check-versions" hidden>Get version check command →</button>
+          <button class="pill primary" type="button" id="recheck" hidden>Recheck setup →</button>
           <button class="pill" id="reset">Check my setup →</button></div>
       </div>
     </div>
