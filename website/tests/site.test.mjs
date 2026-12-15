@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { supportsFix } from '../src/advice.ts';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 const read = (file) => readFileSync('dist/' + file, 'utf8');
@@ -31,8 +32,8 @@ for (const path of ['', 'claude-code/', 'codex/']) {
       const suffix = ' doctor ' + path.slice(0, -1) + ' --probe';
       assert.ok(command.endsWith(suffix));
       assert.ok(html.includes('id="recheck"'));
-      if (!process.env.LOCAL_DOCTOR && cli.version === '0.6.0')
-        assert.ok(html.includes('data-guided="false"'));
+      const guided = process.env.LOCAL_DOCTOR ? process.env.LOCAL_FIX === '1' : supportsFix(cli.version);
+      assert.ok(html.includes('data-guided="' + guided + '"'));
       if (!process.env.LOCAL_DOCTOR)
         assert.equal(command, 'npx @etoilee-ai/agent-cli-maintenance@' + cli.version + suffix);
       assert.match(html, /<input [^>]*id="probe"[^>]*\bchecked\b/);

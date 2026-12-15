@@ -1,5 +1,12 @@
 import type { DoctorReport } from '../../npm/protocol';
 
+// The npm wrapper gained interactive repair in the stable 0.6.1 release.
+export function supportsFix(version: string): boolean {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) return false;
+  const [major, minor, patch] = version.split('.').map(Number);
+  return major > 0 || minor > 6 || (minor === 6 && patch >= 1);
+}
+
 export type Step = { title: string; text: string; command?: string };
 export type Advice = { status: string; tone: 'good' | 'review' | 'bad' | 'neutral'; steps: Step[] };
 

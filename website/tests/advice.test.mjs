@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advice, comparison } from '../src/advice.ts';
+import { advice, comparison, supportsFix } from '../src/advice.ts';
 
 const local = { selected: true, path: '~/.local/bin/codex', method: 'native', version: '1.0.0' };
 const npm = { ...local, selected: false, path: '~/npm/bin/codex', method: 'npm', version: '1.1.0' };
@@ -16,6 +16,18 @@ const report = (launchers, extra) => ({
   ...extra,
 });
 const commands = (result) => result.steps.map((s) => s.command).filter(Boolean);
+
+test('production checkers switch from plan to fix at 0.6.1 for both providers', () => {
+  for (const version of ['0.5.9', '0.6.0', '0.6.1-rc.1']) assert.equal(supportsFix(version), false);
+  for (const version of ['0.6.1', '0.6.10', '0.7.0', '1.0.0']) assert.equal(supportsFix(version), true);
+  for (const [provider, id] of [['Codex', 'codex'], ['Claude Code', 'claude-code']]) {
+    for (const [version, action] of [['0.6.0', 'plan'], ['0.6.1', 'fix']]) {
+      const tool = 'npx @etoilee-ai/agent-cli-maintenance@' + version;
+      const result = advice(report([local, npm], { provider }), tool, supportsFix(version));
+      assert.ok(commands(result).includes(tool + ' ' + action + ' ' + id));
+    }
+  }
+});
 
 test('app versions do not trigger cleanup, switches or a false upgrade warning', () => {
   const result = advice(report([local, app, app]), 'tool', false);
