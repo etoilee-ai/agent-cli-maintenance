@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- Discover Claude Desktop's fixed and downloaded Claude Code installations on macOS. Keep each path independently selectable, report the declared version and direct users to Claude Desktop for updates when publisher verification succeeds.
+- Show Codex wrapper and native entry points separately, with independent launch and probe results. A verified native program can be recommended within its layout without changing an existing selection.
+- Add the experimental `AgentCLIDiscovery` SwiftPM product for read-only macOS inventory and native signature verification without a helper. Use structured diagnostics to distinguish path, metadata, identity and signature failures.
+- Revalidate CLI bundles on each verification. macOS signature checks can take several seconds. The Swift example shows how to coalesce requests and discard stale results when the selection changes. Cancelling a wait can leave a system check running in the background.
+- **Upgrading from 0.4.0** — Update both Rust crates together and review struct literals for the new desktop and entry point fields. JSON protocol 2 remains in use. Allow for missing desktop fields when reading responses from older tools.
+
 ## 0.4.0
 
 - Discover multiple Codex CLI and Claude Code installations, inspect launch paths and Node runtimes, and detect a missing or shadowed selection before login or maintenance. Use `check` to evaluate version, authentication and update options separately.
