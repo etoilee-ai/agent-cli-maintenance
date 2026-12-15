@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advice, comparison } from '../src/advice.ts';
+import { advice, comparison, supportsFix } from '../src/advice.ts';
 
 const local = { selected: true, path: '~/.local/bin/codex', method: 'native', version: '1.0.0' };
 const npm = { ...local, selected: false, path: '~/npm/bin/codex', method: 'npm', version: '1.1.0' };
@@ -16,6 +16,18 @@ const report = (launchers, extra) => ({
   ...extra,
 });
 const commands = (result) => result.steps.map((s) => s.command).filter(Boolean);
+
+test('production checkers switch from plan to fix at 0.6.1 for both providers', () => {
+  for (const version of ['0.5.9', '0.6.0', '0.6.1-rc.1']) assert.equal(supportsFix(version), false);
+  for (const version of ['0.6.1', '0.6.10', '0.7.0', '1.0.0']) assert.equal(supportsFix(version), true);
+  for (const [provider, id] of [['Codex', 'codex'], ['Claude Code', 'claude-code']]) {
+    for (const [version, action] of [['0.6.0', 'plan'], ['0.6.1', 'fix']]) {
+      const tool = 'npx @etoilee-ai/agent-cli-maintenance@' + version;
+      const result = advice(report([local, npm], { provider }), tool, supportsFix(version));
+      assert.ok(commands(result).includes(tool + ' ' + action + ' ' + id));
+    }
+  }
+});
 
 test('app versions do not trigger cleanup, switches or a false upgrade warning', () => {
   const result = advice(report([local, app, app]), 'tool', false);
@@ -44,7 +56,16 @@ test('unverified, invalid, missing, manual and failed cases do not offer automat
   );
   const broken = report([local, npm, { path: '~/bin/codex', problem: 'broken_launcher' }]);
   const cleanup = advice(broken, 'tool', true).steps.find((step) => step.command === 'tool fix codex');
-  assert.match(cleanup.text, /trust every launcher.*runs each one.*separate confirmation/);
+  assert.match(cleanup.text, /\[c\] first.*\[v\].*trust every launcher.*runs each one.*separate confirmation/);
+  for (const extra of [{ path: '/usr/local/bin/codex' }, { method: 'npm' }, { owner: 'ChatGPT' }]) {
+    const outside = report([local, { path: '~/bin/codex', problem: 'broken_launcher', ...extra }]);
+    assert.ok(!commands(advice(outside, 'tool', true)).includes('tool fix codex'));
+  }
+  const claude = report(
+    [{ ...local, path: '~/bin/claude' }, { path: '~/.local/bin/claude', problem: 'broken_launcher' }],
+    { provider: 'Claude Code' },
+  );
+  assert.ok(commands(advice(claude, 'tool', true)).includes('tool fix claude-code'));
   assert.ok(commands(advice(broken, 'tool', true)).includes('tool fix codex'));
   assert.ok(!commands(advice(broken, 'tool', false)).some((c) => c.includes('fix')));
 });

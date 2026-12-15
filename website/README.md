@@ -21,7 +21,7 @@ npm run preview
 
 Open http://127.0.0.1:4873/agent-cli-maintenance/ . The integration test uses local fixtures and overrides both providers. Use `npm run dev` for live updates. The optional LOCAL_DOCTOR override embeds a local shell path in the generated HTML. Never deploy that output.
 
-To exercise the interactive flow with an unpublished local npm build, set LOCAL_DOCTOR to the absolute path of its executable `npm/cli.mjs` with bundled binaries and set LOCAL_FIX=1. Native binaries use the default plan-only preview. Production uses the version pinned above and enables the interactive wrapper for 0.7.0 or newer. The 0.6.0 checker offers a read-only plan. Recheck keeps just the previous report in this tab for comparison, and clearing or leaving the page discards it.
+To exercise the interactive flow with an unpublished local npm build, set LOCAL_DOCTOR to the absolute path of its executable `npm/cli.mjs` with bundled binaries and set LOCAL_FIX=1. Native binaries use the default plan-only preview. Production uses the version pinned above and enables the interactive wrapper for 0.6.1 or newer. The 0.6.0 checker offers a read-only plan. Recheck keeps just the previous report in this tab for comparison, and clearing or leaving the page discards it.
 
 ## GitHub Pages
 

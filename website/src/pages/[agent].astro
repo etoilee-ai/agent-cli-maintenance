@@ -1,6 +1,7 @@
 ---
 import Layout from '../components/Layout.astro'
 import cli from '../../../package.json'
+import { supportsFix } from '../advice'
 import Stage from '../components/Stage.astro'
 import { agents, providers, type Agent } from '../site'
 export function getStaticPaths() {
@@ -10,9 +11,7 @@ const agent=Astro.params.agent as Agent
 const product=providers[agent]
 const local=import.meta.env.LOCAL_DOCTOR
 const tool=(local ? "'"+local.replaceAll("'", "'\\''") + "'" : 'npx '+cli.name+'@'+cli.version)
-const [major, minor] = cli.version.split('.').map(Number)
-// The published 0.6.0 wrapper and native JSON binaries only support plan.
-const guided = local ? import.meta.env.LOCAL_FIX === '1' : major > 0 || minor >= 7
+const guided = local ? import.meta.env.LOCAL_FIX === '1' : supportsFix(cli.version)
 const prefix=tool+' doctor '
 const command=prefix+agent+' --probe'
 const faq=[

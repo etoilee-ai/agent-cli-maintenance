@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Get provider-specific next steps in Agent Doctor and compare the selected path, measured version and launcher count on recheck. The published 0.6.0 tool can preview plans.
+## 0.6.1
+
+- Get provider-specific next steps in Agent Doctor and compare the selected path, measured version and launcher count on recheck. Both checkers now link to the guided repair command for eligible installations.
 - The npm wrapper adds interactive `fix codex` and `fix claude-code`. Review trusted versions, npm latest, PATH and cleanup, then confirm a target-bound update and check the outcome. Native `resolve --bind-probe` and `inspect --expect-probe` provide an optional identity check for version probes.
 - Swift `AgentCLIDiscovery` callers can replace the default Codex application roots, read application and bundle hints on candidates, and inspect skipped entries with `discoverDetailed`. Claude Desktop version rules and signature checks are unchanged.
 

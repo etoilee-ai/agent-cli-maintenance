@@ -4,7 +4,7 @@ Install with `npm install @etoilee-ai/agent-cli-maintenance`. The package has no
 
 ## Interactive repair in the npm CLI
 
-The next npm build adds `agent-cli-maintenance fix codex` and `agent-cli-maintenance fix claude-code`. The published 0.6.0 wrapper supports `plan` but lacks `fix`. This terminal interface requires interactive stdin and stdout. It runs on top of the typed client. It uses the [optional probe key flags](protocol.md#version-checks-with-a-confirmation-step) in the matching native helper.
+Version 0.6.1 adds `agent-cli-maintenance fix codex` and `agent-cli-maintenance fix claude-code`. The published 0.6.0 wrapper supports `plan` but lacks `fix`. This terminal interface requires interactive stdin and stdout. It runs on top of the typed client. It uses the [optional probe key flags](protocol.md#version-checks-with-a-confirmation-step) in the matching native helper.
 
 - Start with a file inventory. Check the selected path against `type -a codex` or `Get-Command codex -All` (substitute `claude` as needed). An editor, alias or npx process may use a different PATH.
 - Choose **v** only if you trust every launcher. The wrapper requests a native probe key for each eligible path and pins the path separately for its version probe. It refreshes selection afterward and carries measurements forward only for unchanged identities. A detected change requires a fresh review. Publisher-rejected desktop launchers remain visible but unavailable. A failed version command leaves other measurements available. **l** independently queries the official package’s npm latest tag at registry.npmjs.org with no report or local paths. Only measured stable versions are compared. Desktop, native and package-manager channels may differ.
