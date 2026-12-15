@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = concat!(
     env!("CARGO_BIN_NAME"),
-    " <capabilities|discover|doctor|check|resolve|inspect|plan|update|verify|install-plan|install|auth-status|login-plan|login> <agent-id> [--minimum VERSION] [--channel-version VERSION] [--expect-target KEY] [--remembered-launcher PATH] [--search-dir DIR]... [--probe] [--<probe|authentication|update|install|download-stall|login|cleanup|total>-timeout-ms MS]..."
+    " <capabilities|discover|doctor|check|resolve|inspect|plan|update|verify|install-plan|install|auth-status|login-plan|login> <agent-id> [--minimum VERSION] [--channel-version VERSION] [--expect-target KEY] [--remembered-launcher PATH] [--search-dir DIR]... [--probe] [--bind-probe] [--expect-probe KEY] [--<probe|authentication|update|install|download-stall|login|cleanup|total>-timeout-ms MS]..."
 );
 
 fn main() -> ExitCode {
@@ -85,7 +85,10 @@ fn run() -> Result<(Value, bool), Error> {
     let mut probe = false;
     let mut options = options.iter();
     while let Some(option) = options.next() {
-        if matches!(operation.as_str(), "discover" | "doctor") && option == "--probe" && !probe {
+        if !probe
+            && ((matches!(operation.as_str(), "discover" | "doctor") && option == "--probe")
+                || (operation == "resolve" && option == "--bind-probe"))
+        {
             probe = true;
             continue;
         }
@@ -139,7 +142,9 @@ fn run() -> Result<(Value, bool), Error> {
             }
             continue;
         }
-        if matches!(operation.as_str(), "update" | "auth-status") && option == "--expect-target" {
+        if (matches!(operation.as_str(), "update" | "auth-status") && option == "--expect-target")
+            || (operation == "inspect" && option == "--expect-probe")
+        {
             if value.is_empty() || expected.replace(value.as_str()).is_some() {
                 return Err(usage());
             }
@@ -259,10 +264,15 @@ fn run() -> Result<(Value, bool), Error> {
                     || status == agent_cli_maintenance::CliAuthentication::Authenticated,
             ))
         }
-        "inspect" => Ok((
-            encode(&(agent_cli_maintenance::inspect_interruptible(&host, target)?))?,
-            true,
-        )),
+        "inspect" => {
+            let inspection = match expected {
+                Some(key) => {
+                    agent_cli_maintenance::inspect_bound_interruptible(&host, target, key)?
+                }
+                None => agent_cli_maintenance::inspect_interruptible(&host, target)?,
+            };
+            Ok((encode(&inspection)?, true))
+        }
         "install-plan" => Ok((
             encode(
                 &(agent_cli_maintenance::install_plan_interruptible(&host, target, &requirements)?),
@@ -343,8 +353,20 @@ fn client_run(
         "doctor" => Ok((encode(&client.doctor(target, options, probe)?)?, true)),
         "discover" => Ok((encode(&client.discover(target, options, probe)?)?, true)),
         "check" => Ok((encode(&client.check(target, options, remembered)?)?, true)),
+        "resolve" if probe => {
+            let (launch, key) = client.prepare_probe(target, options, remembered)?;
+            let mut response = encode(&launch)?;
+            response["probe_key"] = Value::String(key);
+            Ok((response, true))
+        }
         "resolve" => Ok((encode(&client.resolve(target, options, remembered)?)?, true)),
-        "inspect" => Ok((encode(&(client.inspect(target, options)?))?, true)),
+        "inspect" => {
+            let inspection = match &options.expected_target {
+                Some(key) => client.inspect_bound(target, options, key)?,
+                None => client.inspect(target, options)?,
+            };
+            Ok((encode(&inspection)?, true))
+        }
         "plan" => Ok((
             encode(
                 client

@@ -166,7 +166,8 @@ function fixSession(answers, overrides = {}) {
           },
         ],
       },
-      resolve: launch,
+      resolve: options.bindProbe ? { ...launch, probe_key: 'fixture-key' } : launch,
+      inspect: { ...launch, version: '0.9.0' },
       plan: {
         executable: launch.executable,
         method: 'native',
@@ -216,13 +217,13 @@ test('fix requires a fresh automatic bound plan, explicit confirmation and match
   const cancelled = fixSession(['u', 'y']);
   await cancelled.done;
   assert.deepEqual(
-    cancelled.calls.map(([op]) => op),
+    cancelled.calls.filter(([, options]) => !options.bindProbe).map(([op]) => op),
     ['discover', 'resolve', 'plan'],
   );
   const approved = fixSession(['u', 'UPDATE']);
   await approved.done;
-  assert.equal(approved.calls[2][1].rememberedLauncher, '/bin/codex');
-  assert.equal(approved.calls[3][1].expectedTarget, 'snapshot');
+  assert.equal(approved.calls.at(-2)[1].rememberedLauncher, '/bin/codex');
+  assert.equal(approved.calls.at(-1)[1].expectedTarget, 'snapshot');
   assert.match(approved.output.join(' '), /Verified.*1\.0\.0/);
   const changed = fixSession(['u', 'UPDATE'], { error: { error: 'target_changed', detail: 'Replan' } });
   await assert.rejects(changed.done, /target_changed/);
@@ -251,7 +252,9 @@ test('fix keeps network and probe opt-ins separate and compares only validated n
   });
   await online.done;
   assert.equal(requests, 1);
-  assert.equal(online.calls.find(([, opts]) => opts.probe)[1].env.AGENT_CLI_CODEX_PATH, process.execPath);
+  assert.equal(online.calls.find(([op]) => op === 'inspect')[1].expectedProbe, 'fixture-key');
+  assert.ok(online.calls.every(([, options]) => !options.probe));
+  assert.equal(online.calls.find(([op]) => op === 'inspect')[1].env.AGENT_CLI_CODEX_PATH, process.execPath);
   assert.match(online.output.join(' '), /Below npm latest/);
   for (const bad of [
     undefined,
@@ -324,7 +327,7 @@ test(
         writeFileSync(file, '#!/bin/sh\necho unexpected > "$HOME/probed"\n', { mode: 0o700 });
         return 'y';
       }),
-      /Launcher changed/,
+      /target_changed/,
     );
     assert.ok(!existsSync(join(home, 'probed')));
     writeFileSync(
@@ -400,4 +403,50 @@ test('first install preview refreshes discovery and waits for explicit probe con
     assert.equal(scans, 2);
     assert.equal(plans, !appears && consent === 'y' ? 1 : 0);
   }
+});
+
+test('fix refreshes the default after probing and never reorders pinned siblings', async () => {
+  const row = (name, requires_pin = false) => {
+    const path = '/bin/' + name;
+    return {
+      launch: { executable: path, resolved: path, method: 'native' },
+      probe: { status: 'not_requested' },
+      search_dir: '/bin',
+      requires_pin,
+    };
+  };
+  const old = row('codex.cmd', true);
+  const current = row('codex.exe');
+  const answers = ['v', 'y', 'p', 'l', ''];
+  const output = [];
+  let scanned = 0,
+    inspected = 0;
+  await guide('codex', {
+    print: line => output.push(line),
+    ask: async () => answers.shift() ?? '',
+    request: async () => ({ ok: true, json: async () => ({ name: '@openai/codex', version: '2.0.0' }) }),
+    invoke: async (op, agent, options) => {
+      const launch =
+        options.env?.AGENT_CLI_CODEX_PATH === old.launch.executable || scanned === 1 ? old.launch : current.launch;
+      let value;
+      if (op === 'discover') {
+        assert.equal(options.probe, false);
+        value = { candidates: structuredClone(++scanned === 1 ? [old] : [current, old]) };
+      } else if (op === 'resolve')
+        value = options.bindProbe ? { ...launch, probe_key: launch.executable } : launch;
+      else {
+        assert.equal(op, 'inspect');
+        assert.equal(options.expectedProbe, old.launch.executable);
+        inspected++;
+        value = { ...old.launch, version: '1.0.0' };
+      }
+      return { kind: 'response', ok: true, value };
+    },
+  });
+  assert.equal(inspected, 1);
+  assert.equal(scanned, 2);
+  assert.match(output.filter(line => line.includes('* Selected')).at(-1), /not requested.*codex\.exe/);
+  assert.match(output.join(' '), /Only measured stable versions/);
+  assert.match(output.join(' '), /Pinned entries/);
+  assert.doesNotMatch(output.join(' '), /Move the preferred|put the preferred|Save the old order/);
 });
