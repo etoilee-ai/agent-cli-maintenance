@@ -100,10 +100,37 @@ func firstNative() async throws -> DesktopDiscovery.Verified? {
 
 Use `.claudeCode` for Claude. Inventory contains untrusted path and version hints.
 The host chooses the order, fallback and whether to remember a candidate.
+Use `candidate.application` and `candidate.bundle` for display or sorting. The bundle
+is the outer ChatGPT.app or Codex.app, or a Claude Code slot's own claude.app.
+Read `Verified.managedBy` after verification for maintenance decisions.
 Verification accepts native entries only. Wrapper links are layout information.
 Missing, non-executable and redirected entries can be omitted from this narrow view.
 A valid CLI signature alone does not prove the outer application's ownership.
 A verified Claude slot identifies the maintenance channel even when the desktop app is absent.
+
+By default Codex discovery looks under the supplied home's Applications directory
+and /Applications. Pass local directory URLs to replace both roots. An empty
+array disables Codex discovery. Claude slots still come from the supplied home.
+
+```swift
+let discovery = DesktopDiscovery(home: home, applications: [customApps])
+let codex = try await discovery.discover(.codex)
+let report = try await discovery.discoverDetailed(.claudeCode)
+let unsupported = report.skipped.filter { $0.reason == .unsupportedVersion }
+```
+
+`discoverDetailed` returns the same ordered candidates as `discover` plus skipped
+entries. A `redirectedEntry` identifies a redirected Claude group or a symbolic
+link in a slot listing without following it to classify the destination.
+An `unreadableDirectory` identifies a group that cannot be listed or whose
+children cannot be inspected. Entries that disappear during listing are ignored.
+An executable URL marks a failed file check, including a missing executable in
+a Claude slot. A bundle URL identifies invalid metadata, an unexpected bundle
+identifier or an unsupported version. Claude requires three canonical unsigned
+integer components. A suffix such as `-beta.1` or `+build.7` yields
+`unsupportedVersion`. Missing optional Codex layouts, absent Claude groups and
+hidden slot names produce no diagnostic. Keep skipped URLs local. Only candidates
+can proceed to native verification.
 
 By default each call verifies the publisher. For a direct standalone Codex executable,
 pass `reusing: evidence` to reuse its native signature check while the file is unchanged.

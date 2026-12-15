@@ -6,7 +6,7 @@ import AgentCLIMaintenance
 private var files: FileManager { .default }
 private let tool = ProcessInfo.processInfo.environment["MAINTENANCE_EMBEDDED_TOOL"]
 
-private struct Fixture {
+struct Fixture {
     let home: URL
     let apps: URL
     let nested: URL
@@ -279,6 +279,33 @@ private extension DesktopDiscovery {
         queue.addBarrierBlock { done.resume() }
     }
 }
+
+#if canImport(Darwin)
+@Test(.enabled(if: geteuid() != 0))
+func listedClaudeGroupWithoutSearchPermissionIsReportedOnce() async throws {
+    let f = try Fixture()
+    let files = FileManager.default
+    defer { try? files.removeItem(at: f.home) }
+    let group = f.claude.appendingPathComponent("claude-code-fixed")
+    // Take the listing before revoking search access. Foundation can also deny
+    // the listing itself, which would bypass the child lookup failure.
+    let names = try files.contentsOfDirectory(atPath: group.path)
+    #expect(names.count >= 2)
+    try files.setAttributes([.posixPermissions: 0o400], ofItemAtPath: group.path)
+    defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: group.path) }
+    var rejected: [URL] = []
+    let slots = try DesktopDiscovery.inspectSlots(in: group, names: names) { url, reason in
+        #expect(reason == .unreadableDirectory)
+        rejected.append(url)
+    }
+    #expect(slots.isEmpty)
+    #expect(rejected == [group])
+    let report = try await f.discovery.discoverDetailed(.claudeCode)
+    #expect(report.skipped.map(\.reason) == [.unreadableDirectory])
+    #expect(report.skipped.map(\.url.path) == [group.path])
+    #expect(report.candidates.map(\.layout) == [.download, .download])
+}
+#endif
 
 @Test func duplicateRootsAndEqualVersionOrdering() async throws {
     let f = try Fixture()

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Swift `AgentCLIDiscovery` callers can replace the default Codex application roots, read application and bundle hints on candidates, and inspect skipped entries with `discoverDetailed`. Claude Desktop version rules and signature checks are unchanged.
+
 ## 0.6.0
 
 - Run `agent-cli-maintenance doctor` to inspect Codex CLI and Claude Code together, or specify `codex` or `claude-code`. Add `--probe` only for trusted launchers to measure and compare versions.
