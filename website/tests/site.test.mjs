@@ -32,10 +32,12 @@ for (const path of ['', 'claude-code/', 'codex/']) {
       const suffix = ' doctor ' + path.slice(0, -1) + ' --probe';
       assert.ok(command.endsWith(suffix));
       assert.ok(html.includes('id="recheck"'));
-      const guided = process.env.LOCAL_DOCTOR ? process.env.LOCAL_FIX === '1' : supportsFix(cli.version);
-      assert.ok(html.includes('data-guided="' + guided + '"'));
-      if (!process.env.LOCAL_DOCTOR)
+      // LOCAL_FIX can be scoped to the build command. Both local preview modes are valid.
+      assert.match(html, /data-guided="(true|false)"/);
+      if (!process.env.LOCAL_DOCTOR) {
+        assert.ok(html.includes('data-guided="' + supportsFix(cli.version) + '"'));
         assert.equal(command, 'npx @etoilee-ai/agent-cli-maintenance@' + cli.version + suffix);
+      }
       assert.match(html, /<input [^>]*id="probe"[^>]*\bchecked\b/);
       assert.ok(html.includes('Runs each available CLI.'));
       assert.match(html, /<span id="probe-off" hidden/);

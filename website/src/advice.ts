@@ -92,10 +92,20 @@ export function advice(data: DoctorReport, tool: string, guided: boolean): Advic
       },
       path,
     );
-    if (guided && rows.some((r) => r.problem === 'broken_launcher') && selected && !windows)
+    const homeLink = rows.some(
+      (row, index) =>
+        row.problem === 'broken_launcher' &&
+        !row.selected &&
+        !row.method &&
+        !row.owner &&
+        !row.desktop &&
+        !pins.has(index) &&
+        (row.path === '~/bin/' + name || row.path === '~/.local/bin/' + name),
+    );
+    if (guided && data.os === 'macos' && selected && !selected.problem && !data.selection_problem && homeLink)
       steps.push({
         title: 'Review broken links',
-        text: 'Confirm [v] only if you trust every launcher it lists. It runs each one to check versions. Once the selected launcher passes, choose [c] to review unused broken links. A backup requires separate confirmation.',
+        text: 'Choose [c] first to check whether a broken link can be backed up. If prompted, confirm [v] only if you trust every launcher it lists. It runs each one to check versions. Once the selected launcher passes, choose [c] again. A backup requires separate confirmation.',
         command: tool + ' fix ' + agent,
       });
     return result(failed ? 'Launcher needs review' : 'No usable default', 'bad');

@@ -56,7 +56,16 @@ test('unverified, invalid, missing, manual and failed cases do not offer automat
   );
   const broken = report([local, npm, { path: '~/bin/codex', problem: 'broken_launcher' }]);
   const cleanup = advice(broken, 'tool', true).steps.find((step) => step.command === 'tool fix codex');
-  assert.match(cleanup.text, /trust every launcher.*runs each one.*separate confirmation/);
+  assert.match(cleanup.text, /\[c\] first.*\[v\].*trust every launcher.*runs each one.*separate confirmation/);
+  for (const extra of [{ path: '/usr/local/bin/codex' }, { method: 'npm' }, { owner: 'ChatGPT' }]) {
+    const outside = report([local, { path: '~/bin/codex', problem: 'broken_launcher', ...extra }]);
+    assert.ok(!commands(advice(outside, 'tool', true)).includes('tool fix codex'));
+  }
+  const claude = report(
+    [{ ...local, path: '~/bin/claude' }, { path: '~/.local/bin/claude', problem: 'broken_launcher' }],
+    { provider: 'Claude Code' },
+  );
+  assert.ok(commands(advice(claude, 'tool', true)).includes('tool fix claude-code'));
   assert.ok(commands(advice(broken, 'tool', true)).includes('tool fix codex'));
   assert.ok(!commands(advice(broken, 'tool', false)).some((c) => c.includes('fix')));
 });
