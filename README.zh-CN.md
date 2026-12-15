@@ -122,6 +122,7 @@ if let choice = inventory.value.candidates.first(where: { $0.probe.status == .ok
 
 | 命令 | 用途 |
 | --- | --- |
+| [`doctor`](docs/protocol.md#doctor-reports) | 诊断本机的启动入口。加 `--probe` 比较版本，省略提供方可同时检查两种 CLI。 |
 | [`discover`](docs/protocol.md#choosing-among-installations) | 列出候选启动器和来源。添加 `--probe` 逐个检查版本。 |
 | `capabilities` | 查看当前平台和适配器支持的操作。 |
 | `check` | 一次读取启动信息、版本要求、认证状态和可用的维护操作。 |

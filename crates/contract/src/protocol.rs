@@ -256,6 +256,7 @@ pub struct UpdatePlan {
 pub enum Operation {
     Capabilities,
     Discover,
+    Doctor,
     Check,
     Resolve,
     Inspect,
@@ -623,6 +624,7 @@ pub enum ProtocolMessage {
     Request(CommandRequest),
     Launch(LaunchInfo),
     Discovery(Discovery),
+    Doctor(crate::DoctorReport),
     Capabilities(Capabilities),
     Check(Check),
     Inspection(Inspection),

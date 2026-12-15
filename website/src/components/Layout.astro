@@ -1,0 +1,77 @@
+---
+import { agents, base, providers, repo, review, url, type Agent } from '../site'
+import Star from './Star.astro'
+import '../style.css'
+interface Props { agent?: Agent }
+const {agent} = Astro.props
+const product = agent && providers[agent]
+const title = product ? product.name + ' Installation Checker | Agent Doctor' : 'Agent Doctor – Claude Code and Codex CLI Installation Checker'
+const description = product?.description ?? 'See why updating Claude Code or Codex CLI can leave an older version in use. Try a PATH simulator or check local installations with this free open-source tool.'
+const canonical = new URL(url(agent), Astro.site).href
+const image = new URL(base + (agent ?? 'home') + '.png', Astro.site).href
+const schema = {
+  '@context':'https://schema.org',
+  '@type':'SoftwareApplication',
+  name: product ? product.name + ' Installation Checker' : 'Agent Doctor',
+  url: canonical, image, description,
+  applicationCategory:'DeveloperApplication', operatingSystem:'macOS, Windows',
+  offers:{'@type':'Offer', price:'0', priceCurrency:'USD'},
+  license: repo+'/blob/main/LICENSE',
+}
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>{title}</title>
+  <meta name="description" content={description}/>
+  <link rel="canonical" href={canonical}/>
+  <link rel="sitemap" type="application/xml" href={base+'sitemap.xml'}/>
+  <link rel="icon" type="image/svg+xml" href={base+'favicon.svg'}/>
+  <meta name="referrer" content="no-referrer"/>
+  <meta property="og:type" content="website"/>
+  <meta property="og:title" content={title}/>
+  <meta property="og:description" content={description}/>
+  <meta property="og:site_name" content="Agent Doctor"/>
+  <meta property="og:url" content={canonical}/>
+  <meta property="og:image" content={image}/>
+  <meta property="og:image:alt" content={title}/>
+  <meta name="twitter:card" content="summary_large_image"/>
+  <script type="application/ld+json" set:html={JSON.stringify(schema)}/>
+</head>
+<body class={agent}>
+<div class="wrap">
+  <header class="bar">
+    <a class="brand row" href={url()} aria-label="Agent Doctor home"><img alt="" src={base+'favicon.svg'} width="29" height="29"/>agent doctor</a>
+    <nav class="row" aria-label="Main">
+      <a href={url()} aria-current={!agent?'page':undefined}>Overview</a>
+      {agents.map(key=><a href={url(key)} aria-current={key===agent?'page':undefined}>{providers[key].name}</a>)}
+    </nav>
+    <Star/>
+  </header>
+  <main>
+    <slot/>
+    <noscript>Enable JavaScript to use the simulator and analyze reports locally. You can still read the commands and guides below.</noscript>
+  </main>
+  <aside class="promo two">
+    <div>
+      <div class="row brand"><img src={base+'deer.svg'} width="27" height="27" alt=""/>heydeer</div>
+      <h2>Ready to review what your agent wrote?</h2>
+      <p>HeyDeer checks pull requests from Claude Code, Codex and your team. Free for open source.</p>
+      <a class="pill primary" href={review+'&utm_content=review'}>Explore HeyDeer ↗</a>
+    </div>
+    <div class="review">
+      <div class="row"><img src={base+'deer.svg'} alt="" width="22" height="22"/><strong>heydeerbot</strong> <small>Example review</small></div>
+      <code>src/launcher.ts</code>
+      <code class="diff">+ const cli = candidates[0]</code>
+      <strong>Check which launcher is selected</strong>
+      <p>The first candidate could be broken. Check the resolved path before launching it.</p>
+    </div>
+  </aside>
+  <footer><a href={repo+'/blob/main/LICENSE'}>Agent Doctor · MIT License</a>
+    <div class="row">{agents.map(key=><a href={url(key)}>{providers[key].name}</a>)}<a href={repo}>GitHub ↗</a></div>
+  </footer>
+</div>
+</body>
+</html>

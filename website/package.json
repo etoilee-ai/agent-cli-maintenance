@@ -1,0 +1,17 @@
+{
+  "name": "agent-doctor-website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev --host 127.0.0.1 --port 4873",
+    "build": "astro build",
+    "preview": "astro preview --host 127.0.0.1 --port 4873",
+    "check": "astro check",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "astro": "7.4.14",
+    "typescript": "6.0.3"
+  }
+}

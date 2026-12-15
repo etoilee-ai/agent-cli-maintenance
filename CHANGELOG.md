@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- Run `agent-cli-maintenance doctor` to inspect Codex CLI and Claude Code together, or specify `codex` or `claude-code`. Add `--probe` only for trusted launchers to measure and compare versions.
+- Identify the selected launcher, PATH matches, aliases and verified desktop owners. Separate app-managed versions from independent installations when reporting a newer local copy.
+- Use the Agent Doctor website to simulate PATH order and analyze pasted reports in the browser. Suggested commands include `--probe` by default. Uncheck **Check versions** to inspect files only.
+- **Upgrading from 0.5.0** — Update both Rust crates together and review exhaustive operation and result matches. JSON protocol 2 gains an optional `doctor` operation. Check capabilities when using the Rust, Node or Swift client with older binaries.
+
 ## 0.5.0
 
 - Discover Claude Desktop's fixed and downloaded Claude Code installations on macOS. Keep each path independently selectable, report the declared version and direct users to Claude Desktop for updates when publisher verification succeeds.

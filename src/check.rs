@@ -7,7 +7,7 @@ use std::path::Path;
 
 pub fn capabilities(target: Target<'_>) -> Capabilities {
     use Operation::*;
-    let mut operations = vec![Capabilities, Discover, Resolve, InstallPlan, Plan];
+    let mut operations = vec![Capabilities, Discover, Doctor, Resolve, InstallPlan, Plan];
     if let Some(recipe) = target.recipe {
         operations.extend([Check, Inspect, Verify, Update, AuthStatus, LoginPlan, Login]);
         if recipe.first_install.is_some() {

@@ -1,0 +1,57 @@
+name: Agent Doctor website
+on:
+  pull_request:
+    paths: ['website/**', 'package.json', 'npm/protocol.d.ts', '.github/workflows/website.yml']
+  push:
+    branches: [main]
+    paths: ['website/**', 'package.json', 'npm/protocol.d.ts', '.github/workflows/website.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: website
+    env:
+      ASTRO_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: '24' }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run check
+      - run: npm run build
+      - run: npm test
+      - name: Confirm the checker CLI is public before deployment
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.AGENT_DOCTOR_PAGES == 'true'
+        run: |
+          version=$(node -p "require('../package.json').version")
+          published=$(npm view "@etoilee-ai/agent-cli-maintenance@$version" version --registry=https://registry.npmjs.org/)
+          test "$published" = "$version"
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          path: website/dist
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.AGENT_DOCTOR_PAGES == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: agent-doctor-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+        id: deployment
