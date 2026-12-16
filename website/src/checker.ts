@@ -405,6 +405,7 @@ function show(data: DoctorReport, sample: boolean) {
   const panel = document.createElement('section');
   panel.className = 'next';
   if (change) showChange(change);
+  if (result === 'preview' && goalForReport()) add(report, 'p', 'npm target · ' + goalForReport());
   if (pending && (result === 'missed' || result === 'mismatch')) {
     add(
       report,

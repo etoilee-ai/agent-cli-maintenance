@@ -459,6 +459,9 @@
   color: var(--soft);
   margin: 0 0 12px;
 }
+#command {
+  text-wrap: balance;
+}
 .copy-hint kbd {
   font: 600 13px var(--mono);
   padding: 1px 5px;

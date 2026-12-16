@@ -10,7 +10,7 @@ import {
 } from './advice.ts';
 
 type Outcome = ReturnType<typeof outcome>;
-type Success = Exclude<Outcome, 'missed' | 'mismatch' | 'unmeasured' | null>;
+type Success = Exclude<Outcome, 'preview' | 'missed' | 'mismatch' | 'unmeasured' | null>;
 type Selection = { selected: DoctorLauncher };
 export type Result =
   | ({ kind: 'ready' | 'coexist' | 'path' } & Selection)
@@ -30,7 +30,7 @@ export function resultFor(
   const rows = data.launchers;
   const selected = rows.find((row) => row.selected);
   if (
-    result === 'missed' &&
+    (result === 'missed' || (result === 'preview' && plan.tone === 'good')) &&
     goal?.action === 'update' &&
     goal.minimum &&
     goal.target.method === 'npm' &&
@@ -46,12 +46,13 @@ export function resultFor(
     compareStable(selected.version, goal.minimum) === 1
   )
     return {
-      kind: goal.previewOnly ? 'available' : 'incomplete',
+      kind: result === 'preview' ? 'available' : 'incomplete',
       selected,
       minimum: goal.minimum,
       previous: goal.target.version,
     };
   if (
+    result === 'preview' ||
     result === 'missed' ||
     result === 'unmeasured' ||
     result === 'mismatch' ||

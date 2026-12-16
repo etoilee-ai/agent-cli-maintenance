@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { offerReport, palette } from '../../npm/terminal.mjs';
 import assert from 'node:assert/strict';
 import {
   aliasPage,
@@ -324,6 +325,21 @@ test('recognizes terminal summaries without accepting non-JSON reports', () => {
       () => parseReport('Agent Doctor  /  Codex · 1 launcher\n' + line, 'Codex'),
       (err) => err instanceof TerminalSummary && err.filesOnly === !line.startsWith('✓'),
     );
+  }
+});
+
+test('interactive reports recover the provider and files-only mode from actual terminal output', async () => {
+  for (const provider of ['Codex', 'Claude Code']) {
+    for (const probed of [true, false]) {
+      const lines = [];
+      await offerReport({provider, probed, launchers: []}, {
+        ui: palette({isTTY:true}, {}), print: line => lines.push(line), ask: async () => 'v',
+      });
+      assert.throws(
+        () => parseReport(lines.join('\r\n'), 'Codex'),
+        err => err instanceof TerminalSummary && err.provider === provider && err.filesOnly === !probed,
+      );
+    }
   }
 });
 

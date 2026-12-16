@@ -653,6 +653,9 @@ export type Change = NonNullable<ReturnType<typeof comparison>>;
 // A recheck describes the new report only. The shell still needs an independent check.
 export function outcome(before: DoctorReport, after: DoctorReport, goal?: Goal) {
   const change = comparison(before, after);
+  // An online lookup alone is never evidence of a repair attempt, even if the
+  // new report shows another installation or an unrelated diagnostic.
+  if (goal?.previewOnly) return change ? 'preview' : null;
   if (!change) return goal ? 'mismatch' : null;
   const { current, old, pathChange } = change;
   const missed = goal ? 'missed' : null;

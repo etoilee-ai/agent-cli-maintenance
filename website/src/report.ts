@@ -139,17 +139,12 @@ export function tooLarge(input: string) {
 export class TerminalSummary extends Error {
   readonly filesOnly: boolean;
   readonly provider?: string;
-  constructor(text: string) {
+  constructor(text: string, names: Set<string>) {
     super('You pasted a terminal summary');
-    const names = new Set(
-      Array.from(
-        text.matchAll(/^Agent Doctor[ \t]*\/[ \t]*(Codex|Claude Code)[ \t]*·/gm),
-        (m) => m[1],
-      ),
-    );
     if (names.size === 1) this.provider = [...names][0];
     // Older summaries omit the mode when no launchers were found.
     this.filesOnly =
+      /^✓ Report ready · Files only\b/m.test(text) ||
       /^Files only\.|^! Desktop publisher unverified|^Agent Doctor[^\n]*·\s*0 launchers?\b/m.test(
         text,
       );
@@ -164,8 +159,13 @@ export function parseReport(input: string, provider: string): DoctorReport {
     data = JSON.parse(input);
   } catch {
     const plain = input.trimStart().replace(/\u001b\[[\d;]*m/g, '');
-    if (/^Agent Doctor\s*\/\s*(Codex|Claude Code)\s*·/.test(plain))
-      throw new TerminalSummary(plain);
+    // Human summaries include a count. Interactive reports put the mode on line two.
+    const headings = plain.matchAll(
+      /^Agent Doctor[ \t]*\/[ \t]*(Codex|Claude Code)[ \t]*(?:·|(?=\r?\n✓ Report ready\b))/gm,
+    );
+    const first = headings.next().value;
+    if (first?.index === 0)
+      throw new TerminalSummary(plain, new Set([first[1], ...Array.from(headings, (m) => m[1])]));
     throw new Error('Invalid JSON. Copy the entire object, without the terminal prompt.');
   }
   if (object(data) && Array.isArray(data.reports)) {

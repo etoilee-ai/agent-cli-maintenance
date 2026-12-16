@@ -89,6 +89,10 @@ async function exercise(agent) {
   if (!retry().endsWith('doctor ' + other)) throw Error(retry());
   query('#probe').click();
   if (!retry().endsWith('doctor ' + other + ' --probe')) throw Error(retry());
+  check('Agent Doctor / ' + otherName + '\n✓ Report ready · Files only\n~/bin/tool');
+  expect('Copy ' + otherName + ' JSON command');
+  if (!retry().endsWith('doctor ' + other) || query('#probe').checked) throw Error(retry());
+  query('#probe').click();
   report([native]);
   expect('View full report');
   press('Review native update');
@@ -159,6 +163,18 @@ async function exercise(agent) {
   press('Preview update');
   select(2);
   press('Fix PATH');
+  press('Recheck setup');
+  report([native]);
+  expect('Selected path changed');
+  if (text().includes('wasn’t confirmed') || text().includes('--npm-target'))
+    throw Error('Applied preview to a different launcher');
+  press('Recheck setup');
+  report([npm, { ...native, version: '2.0.0', selected: false }], {
+    findings: [{ code: 'older_selected_version', severity: 'warning', launcher: null }],
+  });
+  expect('Older local version selected');
+  expect('npm target · 1.2.0');
+  if (text().includes('wasn’t confirmed')) throw Error('Preview reported a failed change');
   press('Recheck setup');
   report([npm]);
   expect('Ready to update');
