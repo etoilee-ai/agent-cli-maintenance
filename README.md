@@ -2,26 +2,56 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-Find the copy of **Claude Code** or **Codex CLI** your terminal or app launches and verify that an update took effect.
+[![npm](https://img.shields.io/npm/v/%40etoilee-ai%2Fagent-cli-maintenance)](https://www.npmjs.com/package/@etoilee-ai/agent-cli-maintenance)
+[![crates.io](https://img.shields.io/crates/v/agent-cli-maintenance)](https://crates.io/crates/agent-cli-maintenance)
+[![CI](https://github.com/etoilee-ai/agent-cli-maintenance/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/etoilee-ai/agent-cli-maintenance/actions/workflows/release.yml)
+[![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-| What do you want to do? | Start here |
-| --- | --- |
-| **Check my setup** if a command is missing or still reports an old version | [Check Claude Code](https://etoilee-ai.github.io/agent-cli-maintenance/claude-code/) · [Check Codex CLI](https://etoilee-ai.github.io/agent-cli-maintenance/codex/) · [Simulate PATH](https://etoilee-ai.github.io/agent-cli-maintenance/#simulator) |
-| **Integrate the SDK** to find installations, preview updates and verify results | [TypeScript](https://etoilee-ai.github.io/agent-cli-maintenance/developers/#typescript) · [Rust](https://etoilee-ai.github.io/agent-cli-maintenance/developers/#rust) · [Swift](https://etoilee-ai.github.io/agent-cli-maintenance/developers/#swift) · [JSON protocol](docs/protocol.md) · [Examples](docs/examples.md) |
+**Updated your CLI but still seeing the old version?** Agent Doctor finds the copy of Claude Code or Codex CLI your terminal runs, compares local installations and helps verify your update.
+
+[Website](https://etoilee-ai.github.io/agent-cli-maintenance/) · [Try Codex without installing](https://etoilee-ai.github.io/agent-cli-maintenance/codex/?demo=1) · [Try Claude Code](https://etoilee-ai.github.io/agent-cli-maintenance/claude-code/?demo=1) · [Simulate PATH](https://etoilee-ai.github.io/agent-cli-maintenance/#simulator) · [Integrate the SDK](https://etoilee-ai.github.io/agent-cli-maintenance/developers/)
+
+For example, npm updated Codex to 0.115.0 but your terminal still finds the standalone 0.113.0 first. Here’s an excerpt from a simulated report.
+
+```text
+Agent Doctor  /  Codex · 2 launchers
+! An older local version is selected.
+
+› native  0.113.0  Selected by Doctor
+  ~/.local/bin/codex
+
+  npm  0.115.0
+  ~/.npm-global/bin/codex
+```
 
 ## Check your CLI
 
-On macOS or Windows x64 with Node.js 20+, run either command in the affected terminal. `npx` downloads the tool. **`--probe` runs available launchers to read their versions.** Omit it to check files first if you are unsure which launchers to trust.
+On macOS (Apple silicon or Intel) or Windows x64, use Node.js 20+ in the affected terminal. Choose one of the two methods below and run the command for your CLI.
+
+`npx` downloads the tool. **`--probe` runs available launchers to read their versions.** Omit it to check files first if you are unsure which launchers to trust.
+
+### Read a terminal summary
+
+Use `--human` for a readable summary. You can finish the check entirely in your terminal.
 
 ```sh
 npx @etoilee-ai/agent-cli-maintenance@0.6.7 doctor claude-code --probe --human
 npx @etoilee-ai/agent-cli-maintenance@0.6.7 doctor codex --probe --human
 ```
 
-<details>
-<summary>Read the report, troubleshoot PATH and preview repairs</summary>
+### Analyze in the browser
 
-Omit `--human` for JSON. Choose **Paste & analyze** in the checker or paste manually. The report stays in that tab. Omit the provider to check both CLIs. Replace `--human` with `--interactive` for one CLI and press **c** then Enter to copy the report.
+Open the [Claude Code checker](https://etoilee-ai.github.io/agent-cli-maintenance/claude-code/) or [Codex CLI checker](https://etoilee-ai.github.io/agent-cli-maintenance/codex/) and run the matching `--interactive` command. Press **C** then Enter to copy JSON and choose **Paste & analyze** in the browser. The report includes local paths and is analyzed only in that tab.
+
+```sh
+npx @etoilee-ai/agent-cli-maintenance@0.6.7 doctor claude-code --probe --interactive
+npx @etoilee-ai/agent-cli-maintenance@0.6.7 doctor codex --probe --interactive
+```
+
+<details>
+<summary>Troubleshoot PATH and preview repairs</summary>
+
+Omit `--interactive` to copy JSON manually. Omit the provider as well to check both CLIs.
 
 Follow the next step on the result card or open **View full report** for details. For stable npm installations, **Check for updates** queries npm for the official package name only. Other installations use their own update channel.
 
@@ -39,6 +69,8 @@ A healthy local check ends automatically. In `fix`, answer **y** only for a path
 </details>
 
 ## For developers
+
+[TypeScript](https://etoilee-ai.github.io/agent-cli-maintenance/developers/#typescript) · [Rust](https://etoilee-ai.github.io/agent-cli-maintenance/developers/#rust) · [Swift](https://etoilee-ai.github.io/agent-cli-maintenance/developers/#swift) · [JSON protocol](docs/protocol.md) · [Examples](docs/examples.md)
 
 Run `npm install @etoilee-ai/agent-cli-maintenance`, then use the [TypeScript client](docs/node.md#typed-asynchronous-client) to list Codex launchers without running them.
 

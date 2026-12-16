@@ -50,12 +50,39 @@ for (const path of ['', ...checkers, 'developers/']) {
     }
     for (const [, link] of html.matchAll(/(?:src|href)="(\/[^"]*)"/g)) {
       assert.ok(link.startsWith(base), link);
-      const [file, id] = link.slice(base.length).split('#');
+      const target = new URL(link, origin);
+      const file = target.pathname.slice(base.length);
+      const id = target.hash.slice(1);
       assert.ok(existsSync('dist/' + file), link);
       if (id) assert.ok(read(file + 'index.html').includes('id="' + id + '"'), link);
     }
   });
 }
+
+test('localized demo links and social previews', () => {
+  const images = new Set();
+  for (const prefix of ['', 'zh-cn/']) {
+    const home = read(prefix + 'index.html');
+    assert.ok(home.includes('href="' + base + prefix + 'codex/?demo=1"'));
+    for (const path of ['', ...checkers, 'developers/']) {
+      const html = read(prefix + path + 'index.html');
+      const file = prefix + (path.slice(0, -1) || 'home') + '.png';
+      const image = new URL(base + file, origin).href;
+      assert.ok(html.includes('property="og:image" content="' + image + '"'));
+      assert.ok(html.includes('name="twitter:card" content="summary_large_image"'));
+      const schema = JSON.parse(
+        html.match(/<script type="application\/ld\+json">(.*?)<\/script>/)[1],
+      );
+      assert.equal(schema.image, image);
+      const png = readFileSync('dist/' + file);
+      assert.equal(png.toString('hex', 0, 8), '89504e470d0a1a0a');
+      assert.equal(png.readUInt32BE(16), 1200);
+      assert.equal(png.readUInt32BE(20), 630);
+      images.add(png.toString('base64'));
+    }
+  }
+  assert.equal(images.size, 8);
+});
 
 test('home links both checkers and all quick starts before the PATH simulator', () => {
   const home = read('index.html');

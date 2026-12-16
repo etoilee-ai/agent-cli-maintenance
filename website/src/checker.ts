@@ -15,7 +15,7 @@ import { add, instructions } from './presentation';
 import { guide } from './guide';
 import { overview } from './overview';
 import { resultFor } from './results';
-import { agents, base, pageUrl, site, type Agent } from './site';
+import { agents, pageUrl, site, type Agent } from './site';
 import { pageLocale, t } from './locale';
 import {
   aliasPage,
@@ -598,7 +598,7 @@ function selectAgent(next: Agent) {
     product.name + t(' Installation Checker | Agent Doctor', ' 安装检查 | Agent Doctor');
   const canonical = document.querySelector<HTMLLinkElement>('link[rel=canonical]')!;
   canonical.href = new URL(url(agent), canonical.href).href;
-  const image = new URL(base + agent + '.png', canonical.href).href;
+  const image = new URL(url() + agent + '.png', canonical.href).href;
   const alternateLinks = document.querySelectorAll<HTMLLinkElement>('link[rel=alternate]');
   for (const link of alternateLinks) {
     const path = pageUrl(link.hreflang === 'zh-CN' ? 'zh-CN' : 'en', agent);
@@ -778,9 +778,25 @@ input.onpaste = (event) => {
   }
 };
 input.oninput = () => setError(tooLarge(input.value) ? sizeError : '');
-document.querySelectorAll<HTMLButtonElement>('[data-example]').forEach((button) => {
-  button.onclick = () => show(example(), true);
-});
+const sampleLinks = document.querySelector<HTMLElement>('#sample-links')!;
+const copyDemo = document.querySelector<HTMLButtonElement>('#copy-demo')!;
+const languageLink = document.querySelector<HTMLAnchorElement>('.language')!;
+
+// Only share a fixed demo flag. Never put report data or incoming query values into links.
+function setDemo(active: boolean) {
+  sampleLinks.hidden = !active;
+  const search = active ? '?demo=1' : '';
+  languageLink.search = search;
+  if (location.protocol === 'https:' || location.protocol === 'http:') {
+    history.replaceState(null, '', url(agent) + search);
+  }
+}
+
+function openDemo() {
+  setDemo(true);
+  show(example(), true);
+}
+document.querySelector<HTMLButtonElement>('#example')!.onclick = openDemo;
 
 function clearPrevious() {
   lastReport = undefined;
@@ -831,6 +847,7 @@ function resetChecker() {
 }
 function returnToForm() {
   if (reset.dataset.sample === 'true' && !results.hidden) {
+    setDemo(false);
     paste.disabled = false;
     results.hidden = true;
     report.replaceChildren();
@@ -878,7 +895,10 @@ probe.onchange = () => {
   if (target) summaryHelp(target);
   else if (!previous.hidden) setError('');
 };
-window.addEventListener('pageshow', () => setProbe(probe.checked));
+window.addEventListener('pageshow', () => {
+  setProbe(probe.checked);
+  if (results.hidden && new URLSearchParams(location.search).get('demo') === '1') openDemo();
+});
 copy.onclick = async () => {
   try {
     await navigator.clipboard.writeText(command.textContent!);
@@ -889,20 +909,18 @@ copy.onclick = async () => {
   }
   setTimeout(() => (copy.textContent = t('Copy', '复制')), 2300);
 };
-copyLink.onclick = async () => {
-  const link = new URL(url(agent), location.origin).href;
-  try {
-    await navigator.clipboard.writeText(link);
-    copyLink.textContent = t('Link copied ✓', '链接已复制 ✓');
-    setTimeout(() => (copyLink.textContent = t('Copy page link', '复制页面链接')), 2300);
-  } catch {
-    window.prompt(
-      t(
-        'Copy this link to open the checker on your computer',
-        '复制此链接，在电脑上打开检查工具',
-      ),
-      link,
-    );
-  }
-};
+for (const button of [copyLink, copyDemo]) {
+  const label = button.textContent;
+  button.onclick = async () => {
+    const link = new URL(url(agent), location.origin);
+    if (button === copyDemo) link.search = '?demo=1';
+    try {
+      await navigator.clipboard.writeText(link.href);
+      button.textContent = t('Link copied ✓', '链接已复制 ✓');
+      setTimeout(() => (button.textContent = label), 2300);
+    } catch {
+      window.prompt(t('Copy this link', '复制此链接'), link.href);
+    }
+  };
+}
 window.addEventListener('pagehide', resetChecker);

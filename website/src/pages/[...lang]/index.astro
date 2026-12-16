@@ -12,8 +12,9 @@ const caption = ([label, , version]: readonly string[]) =>
 ---
 <Layout locale={locale}>
   <div class="lead home-lead">
-    <h1>{t('Which CLI ', '实际运行的是')}<span>{t('actually runs?', '哪份 CLI？')}</span></h1>
-    <p>{t('Find the active ', '查清终端或应用启动的 ')}<strong>Claude Code</strong>{t(' or ', ' 或 ')}<strong>Codex CLI</strong>{t(' in your terminal or your app.', ' 来自哪里。')}</p>
+    <h1>{t('Updated your CLI. ', '明明升级了，')}<span>{t('Still on the old version?', '为什么还是旧版本？')}</span></h1>
+    <p>{t('Find which copy of ', '找出终端实际运行的 ')}<strong>Claude Code</strong>{t(' or ', ' 或 ')}<strong>Codex CLI</strong>{t(' runs, spot conflicts and verify your update.', '，排查版本冲突，验证更新是否生效。')}</p>
+    <div class="platforms">{t('Open source · Local analysis · macOS and Windows x64', '免费开源 · 本地分析 · macOS 和 Windows x64')}</div>
   </div>
   <div class="entries">
     <section aria-labelledby="users">
@@ -21,7 +22,7 @@ const caption = ([label, , version]: readonly string[]) =>
         <img class="mascot" src={base+'doctor.svg'} width="134" height="112" alt=""/>
         <div class="audience">{t('For users', '普通用户')}</div>
         <h2 id="users">{t('Check my setup', '检查本机安装')}</h2>
-        <p>{t('Still seeing an old version after an update?', '更新后仍然显示旧版本？')}<br/> {t('Find out which copy your terminal runs.', '看看终端实际启动了哪一份。')}</p>
+        <p>{t('Compare installed versions and paths.', '对比本机的安装路径和版本。')}<br/> {t('See which one your terminal finds first.', '看看终端优先找到的是哪一份。')}</p>
         <div class="center">
           {agents.map(key=>
             <a class="pill" href={url(key)}>
@@ -30,10 +31,13 @@ const caption = ([label, , version]: readonly string[]) =>
             </a>
           )}
         </div>
-        <a class="secondary" href="#simulator">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V4l-4 4m4-4 4 4m6-4v16l-4-4m4 4 4-4"/></svg>
-          {t('Try the PATH simulator', '试用 PATH 模拟器')}
-        </a>
+        <div class="entry-links">
+          <a class="secondary" href={url('codex')+'?demo=1'}>▷ {t('See a sample report', '免安装看示例')}</a>
+          <a class="secondary" href="#simulator">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V4l-4 4m4-4 4 4m6-4v16l-4-4m4 4 4-4"/></svg>
+            {t('Try the PATH simulator', '试用 PATH 模拟器')}
+          </a>
+        </div>
       </Stage>
     </section>
     <section class="sdk" aria-labelledby="developers">
@@ -50,7 +54,7 @@ const caption = ([label, , version]: readonly string[]) =>
           )}
         </div>
         <a class="secondary" href={developers}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>
           {t('Explore developer docs', '查看开发文档')}
         </a>
       </Stage>

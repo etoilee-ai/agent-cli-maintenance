@@ -4,7 +4,7 @@ import cli from '../../../../package.json'
 import { compareStable, supportsFix } from '../../advice'
 import Stage from '../../components/Stage.astro'
 import '../../overview.css'
-import { agents, site, localePaths, type Agent } from '../../site'
+import { agents, repo, site, localePaths, type Agent } from '../../site'
 export function getStaticPaths() {
   return localePaths().flatMap(({params,props}) => agents.map(agent => ({ params: {...params,agent}, props })))
 }
@@ -33,8 +33,8 @@ const faq=[
   <Stage>
     <div class="checker" data-agent={agent} data-tool={tool} data-guided={String(guided)}>
       <form autocomplete="off">
-        <div class="mobile-tools center">
-          <button class="pill" type="button" data-example>▷ &nbsp;{t('Try example', '试用示例')}</button>
+        <div class="example-tools center">
+          <button class="pill" type="button" id="example">▷ &nbsp;{t('Try demo · No install', '无需安装，查看示例')}</button>
           <button type="button" id="copy-link" aria-live="polite">{t('Copy page link', '复制页面链接')}</button>
         </div>
         <p id="rerun" hidden>{t('Run the command again and paste the new JSON to compare with your previous report.', '再次运行命令，粘贴新的 JSON，与上次报告对比。')}</p>
@@ -65,7 +65,6 @@ const faq=[
         <div class="center formbuttons">
           <button type="button" id="manual-paste">{t('Paste manually', '手动粘贴')}</button>
           <button hidden class="pill primary" id="analyze">{t('Analyze results →', '分析结果 →')}</button>
-          <button class="pill" id="example" type="button" data-example>▷ &nbsp;{t('Try example', '试用示例')}</button>
         </div>
         <details id="previous" hidden>
           <summary>{t('Previous report', '上次报告')}</summary>
@@ -78,6 +77,10 @@ const faq=[
         <div class="center formbuttons">
           <button class="pill primary" type="button" id="recheck" hidden>{t('Recheck setup →', '重新检查 →')}</button>
           <button class="pill" id="reset">{t('Check my setup →', '检查本机安装 →')}</button></div>
+        <div class="center sample-links" id="sample-links" hidden>
+          <button type="button" id="copy-demo" aria-live="polite">{t('Copy demo link', '复制示例链接')}</button>
+          <a href={repo} target="_blank" rel="noopener noreferrer">☆ {t('Star on GitHub', '在 GitHub 上加星')}</a>
+        </div>
       </div>
     </div>
   </Stage>

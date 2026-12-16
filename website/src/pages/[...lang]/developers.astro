@@ -71,8 +71,19 @@ func checkCodex(bundledTool: URL) async throws {
           <a class="inline" href={example.guide}>{language} {t('integration guide ↗', '接入指南 ↗')}</a>
         </div>
         <div class="editor">
-          <pre><code>{example.install}</code></pre>
-          <pre><code>{example.code}</code></pre>
+          {[
+            [language === 'Swift' ? t('Package URL', '软件包地址') : t('Install', '安装'), example.install],
+            [language, example.code],
+          ].map(([label, code]) => (
+            <div class="snippet">
+              <div class="row">
+                <strong>{label}</strong>
+                <button type="button" hidden aria-live="polite" data-copied={t('Copied ✓', '已复制 ✓')}
+                  data-manual={t('Press ⌘C / Ctrl+C', '按 ⌘C / Ctrl+C')}>{t('Copy', '复制')}</button>
+              </div>
+              <pre tabindex="0" aria-label={language+' · '+label}><code>{code}</code></pre>
+            </div>
+          ))}
         </div>
       </section>
     )
@@ -97,11 +108,38 @@ func checkCodex(bundledTool: URL) async throws {
     )}
   </section>
 </Layout>
+<script>
+  for (const snippet of document.querySelectorAll('.snippet')) {
+    const button = snippet.querySelector('button')!
+    const code = snippet.querySelector('code')!
+    const label = button.textContent
+    button.hidden = false
+    button.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(code.textContent!)
+        button.textContent = button.dataset.copied!
+      } catch {
+        window.getSelection()?.selectAllChildren(code)
+        button.textContent = button.dataset.manual!
+      }
+      setTimeout(() => button.textContent = label, 2200)
+    }
+  }
+</script>
 <style>
   .center { margin-top: 24px; }
   .section { border-top: 1px solid var(--line); padding-block: clamp(32px, 5vw, 60px); scroll-margin-top: 16px; }
   .section:target .eyebrow:before { background: #b5aafa; }
-  .two { grid-template-columns: 2fr minmax(0, 3fr); }
+  .two { grid-template-columns: minmax(0, 1fr); }
+  @media (min-width: 766px) {
+    .two { grid-template-columns: 2fr minmax(0, 3fr); }
+  }
   .section p a { color: var(--blueink); text-decoration: underline; }
-  pre + pre { border-top: 1px solid var(--line); background: var(--paper); }
+  .snippet + .snippet { border-top: 1px solid var(--line); background: var(--paper); }
+  .snippet .row { padding: 0 16px; min-height: 42px; justify-content: space-between; font-size: 13px; }
+  .snippet button { color: var(--blueink); min-height: 42px; font-weight: 600; }
+  .snippet button:hover { text-decoration: underline; }
+  .snippet pre { overflow-x: auto; padding: 0 16px 16px; }
+  .snippet pre:focus-visible { outline-offset: -3px; }
+  .snippet code { white-space: pre; overflow-wrap: normal; }
 </style>

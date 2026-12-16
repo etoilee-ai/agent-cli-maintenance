@@ -2,26 +2,56 @@
 
 [English](README.md) · **简体中文**
 
-查清终端或应用实际启动的是哪一份 **Claude Code** 或 **Codex CLI**，并验证更新是否生效。
+[![npm](https://img.shields.io/npm/v/%40etoilee-ai%2Fagent-cli-maintenance)](https://www.npmjs.com/package/@etoilee-ai/agent-cli-maintenance)
+[![crates.io](https://img.shields.io/crates/v/agent-cli-maintenance)](https://crates.io/crates/agent-cli-maintenance)
+[![CI](https://github.com/etoilee-ai/agent-cli-maintenance/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/etoilee-ai/agent-cli-maintenance/actions/workflows/release.yml)
+[![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-| 我要做什么 | 从这里开始 |
-| --- | --- |
-| **排查本机 CLI**　升级后仍显示旧版本，或终端找不到命令 | [检查 Claude Code](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/claude-code/) · [检查 Codex CLI](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/codex/) · [模拟 PATH](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/#simulator) |
-| **在应用中接入 SDK**　检测安装、预览更新并验证结果 | [TypeScript](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/developers/#typescript) · [Rust](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/developers/#rust) · [Swift](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/developers/#swift) · [JSON 协议](docs/protocol.md) · [示例](docs/examples.md) |
+**明明升级了，为什么还是旧版本？** Agent Doctor 帮你找出终端运行的 Claude Code 或 Codex CLI，对比本机的多份安装，验证更新是否生效。
+
+[官网](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/) · [免安装体验 Codex 示例](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/codex/?demo=1) · [体验 Claude Code 示例](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/claude-code/?demo=1) · [模拟 PATH](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/#simulator) · [接入 SDK](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/developers/)
+
+例如，已用 npm 把 Codex 更新到 0.115.0，但终端可能仍优先找到独立安装的 0.113.0。以下是模拟报告节选。
+
+```text
+Agent Doctor  /  Codex · 2 launchers
+! An older local version is selected.
+
+› native  0.113.0  Selected by Doctor
+  ~/.local/bin/codex
+
+  npm  0.115.0
+  ~/.npm-global/bin/codex
+```
 
 ## 排查本机 CLI
 
-在 macOS 或 Windows x64 上，使用 Node.js 20+ 在出问题的终端任选一条命令。`npx` 会下载工具。**`--probe` 会运行可用的启动器来读取版本。** 如果不确定是否信任它们，去掉 `--probe` 先检查文件。
+支持 macOS（Apple 芯片和 Intel）和 Windows x64。请在出现问题的终端使用 Node.js 20+，按需选择下列一种方式和一条命令。
+
+`npx` 会下载工具。**`--probe` 会运行可用的启动器来读取版本。** 如果不确定是否信任它们，去掉 `--probe` 先检查文件。
+
+### 直接在终端查看
+
+`--human` 输出易读的摘要。只想在终端排查时，运行到这里即可。
 
 ```sh
 npx @etoilee-ai/agent-cli-maintenance@0.6.7 doctor claude-code --probe --human
 npx @etoilee-ai/agent-cli-maintenance@0.6.7 doctor codex --probe --human
 ```
 
-<details>
-<summary>查看报告、排查 PATH 和预览修复</summary>
+### 在网页中分析
 
-去掉 `--human` 即可获得 JSON。点击网页的 **粘贴并分析** 或手动粘贴，只在当前标签页分析。省略 `claude-code` 或 `codex` 可同时检查两者。单独检查一个 CLI 时，可以把 `--human` 换成 `--interactive`，按 **c** 再回车复制报告。
+打开 [Claude Code 检查器](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/claude-code/) 或 [Codex CLI 检查器](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/codex/)，运行对应的 `--interactive` 命令。按 **C** 再按回车键复制 JSON，在网页点击 **粘贴并分析**。报告含本机路径，仅在当前标签页分析。
+
+```sh
+npx @etoilee-ai/agent-cli-maintenance@0.6.7 doctor claude-code --probe --interactive
+npx @etoilee-ai/agent-cli-maintenance@0.6.7 doctor codex --probe --interactive
+```
+
+<details>
+<summary>排查 PATH 和预览修复</summary>
+
+如果要手动复制 JSON，请省略 `--interactive`。再省略 `claude-code` 或 `codex` 可同时检查两者。
 
 按结果卡上的提示操作，或点 **查看完整报告** 查看详情。对于通过 npm 安装的稳定版，点击 **检查更新** 后，网页只用官方包名向 npm 查询最新版。其他安装方式沿用各自的更新渠道。
 
@@ -39,6 +69,8 @@ npx @etoilee-ai/agent-cli-maintenance@0.6.7 fix codex
 </details>
 
 ## 开发者接入
+
+[TypeScript](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/developers/#typescript) · [Rust](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/developers/#rust) · [Swift](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/developers/#swift) · [JSON 协议](docs/protocol.md) · [示例](docs/examples.md)
 
 执行 `npm install @etoilee-ai/agent-cli-maintenance` 后，用 [TypeScript 客户端](docs/node.md#typed-asynchronous-client) 列出应用环境中的 Codex 启动器。此检查不会运行它们。
 

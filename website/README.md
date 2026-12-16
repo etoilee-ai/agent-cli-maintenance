@@ -4,6 +4,8 @@ The static Astro homepage links to the two CLI checkers, the PATH simulator and 
 
 English uses the original URLs. Simplified Chinese is available under `/zh-cn/` relative to the site base. The header switches languages on the same page. Keep both strings in each `t(english, chinese)` call up to date. Only translate interface text. Commands, protocol fields and pasted values must stay unchanged.
 
+Open either checker with `?demo=1` to preview a built-in example without running a command. The demo link keeps the language and checker but never contains report data. Use **Check my setup** to leave the demo. Each language has four 1200 × 630 social preview images in `public/` or `public/zh-cn/`.
+
 Both checkers suggest `doctor <provider> --probe` by default. This runs available launchers to read their versions. Uncheck **Check versions** before copying to inspect files only. For npm versions after 0.6.5, the command adds `--interactive` for optional clipboard transfer. The checker reads the clipboard only on **Paste & analyze**. Use **Paste manually** if clipboard access is unavailable.
 
 The result card highlights the next action. Use **View full report** for all launchers and guidance. Analysis is offline. For a measured stable npm installation, clicking **Check for updates** requests the official package’s latest version from registry.npmjs.org without sending the report, installed version or paths. Other installation methods use their original installer. The page never changes a local installation.
