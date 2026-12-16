@@ -34,7 +34,8 @@ for (const path of ['', ...checkers, 'developers/']) {
       const interactive = process.env.LOCAL_DOCTOR
         ? html.includes('data-guided="true"')
         : compareStable('0.6.5', cli.version) === 1;
-      const suffix = ' doctor ' + path.slice(0, -1) + ' --probe' + (interactive ? ' --interactive' : '');
+      const suffix =
+        ' doctor ' + path.slice(0, -1) + ' --probe' + (interactive ? ' --interactive' : '');
       assert.ok(command.endsWith(suffix));
       assert.ok(html.includes('id="recheck"'));
       // LOCAL_FIX can be scoped to the build command. Both local preview modes are valid.
@@ -72,4 +73,45 @@ test('home links both checkers and all quick starts before the PATH simulator', 
   assert.match(guides, /run\('doctor', 'codex'\)/);
   assert.match(guides, /client\.doctor\(\s*providers::CODEX/);
   assert.match(guides, /try await client\.doctor\(\.codex\)/);
+});
+
+test('English and Chinese pages link to each other and keep navigation in the current language', () => {
+  for (const path of ['', ...checkers, 'developers/']) {
+    const english = read(path + 'index.html');
+    const chinese = read('zh-cn/' + path + 'index.html');
+    const englishUrl = new URL(base + path, origin).href;
+    const chineseUrl = new URL(base + 'zh-cn/' + path, origin).href;
+    for (const html of [english, chinese]) {
+      assert.ok(html.includes('rel="alternate" hreflang="en" href="' + englishUrl + '"'));
+      assert.ok(html.includes('rel="alternate" hreflang="zh-CN" href="' + chineseUrl + '"'));
+    }
+    assert.ok(english.includes('class="language" href="' + base + 'zh-cn/' + path + '"'));
+    assert.ok(chinese.includes('class="language" href="' + base + path + '"'));
+    assert.match(chinese, /<html lang="zh-CN">/);
+    assert.match(chinese, /<title>[^<]*[\u4e00-\u9fff]/);
+    assert.ok(chinese.includes('rel="canonical" href="' + chineseUrl + '"'));
+    assert.ok(chinese.includes('property="og:url" content="' + chineseUrl + '"'));
+    assert.ok(sitemap.includes('<loc>' + chineseUrl + '</loc>'));
+    for (const destination of ['', ...checkers, 'developers/']) {
+      assert.ok(chinese.includes('href="' + base + 'zh-cn/' + destination + '"'));
+    }
+    if (checkers.includes(path)) {
+      assert.match(chinese, /会运行每个可用的 CLI/);
+      assert.match(chinese, /粘贴并分析/);
+      assert.match(chinese, /常见问题/);
+    }
+    // Translations must not change commands, SDK examples or example paths.
+    const code = (page) => [...page.matchAll(/<code\b[^>]*>(.*?)<\/code>/gs)].map((m) => m[1]);
+    assert.deepEqual(code(chinese), code(english));
+  }
+});
+
+test('Chinese quick starts and simulator use localized destinations', () => {
+  const home = read('zh-cn/index.html');
+  assert.match(home, /id="simulator"/);
+  assert.match(home, /模拟交换顺序/);
+  for (const lang of ['typescript', 'rust', 'swift']) {
+    assert.ok(home.includes('href="' + base + 'zh-cn/developers/#' + lang + '"'));
+    assert.ok(read('zh-cn/developers/index.html').includes('id="' + lang + '"'));
+  }
 });

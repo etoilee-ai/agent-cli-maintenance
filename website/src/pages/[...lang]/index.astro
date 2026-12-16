@@ -1,22 +1,27 @@
 ---
-import Layout from '../components/Layout.astro'
-import Stage from '../components/Stage.astro'
-import Wire from '../components/Wire.astro'
-import { agents, base, developers, languages, providers, url } from '../site'
-import '../home.css'
+import Layout from '../../components/Layout.astro'
+import Stage from '../../components/Stage.astro'
+import Wire from '../../components/Wire.astro'
+import { agents, base, languages, site, localePaths } from '../../site'
+import '../../home.css'
+export function getStaticPaths() { return localePaths() }
+const { locale } = Astro.props
+const { t, url, developers, providers } = site(locale)
+const caption = ([label, , version]: readonly string[]) =>
+  t(`${label} comes first in PATH, so the shell runs ${version}.`, `${label} 在 PATH 中排在前面，因此终端运行的是 ${version}。`)
 ---
-<Layout>
+<Layout locale={locale}>
   <div class="lead home-lead">
-    <h1>Which CLI <span>actually runs?</span></h1>
-    <p>Find the active <strong>Claude Code</strong> or <strong>Codex CLI</strong> in your terminal or your app.</p>
+    <h1>{t('Which CLI ', '实际运行的是')}<span>{t('actually runs?', '哪份 CLI？')}</span></h1>
+    <p>{t('Find the active ', '查清终端或应用启动的 ')}<strong>Claude Code</strong>{t(' or ', ' 或 ')}<strong>Codex CLI</strong>{t(' in your terminal or your app.', ' 来自哪里。')}</p>
   </div>
   <div class="entries">
     <section aria-labelledby="users">
       <Stage>
         <img class="mascot" src={base+'doctor.svg'} width="134" height="112" alt=""/>
-        <div class="audience">For users</div>
-        <h2 id="users">Check my setup</h2>
-        <p>Still seeing an old version after an update?<br/> Find out which copy your terminal runs.</p>
+        <div class="audience">{t('For users', '普通用户')}</div>
+        <h2 id="users">{t('Check my setup', '检查本机安装')}</h2>
+        <p>{t('Still seeing an old version after an update?', '更新后仍然显示旧版本？')}<br/> {t('Find out which copy your terminal runs.', '看看终端实际启动了哪一份。')}</p>
         <div class="center">
           {agents.map(key=>
             <a class="pill" href={url(key)}>
@@ -27,16 +32,16 @@ import '../home.css'
         </div>
         <a class="secondary" href="#simulator">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20V4l-4 4m4-4 4 4m6-4v16l-4-4m4 4 4-4"/></svg>
-          Try the PATH simulator
+          {t('Try the PATH simulator', '试用 PATH 模拟器')}
         </a>
       </Stage>
     </section>
     <section class="sdk" aria-labelledby="developers">
       <Stage>
         <img class="mascot" src={base+'developer.svg'} width="134" height="112" alt=""/>
-        <div class="audience">For developers</div>
-        <h2 id="developers">Build with the SDK</h2>
-        <p>Use Agent CLI Maintenance to find, update<br/> and verify the CLI your app launches.</p>
+        <div class="audience">{t('For developers', '开发者')}</div>
+        <h2 id="developers">{t('Build with the SDK', '接入 SDK')}</h2>
+        <p>{t('Use Agent CLI Maintenance to find, update', '用 Agent CLI Maintenance')}<br/> {t('and verify the CLI your app launches.', '查找、更新并验证应用启动的 CLI。')}</p>
         <div class="center">
           {languages.map(language=>
             <a class="pill" href={developers+'#'+language.toLowerCase()}>
@@ -46,17 +51,17 @@ import '../home.css'
         </div>
         <a class="secondary" href={developers}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>
-          Explore developer docs
+          {t('Explore developer docs', '查看开发文档')}
         </a>
       </Stage>
     </section>
   </div>
   <section id="simulator" class="section" aria-labelledby="simulator-title">
-    <h2 id="simulator-title">PATH simulator</h2>
+    <h2 id="simulator-title">{t('PATH simulator', 'PATH 模拟器')}</h2>
     <Stage>
       <div class="center demo-tools">
-        <span class="demo-label">macOS example</span>
-        <div class="switch" role="group" aria-label="Example CLI">
+        <span class="demo-label">{t('macOS example', 'macOS 示例')}</span>
+        <div class="switch" role="group" aria-label={t('Example CLI', '示例 CLI')}>
           {agents.map((key,i)=><button data-agent={key} aria-pressed={i===0}><img src={base+providers[key].icon+'.svg'} alt="" width="17" height="17"/>{providers[key].name}</button>)}
         </div>
       </div>
@@ -67,17 +72,17 @@ import '../home.css'
             <Wire/>
             <div class="paths">
               {providers[key].paths.map(([label,path,v])=>
-                <div class="path" data-name={label} data-version={v}>
-                  <strong>{label}<span class="active">Runs first</span></strong>
+                <div class="path" data-caption={caption([label,path,v])}>
+                  <strong>{label}<span class="active">{t('Runs first', '优先运行')}</span></strong>
                   <code>{path}</code><span class="version">v{v}</span>
                 </div>)}
             </div>
           </div>
           <div class="center">
-            <a class="pill primary" href={url(key)}>Check my setup <span aria-hidden="true">→</span></a>
-            <button class="pill swap"><svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" aria-hidden="true"><path d="M7 20V4l-4 4m4-4 4 4m6-4v16l-4-4m4 4 4-4"/></svg>Simulate PATH swap</button>
+            <a class="pill primary" href={url(key)}>{t('Check my setup', '检查本机安装')} <span aria-hidden="true">→</span></a>
+            <button class="pill swap"><svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" aria-hidden="true"><path d="M7 20V4l-4 4m4-4 4 4m6-4v16l-4-4m4 4 4-4"/></svg>{t('Simulate PATH swap', '模拟交换顺序')}</button>
           </div>
-          <p class="caption" aria-live="polite">{providers[key].paths[0][0]} comes first in PATH, so the shell runs {providers[key].paths[0][2]}.</p>
+          <p class="caption" aria-live="polite">{caption(providers[key].paths[0])}</p>
         </div>
       )}
     </Stage>
@@ -99,7 +104,7 @@ import '../home.css'
       if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
         Array.from(paths.children).forEach((row,i)=>row.animate([{transform:'translateY('+(i?-distance:distance)+'px)'},{transform:'translateY(0)'}],{duration:260,easing:'ease-out'}))
       }
-      demo.querySelector('.caption')!.textContent=next.dataset.name+' comes first in PATH, so the shell runs '+next.dataset.version+'.'
+      demo.querySelector('.caption')!.textContent=next.dataset.caption!
     }
   })
 </script>

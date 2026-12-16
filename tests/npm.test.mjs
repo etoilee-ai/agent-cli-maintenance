@@ -32,7 +32,10 @@ test('English and Chinese READMEs link to each other and share examples and refe
   assert.deepEqual(blocks(chinese), blocks(english));
   const references = text => Array.from(text.matchAll(/\]\(([^)]+)\)/g), match => match[1])
     .filter(link => !['README.md', 'README.zh-CN.md'].includes(link)).sort();
-  assert.deepEqual(references(chinese), references(english));
+  const site = 'https://etoilee-ai.github.io/agent-cli-maintenance/';
+  const localized = references(english).map(link =>
+    link.startsWith(site) ? site + 'zh-cn/' + link.slice(site.length) : link);
+  assert.deepEqual(references(chinese), localized.sort());
 });
 
 test('shipped documentation has valid local links, JSON and JavaScript examples', () => {
