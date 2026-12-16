@@ -98,6 +98,18 @@ export function summary(report, ui, tool = 'agent-cli-maintenance') {
       display(provider) +
       ui.muted(' · ' + launchers.length + (launchers.length === 1 ? ' launcher' : ' launchers')),
   ];
+  if (report.probed && selected?.version && !selected.owner && !selected.desktop &&
+      selected.on_path !== false && !projectBin(selected.path) &&
+      launchers.every(row => row.version && !row.problem) &&
+      findings.every(f => ['multiple_launchers', 'different_versions'].includes(f.code))) {
+    const others = launchers.length - 1;
+    return [
+      ui.bold('Agent Doctor / ' + display(provider)) + ui.ok(' · ✓ ' + display(selected.version)),
+      '  ' + display(selected.path),
+      ...(others ? [ui.muted('  + ' + others + (others === 1 ? ' other launcher' : ' other launchers') +
+        (has('different_versions') ? ' · Different versions' : ''))] : []),
+    ].join('\n');
+  }
   let next = 'Check your shell with ' + ui.key(shellCheck(command));
   if (has('desktop_unverified')) {
     rows.push(ui.error('! Desktop publisher unverified'));

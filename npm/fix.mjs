@@ -357,14 +357,25 @@ export async function guide(
       missing: !candidates.length && launch.problem === 'missing_cli',
     };
   }
-  function show({ candidates, selected, reviewed }) {
-    print(
-      '\n' +
-        ui.bold('Agent Doctor') +
-        '  /  ' +
-        (agent === 'codex' ? 'Codex CLI' : 'Claude Code') +
-        ui.muted(' · ' + candidates.length + (candidates.length === 1 ? ' launcher' : ' launchers')),
-    );
+  const name = agent === 'codex' ? 'Codex CLI' : 'Claude Code';
+  function show({ candidates, selected, reviewed }, details = false) {
+    const path = selected?.launch.executable;
+    const version = selected?.probe.version;
+    const others = candidates.length - 1;
+    if (!details && path) {
+      const issue = !reviewed.has(selected) ? 'Unavailable' :
+        selected.probe.status === 'failed' ? 'Version check failed' : undefined;
+      print(ui.bold(name) + (issue ? ui.warn(' · ' + issue) : version ? ui.ok('  ' + display(version)) : ''));
+      print('  ' + display(path));
+      if (others) print(ui.muted('  + ' + others + (others === 1 ? ' other launcher' : ' other launchers')));
+      if (candidates.some(row => row !== selected && (!reviewed.has(row) || row.probe.status === 'failed')))
+        print(ui.warn('! Another launcher needs review. See details.'));
+      if (selected.desktop || selected.application_owner) print('Update through the parent app.');
+      if (projectBin(path)) print(ui.warn('! Project launcher selected. Check your shell before updating.'));
+      else if (offPath(selected)) print(ui.warn('! Installed but not on PATH.'));
+      return;
+    }
+    print(ui.bold(name) + ui.muted(' · ' + candidates.length + (candidates.length === 1 ? ' launcher' : ' launchers')));
     if (projectBin(selected?.launch.executable)) {
       print(ui.warn('! Project launcher selected. Check your shell path before updating.'));
       print('npx can put project launchers first on PATH.');
@@ -407,39 +418,26 @@ export async function guide(
       print('Keep app-managed copies. Update them separately through their parent apps.');
   }
 
-  function progress(stage) {
-    const labels = ['Check', 'Review', 'Verify'];
-    print(labels.map((name, i) =>
-      i < stage ? ui.ok('✓ ' + name) :
-        i === stage ? ui.warn((i + 1) + ' ' + name) : ui.muted((i + 1) + ' ' + name),
-    ).join('  ──  '));
+  function showProbePaths(rows) {
+    for (const { launch } of rows) {
+      print('  ' + display(launch.executable) +
+        (launch.resolved !== launch.executable ? ' → ' + display(launch.resolved) : ''));
+      if (launch.node) print('  Node: ' + display(launch.node));
+    }
   }
 
-  async function chooseAction(menu, { candidates, selected }, finished) {
-    let reviewingPath = false;
-    for (;;) {
-      const prompt = reviewingPath
-        ? ui.key('[Enter] Finish') + '   [m] More options  '
-        : ui.key('❯ ') + 'Choose an action: ';
-      let action = (await ask(prompt)).trim().toLowerCase();
-      if (action === 'm') {
-        for (const [key, label] of menu) print(ui.key('[' + key + '] ') + label);
-        action = (await ask('Choose an action or press Enter to go back: ')).trim().toLowerCase();
-        if (!action) {
-          if (reviewingPath) continue;
-          return null;
-        }
-      }
-      if (action !== 'p') return action;
-      if (reviewingPath) {
-        print('PATH instructions are above. Press Enter to return to your shell.');
-      } else {
-        pathGuide(command, candidates, selected, print);
-        if (finished) return '';
-        reviewingPath = true;
-        menu.delete('p');
-      }
+  async function chooseAction(prompt, menu, state) {
+    const details = ui.muted('   [d] Details  ');
+    let action = (await ask(prompt + details)).trim().toLowerCase();
+    if (action === 'd' || action === 'm') {
+      show(state, true);
+      for (const [key, label] of menu) print(ui.key('[' + key + '] ') + label);
+      action = (await ask('Choose an action or press Enter to go back: ')).trim().toLowerCase();
+      if (!action) return null;
+      // Consent at a different prompt never substitutes for a version check.
+      if (action === 'y') return null;
     }
+    return action;
   }
 
   let state = await inventory();
@@ -465,65 +463,70 @@ export async function guide(
       !projectBin(path) &&
       ['not_requested', 'ok'].includes(selected.probe.status);
     let action = 'u';
+    let approved;
     if (retryPreview && !canPlan) throw new Error('Cannot preview this launcher. Run Doctor again.');
     if (!retryPreview) {
       const menu = new Map();
       if (state.reviewed.size) menu.set('v', 'Check versions');
-      menu.set('p', 'Review PATH');
-      menu.set('l', 'npm latest online');
+      menu.set('p', 'Show PATH check and exit');
+      menu.set('l', 'Check npm online');
       menu.set('c', 'Review cleanup');
       if (canPlan) menu.set('u', 'Preview update');
       if (missing) menu.set('i', 'Preview first installation');
-      const multiple = candidates.filter(row => !row.desktop && !row.application_owner).length > 1;
-      const needsReview = candidates.some(row => !state.reviewed.has(row) || row.probe.status === 'failed');
-      let next = 'p';
+
+      const single = selected && candidates.length === 1 && state.reviewed.has(selected) &&
+        !selected.desktop && !selected.application_owner && !projectBin(path) && !offPath(selected);
       const goal = selected?.launch.method === 'npm' ? npmTarget ?? npmLatest : undefined;
-      const measured = selected?.probe.status === 'ok' && selected.probe.version;
+      const measured = selected?.probe.status === 'ok' ? selected.probe.version : undefined;
       const order = goal && measured ? compareStable(measured, goal) : null;
-      const reached = order === 0 || order === 1;
-      if (reached && canPlan) {
-        print(ui.ok('✓ Update goal reached'));
-        print('Installed  ' + display(measured) + '   Target  ' + goal);
-        if (!multiple && !needsReview && !offPath(selected)) next = 'exit';
-      } else if (missing) next = 'i';
-      else if (npmTarget && canPlan && order === -1) next = 'u';
-      else if (selected && !multiple && !needsReview && !projectBin(path) && !offPath(selected)) {
-        if (selected.probe.status === 'not_requested') next = 'v';
-        else if (selected.probe.status === 'ok') {
-          if (order === -1 && canPlan) next = 'u';
-          else if (!goal && canPlan && selected.launch.method === 'npm' && stable.test(measured)) next = 'l';
-          else next = 'exit';
+      let next;
+      let prompt = ui.key('[Enter] Finish');
+      if (order !== null && order >= 0) {
+        print(ui.ok('✓ Update goal reached') + ' · Target ' + goal);
+        if (single) return;
+      } else if (canPlan && order === -1 && (single || npmTarget)) {
+        print(ui.warn('↑ npm update available  ' + display(measured) + ' → ' + goal));
+        next = 'u';
+        prompt = 'Review update? [y/N]';
+      } else if (single && selected.probe.status === 'not_requested') {
+        // The compact confirmation only covers this exact, visible launcher.
+        if (selected.launch.resolved !== path) print('  → ' + display(selected.launch.resolved));
+        if (selected.launch.node) print('  Node: ' + display(selected.launch.node));
+        next = 'v';
+        prompt = 'Trust this launcher and run it to check the version? [y/N]';
+      } else if (single && measured) {
+        if (goal && order === null) print(ui.warn('Cannot compare this version with ' + goal + '.'));
+        else if (goal) print(ui.warn('Review this installation before updating to ' + goal + '.'));
+        else if (canPlan && selected.launch.method === 'npm' && stable.test(measured)) {
+          next = 'l';
+          prompt = 'Check npm for updates online? [y/N]';
+        } else {
+          print(ui.ok('✓ Version checked'));
+          return;
         }
+      } else if (missing) {
+        next = 'i';
+        prompt = 'Preview installation? Allow a version probe only if you trust the search paths. [y/N]';
+      } else if (!selected || offPath(selected) || projectBin(path)) {
+        next = 'p';
+        prompt = 'Show the PATH check and exit? [y/N]';
       }
-      if (next === 'exit') {
-        menu.set('p', 'Show PATH check and finish');
-        if (!reached) print(ui.ok('✓ Version checked'));
-        print(ui.key('[Enter] Finish') + '   [m] More options');
-      } else {
-        progress(next === 'u' || next === 'i' ? 1 : 0);
-        if (next === 'u') print(ui.warn('↑ npm update available  ' + display(measured) + ' → ' + goal));
-        print('\n' + ui.muted('Recommended'));
-        print(ui.key('[' + next + '] ' + (next === 'u' ? 'Preview npm update' : menu.get(next))));
-        if (next === 'v') print('Review the paths before allowing any version checks.');
-        print(ui.muted('[m] More options   [Enter] Exit'));
-      }
-      action = await chooseAction(menu, state, next === 'exit');
+      action = await chooseAction(prompt, menu, state);
       if (action === null) continue;
+      if (action === 'y' && next) {
+        action = next;
+        approved = next;
+      }
     }
     retryPreview = false;
     signal.throwIfAborted();
-    if (!action || action === 'q') return;
+    if (!action || action === 'q' || action === 'n') return;
     if (action === 'v' && state.reviewed.size) {
-      print('Only these paths will be checked:');
-      for (const row of state.reviewed.keys()) {
-        print('  ' + display(row.launch.executable) + ' → ' + display(row.launch.resolved));
-        if (row.launch.node) print('  Node: ' + display(row.launch.node));
+      if (approved !== 'v') {
+        print('Only these paths will be checked:');
+        showProbePaths(state.reviewed.keys());
       }
-      if (
-        yes(
-          await ask('Run these launchers for versions? Continue only if you trust every listed path. [y/N] '),
-        )
-      ) {
+      if (approved === 'v' || yes(await ask('Run these launchers for versions? Trust every path first. [y/N] '))) {
         const key = state.reviewed.get(selected);
         const versions = await probeReviewed(state, command, call);
         state = await inventory(versions);
@@ -546,8 +549,12 @@ export async function guide(
         if (npmTarget && npmTarget !== version) print('Keeping the original npm goal ' + npmTarget + '.');
       } catch {
         signal.throwIfAborted();
-        print('Could not verify npm latest. No version assumed. Local checks are still available.');
+        print('Could not verify npm latest. No version assumed.');
+        return;
       }
+    } else if (action === 'p') {
+      pathGuide(command, candidates, selected, print);
+      return;
     } else if (action === 'c') {
       if ((await cleanup(state, command, home, ask, print, call)) === 'menu') continue;
       return;
@@ -559,13 +566,13 @@ export async function guide(
         continue;
       }
       if (
-        !yes(
+        approved !== 'i' && !yes(
           await ask(
             'The preview may run a version probe if a CLI appears. Continue only if you trust the search paths. [y/N] ',
           ),
         )
       )
-        continue;
+        return;
       const plan = await call('install-plan');
       print(
         display(
@@ -573,6 +580,7 @@ export async function guide(
         ),
       );
       print('No installation requested. Review the source and location before using install.');
+      return;
     } else if (action === 'u' && canPlan) {
       // A goal describes the expected outcome only. Every attempt still needs a
       // newly bound plan, user review and explicit confirmation.
@@ -593,13 +601,9 @@ export async function guide(
         return;
       }
       const target = plan.method === 'npm' ? npmTarget ?? npmLatest : undefined;
-      progress(1);
       print('\n' + ui.bold('Preview update') + '  ·  ' + display(plan.method));
       print('  Target    ' + ui.key(display(path)));
-      print(
-        '  Version   ' +
-          (selected.probe.version ? display(selected.probe.version) : 'Not checked · Use [v] in the menu'),
-      );
+      print('  Version   ' + (selected.probe.version ? display(selected.probe.version) : 'Not checked'));
       const shown = [plan.program, ...plan.args].map(arg =>
         /^[a-zA-Z0-9@._:/+-]+$/.test(arg) ? arg : JSON.stringify(arg));
       print('  Updater   ' + shown.join(' '));
@@ -607,7 +611,6 @@ export async function guide(
       print(ui.warn('! Close active sessions first.'));
       if (plan.remove_env.length) print('Clears for the updater: ' + display(plan.remove_env.join(', ')));
       if (plan.method === 'homebrew') print('Homebrew metadata will be refreshed first.');
-      print('Doctor will verify the same path after the update.');
       if ((await ask(ui.warn('Type UPDATE to proceed') + '   [Enter] Cancel  ')) !== 'UPDATE') {
         print('Cancelled. No changes made.');
         continue;
@@ -622,13 +625,12 @@ export async function guide(
       const before = result.before?.version;
       const change = compareStable(before, after.version);
       const reached = target && compareStable(after.version, target);
-      progress(2);
       if (target && (reached === -1 || reached === null)) {
         print(ui.warn('! Update incomplete'));
         print('  Current  ' + display(after.version) + '   Target  ' + target);
         print('  ' + display(path) + ' · same path');
-        const retry = await ask(ui.key('[u] Review npm update') + '   [Enter] Exit  ');
-        if (retry.trim().toLowerCase() !== 'u') return;
+        const retry = await ask('Review another update? [y/N] ');
+        if (!yes(retry) && retry.trim().toLowerCase() !== 'u') return;
         state = await inventory();
         if (state.selected?.launch.executable !== path || state.selected.launch.method !== 'npm')
           throw new Error('Selection changed. Run Doctor again before updating.');
@@ -643,14 +645,8 @@ export async function guide(
       else if (change === 1) print(ui.warn('! Version is lower · ') + detail);
       else if (change === -1) print(ui.ok('✓ Verified update · ') + detail);
       else print(ui.warn('! Version comparison unavailable · ') + detail);
-      print('Check the first path in a new terminal: ' + shellCheck(command));
-      print('If it matches and you trust it, run ' + ui.key(command + ' --version'));
-      const check = await ask(ui.key('[Enter] I see ' + display(after.version)) + '   [p] Different result · Check PATH  ');
-      if (check.trim().toLowerCase() === 'p') {
-        const fresh = await inventory();
-        show(fresh);
-        pathGuide(command, fresh.candidates, fresh.selected, print);
-      }
+      if (change === -1) print('Open a new terminal to use the updated version.');
+      else print('Check the first result in a new terminal with ' + ui.key(shellCheck(command)));
       return;
     } else print('Choose a listed action or press Enter to exit.');
   }

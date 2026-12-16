@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.6.7
+
+- Healthy Codex and Claude Code checks with `doctor --probe --human` show the selected version and path, then exit.
+- In `fix`, answer one question at a time. Press **d** to see other launchers and actions. **p** prints the PATH check once and returns to the shell.
+- npm lookups remain optional. Review an available update with **y**. Each attempt still requires **UPDATE** after a fresh preview.
+- A verified update shows the version change and exits. An incomplete npm update keeps its original goal for the next attempt.
+
 ## 0.6.6
 
 - For both Codex and Claude Code, keep the copy your terminal already uses. Check the detected installer when a manual update is needed.
