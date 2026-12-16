@@ -1,5 +1,15 @@
 import type { DoctorLauncher, DoctorReport } from '../../npm/protocol';
-import { advice, comparison, type Step } from './advice';
+import {
+  advice,
+  comparison,
+  installationName,
+  outcome,
+  pathChoices,
+  type Goal,
+  type Change,
+} from './advice';
+import { add, instructions } from './presentation';
+import { guide, progress } from './guide';
 import { agents, providers, url, type Agent } from './site';
 import {
   aliasPage,
@@ -11,6 +21,7 @@ import {
   messages,
   parseReport,
   ReportMismatch,
+  TerminalSummary,
   sizeError,
   tooLarge,
   sharedEvidence,
@@ -35,6 +46,7 @@ const copyLink = document.querySelector<HTMLButtonElement>('#copy-link')!;
 const reset = document.querySelector<HTMLButtonElement>('#reset')!;
 const recheck = document.querySelector<HTMLButtonElement>('#recheck')!;
 let lastReport: DoctorReport | undefined;
+let goal: Goal | undefined;
 const command = document.querySelector<HTMLElement>('#command')!;
 const probe = document.querySelector<HTMLInputElement>('#probe')!;
 const probeOn = document.querySelector<HTMLElement>('#probe-on')!;
@@ -119,19 +131,6 @@ function example(): DoctorReport {
   };
 }
 
-// Pasted strings are text only. No remote requests, HTML interpolation or generated shell commands.
-function add<K extends keyof HTMLElementTagNameMap>(
-  parent: HTMLElement,
-  tag: K,
-  value: string,
-  style = '',
-) {
-  const child = document.createElement(tag);
-  child.textContent = value;
-  child.className = style;
-  parent.append(child);
-  return child;
-}
 function versionLabel(
   parent: HTMLElement,
   first: ReturnType<typeof sharedEvidence>,
@@ -165,6 +164,8 @@ function launcherDetails(
   if (grouped && row.selected) add(label, 'span', 'Selected', 'active');
   if (row.on_path)
     add(label, 'span', row.aliases?.length ? 'On PATH directly or via alias' : 'On PATH');
+  else if (row.on_path === false && !row.desktop && !row.owner)
+    add(label, 'span', 'Not on PATH', 'bad');
   if (separateVersions) versionLabel(label, evidence(row), data.probed);
   add(item, 'code', row.path || 'No path available', 'entry-path');
   if (row.aliases?.length) {
@@ -193,30 +194,9 @@ function launcherDetails(
     add(item, 'p', manual[data.manual_reason]);
 }
 
-function instructions(parent: HTMLElement, step: Step, sample: boolean) {
-  const body = add(parent, 'div', '', 'instructions');
-  add(body, 'p', step.text);
-  if (!step.command || sample) return;
-  const line = add(body, 'div', '', 'command row');
-  const code = add(line, 'code', step.command);
-  const action = add(line, 'button', 'Copy', 'pill');
-  action.type = 'button';
-  action.setAttribute('aria-live', 'polite');
-  action.onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(code.textContent!);
-      action.textContent = 'Copied ✓';
-    } catch {
-      window.getSelection()?.selectAllChildren(code);
-      action.textContent = '⌘C / Ctrl+C';
-    }
-    setTimeout(() => (action.textContent = 'Copy'), 2000);
-  };
-}
-
-function showChange(change: NonNullable<ReturnType<typeof comparison>>) {
+function showChange(change: Change, data: DoctorReport, success = false) {
   const panel = add(report, 'section', '', 'change');
-  add(panel, 'h3', change.headline);
+  if (!success) add(panel, 'h3', change.headline);
   const columns = add(panel, 'div', '', 'compare');
   for (const [label, row] of [
     ['Previous check', change.old],
@@ -224,6 +204,9 @@ function showChange(change: NonNullable<ReturnType<typeof comparison>>) {
   ] as const) {
     const cell = add(columns, 'div', '');
     add(cell, 'small', label);
+    if (change.pathChange && row)
+      add(cell, 'strong', row.on_path ? 'On PATH' : 'Not on PATH', row.on_path ? 'good' : 'bad');
+    else if (success && row) add(cell, 'strong', installationName(data, row));
     add(cell, 'strong', row?.version ?? (row ? 'Not measured' : 'No default'));
     if (row) add(cell, 'code', row.path);
   }
@@ -259,26 +242,148 @@ function show(data: DoctorReport, sample: boolean) {
     'eyebrow',
   );
   const change = !sample && lastReport ? comparison(lastReport, data) : null;
-  if (change) showChange(change);
+  const result = !sample && lastReport ? outcome(lastReport, data, goal) : null;
   const plan = advice(
     data,
     checker.dataset.tool!,
     checker.dataset.guided === 'true',
     change?.unchanged,
   );
-  if (!change?.unchanged || plan.tone !== 'neutral')
-    add(report, 'strong', plan.status, 'health ' + plan.tone);
-  const heading = add(report, 'h2', title);
-  heading.tabIndex = -1;
-  const callout = add(report, 'div', '', warning ? 'callout warning' : 'callout');
-  add(callout, 'strong', summary);
-  add(callout, 'p', detail);
   const [firstStep, ...more] = plan.steps;
-  const panel = add(report, 'section', '', 'next');
-  add(panel, 'h3', firstStep.title);
-  instructions(panel, firstStep, sample);
+  const heading = document.createElement('h2');
+  heading.tabIndex = -1;
+  const success = result === 'restored' || result === 'switched' || result === 'updated';
+  const selected = data.launchers.find((row) => row.selected);
+  const panel = document.createElement('section');
+  panel.className = 'next';
+  if (success && change && selected) {
+    const restored = result === 'restored';
+    if (!restored) progress(report, 3);
+    add(
+      report,
+      'strong',
+      restored
+        ? 'PATH updated'
+        : result === 'updated'
+          ? 'Version updated'
+          : 'Selected path verified',
+      'health good',
+    );
+    heading.textContent = restored
+      ? product.name + ' is now on PATH'
+      : 'Doctor now selects ' + installationName(data, selected) + ' ' + selected.version;
+    report.append(heading);
+    showChange(change, data, true);
+    if (data.findings.some((item) => item.code === 'older_selected_version'))
+      add(report, 'p', messages.older_selected_version, 'bad');
+    if (restored) {
+      add(report, 'p', '✓ The selected path is unchanged.');
+      add(report, 'p', '✓ Doctor read the version successfully.');
+    } else if (result === 'switched') {
+      add(report, 'p', '✓ The previous launcher is no longer selected.');
+      if (
+        data.launchers.some((row) => row.path === change.old?.path && !row.problem && row.version)
+      )
+        add(report, 'p', '✓ Both installations are still available.');
+    }
+    panel.classList.add('confirmed');
+    add(panel, 'h3', 'Confirm in a new terminal');
+    instructions(
+      panel,
+      restored
+        ? {
+            title: '',
+            text: 'Check that the first result matches the selected path above.',
+            command:
+              data.os === 'windows'
+                ? 'Get-Command ' + product.command + ' -All'
+                : 'type -a ' + product.command,
+          }
+        : {
+            title: '',
+            text:
+              'Once you trust the selected path, check its version. If you see ' +
+              selected.version +
+              ', you’re done.',
+            command: product.command + ' --version',
+          },
+      false,
+    );
+  } else {
+    if (change) showChange(change, data);
+    if (result === 'missed' || result === 'mismatch')
+      add(
+        report,
+        'p',
+        result === 'missed'
+          ? 'The requested change wasn’t confirmed. Review the current path and measured version.'
+          : 'Different agent or platform. This report can’t verify the previous choice.',
+        'bad',
+      );
+    const offPath = firstStep.offPath;
+    if (
+      result !== 'missed' &&
+      result !== 'mismatch' &&
+      (!change?.unchanged || plan.tone !== 'neutral')
+    )
+      add(report, 'strong', plan.status, 'health ' + plan.tone);
+    heading.textContent = offPath ? product.name + ' is installed but off PATH' : title;
+    report.append(heading);
+    const callout = add(report, 'div', '', warning ? 'callout warning' : 'callout');
+    if (offPath) {
+      add(
+        callout,
+        'p',
+        'Doctor found this installation, but your shell may not find it when you type ' +
+          product.command +
+          '.',
+      );
+      add(callout, 'code', selected!.path, 'entry-path');
+    } else {
+      add(callout, 'strong', summary);
+      add(callout, 'p', detail);
+    }
+    if ((result === 'missed' || result === 'mismatch') && plan.tone === 'good') {
+      add(panel, 'h3', 'Review the selected launcher');
+      add(
+        panel,
+        'p',
+        'Compare the path and version to the copy you intended to use. Check aliases and any explicit path overrides.',
+      );
+    } else {
+      add(panel, 'h3', firstStep.title);
+      instructions(panel, firstStep, sample);
+    }
+  }
+  report.append(panel);
   if (sample)
     add(panel, 'small', 'Example only. Check your setup for commands tailored to your report.');
+  const choices = pathChoices(data);
+  if (choices && !success) {
+    guide(
+      panel,
+      data,
+      choices,
+      more.find((step) => step.update),
+      sample,
+      (selectedGoal) => {
+        if (sample) return;
+        goal = selectedGoal;
+        recheck.hidden = !!goal;
+      },
+      () => startRecheck(true),
+    );
+  }
+  if (firstStep.offPath && more.length) {
+    const review = more.shift()!;
+    const action = add(panel, 'button', review.title + ' →', 'pill primary');
+    action.onclick = () => {
+      action.remove();
+      instructions(panel, review, sample);
+      recheck.classList.add('primary');
+      recheck.focus({ preventScroll: true });
+    };
+  }
   groups.forEach((group, index) => {
     const { rows, selected, attention, name } = group;
     const first = rows[0];
@@ -323,16 +428,19 @@ function show(data: DoctorReport, sample: boolean) {
     action.onclick = () => startRecheck(true);
   }
   recheck.hidden = sample;
-  recheck.classList.toggle('primary', !firstStep.probe);
+  recheck.classList.toggle(
+    'primary',
+    !firstStep.probe && !success && !choices && !firstStep.offPath,
+  );
   if (!sample) {
     input.value = '';
     clearPrevious();
     lastReport = data;
     setError('');
   }
-  reset.classList.toggle('primary', sample);
+  reset.classList.toggle('primary', sample || success);
   reset.dataset.sample = String(sample);
-  reset.textContent = sample ? 'Check my setup →' : 'Clear & start over';
+  reset.textContent = sample ? 'Check my setup →' : success ? 'Finish ✓' : 'Clear & start over';
   heading.focus({ preventScroll: true });
   report.scrollIntoView({ block: 'start' });
 }
@@ -393,6 +501,24 @@ function setError(message: string) {
   input.setAttribute('aria-invalid', String(!!message));
 }
 
+function summaryHelp(title: string) {
+  error.replaceChildren();
+  add(error, 'strong', title);
+  instructions(
+    error,
+    {
+      title,
+      text:
+        'Run Doctor without --human, then paste the JSON output here.' +
+        (probe.checked
+          ? ' This runs available launchers. Uncheck Check versions above if unsure.'
+          : ' This checks files without running the launchers.'),
+      command: command.textContent!,
+    },
+    false,
+  );
+}
+
 function analyze(target: Agent) {
   try {
     const data = parseReport(input.value, providers[target].provider);
@@ -407,7 +533,10 @@ function analyze(target: Agent) {
     show(data, false);
   } catch (err) {
     setError(err instanceof Error ? err.message : 'Check the report format.');
-    if (err instanceof ReportMismatch) {
+    if (err instanceof TerminalSummary) {
+      if (err.filesOnly) setProbe(false);
+      summaryHelp(err.message);
+    } else if (err instanceof ReportMismatch) {
       const next = agents.find((key) => providers[key].provider === err.provider);
       if (next) {
         error.textContent = 'This is a ' + providers[next].name + ' report.';
@@ -443,6 +572,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-example]').forEach((button) 
 
 function clearPrevious() {
   lastReport = undefined;
+  goal = undefined;
   previous.hidden = clear.hidden = true;
   previous.open = false;
   archive.replaceChildren();
@@ -452,7 +582,9 @@ function clearPrevious() {
 recheck.onclick = () => startRecheck(!!lastReport?.probed);
 
 function startRecheck(withVersions: boolean) {
-  report.querySelectorAll('.next, .more-actions, .change').forEach((node) => node.remove());
+  report
+    .querySelectorAll('.next, .more-actions, .change, .journey')
+    .forEach((node) => node.remove());
   const card = add(archive, 'div', '', 'report');
   card.append(...Array.from(report.childNodes));
   card.querySelector('.eyebrow')!.textContent = 'Previous report · ' + product.name;
@@ -500,7 +632,9 @@ function setProbe(enabled: boolean) {
 }
 probe.onchange = () => {
   setProbe(probe.checked);
-  if (!previous.hidden) setError('');
+  const title = error.querySelector('strong')?.textContent;
+  if (title) summaryHelp(title);
+  else if (!previous.hidden) setError('');
 };
 window.addEventListener('pageshow', () => setProbe(probe.checked));
 copy.onclick = async () => {

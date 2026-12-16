@@ -54,7 +54,7 @@ export function help(ui) {
   ].join('\n');
 }
 
-export function summary(report, ui) {
+export function summary(report, ui, tool = 'agent-cli-maintenance') {
   const { launchers, findings, provider } = report;
   const command = provider === 'Codex' ? 'codex' : 'claude';
   const selected = launchers.find(row => row.selected);
@@ -80,12 +80,15 @@ export function summary(report, ui) {
     else if (!launchers.length && (!report.selection_problem || report.selection_problem === 'missing_cli'))
       next =
         'Check PATH, then run ' +
-        ui.key('fix ' + (command === 'codex' ? 'codex' : 'claude-code')) +
+        ui.key(tool + ' fix ' + (command === 'codex' ? 'codex' : 'claude-code')) +
         ' and choose [i] to preview installation.';
   } else if (has('probe_failed') || has('probe_unavailable') || launchers.some(row => row.problem)) {
     rows.push(ui.error('! Review the flagged launcher before updating.'));
   } else if (projectBin(selected.path)) {
     rows.push(ui.warn('! Project launcher selected. npx and your shell can use different paths.'));
+  } else if (!selected.owner && !selected.desktop && selected.on_path === false) {
+    rows.push(ui.warn('! Installed but not on PATH. Your terminal may not find this launcher.'));
+    next += ' and review any explicit CLI path before editing PATH.';
   } else if (has('older_selected_version')) {
     rows.push(ui.warn('! An older local version is selected.'));
   } else if (selected.owner) {
@@ -121,7 +124,10 @@ export function summary(report, ui) {
   if (launchers.length) {
     const count = launchers.filter(row => row.version).length;
     rows.push('');
-    if (!report.probed) rows.push('Files only. Add --probe if you trust every launcher.');
+    if (!report.probed)
+      rows.push(
+        has('desktop_unverified') ? 'Files only.' : 'Files only. Add --probe if you trust every launcher.',
+      );
     else
       rows.push(
         (count === launchers.length

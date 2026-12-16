@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.6.3
+
+- Agent Doctor flags independent installations outside PATH, even after a successful version check. Compare the shell result, review PATH and recheck to see when the same launcher becomes available.
+- The web checkers recognize pasted `--human` summaries and offer a copyable JSON command. A files-only summary keeps version checks off.
+- For multiple eligible installations, confirm the shell path and choose whether to switch, preview an update or keep the current setup. Review the current and preferred directory order, backup steps and how to undo the change.
+- Recheck the selected path, installation method and measured version against your choice. Confirm the result in a fresh terminal before finishing.
+- In npm `fix`, check a trusted npm launcher with **v** and compare it with npm latest using **l**. When a newer stable version is available, **u** previews the update. Applying it still requires **UPDATE**.
+- The macOS cleanup preview separates the launcher to keep, the dangling link to back up and the missing target. Review the undo instructions before typing **MOVE**.
+
 ## 0.6.2
 
 - The npm CLI restores the original PATH for recognizable npx prefixes in `doctor` and `fix`. Compare Doctor’s selection with the affected shell when aliases, overrides or project launchers are involved.

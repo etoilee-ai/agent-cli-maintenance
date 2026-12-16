@@ -7,7 +7,14 @@ export function supportsFix(version: string): boolean {
   return major > 0 || minor > 6 || (minor === 6 && patch >= 1);
 }
 
-export type Step = { title: string; text: string; command?: string; probe?: boolean };
+export type Step = {
+  title: string;
+  text: string;
+  command?: string;
+  probe?: boolean;
+  update?: boolean;
+  offPath?: boolean;
+};
 export type Advice = { status: string; tone: 'good' | 'review' | 'bad' | 'neutral'; steps: Step[] };
 
 // Commands use only build configuration and allowlisted constants. Pasted paths,
@@ -56,9 +63,20 @@ export function advice(
     data.findings.filter((f) => f.code === 'requires_pin').map((f) => f.launcher),
   );
   const pinned = rows.some((row, i) => pins.has(i) && !row.desktop && !row.owner);
-  const reorder = rows.some(
-    (row, i) => !project(row.path) && !pins.has(i) && !row.selected && !row.desktop && !row.owner,
-  );
+  const reorder =
+    selected &&
+    !selected.desktop &&
+    !selected.owner &&
+    !pins.has(rows.indexOf(selected)) &&
+    rows.some(
+      (row, i) =>
+        !project(row.path) &&
+        !pins.has(i) &&
+        !row.selected &&
+        !row.desktop &&
+        !row.owner &&
+        row.on_path !== false,
+    );
   const switchPath: Step = {
     title: 'Switch the default',
     text:
@@ -138,6 +156,24 @@ export function advice(
   }
   const app = !!(selected.owner || selected.desktop);
   const manager = selected.method;
+  if (!app && selected.on_path === false) {
+    steps.push({
+      ...path,
+      offPath: true,
+      title: 'Check your terminal',
+      text: 'Run this where the command failed. Check aliases and explicit CLI overrides before editing PATH.',
+    });
+    if (!localBin && manager && !pins.has(rows.indexOf(selected)))
+      steps.push({
+        title: 'Review PATH',
+        text:
+          (windows
+            ? 'Save your user Path in Environment Variables. Check the system Path too.'
+            : 'Back up your shell profile.') +
+          ' If you trust this installation, include its bin directory in PATH. Avoid app-internal paths. Reopen the terminal and editor, then recheck. Restore the saved settings to undo.',
+      });
+    return result('Not on PATH', 'review');
+  }
   if (!data.probed) {
     steps.push({
       title: 'Confirm versions first',
@@ -199,6 +235,7 @@ export function advice(
       guided
         ? {
             title: 'Review an update',
+            update: true,
             text:
               'Once the shell path matches, choose [u] to preview the update. Check the selected path and ' +
               origin +
@@ -251,13 +288,19 @@ export function advice(
 
 // Only order measured stable versions. Do not rank metadata, prereleases,
 // or arbitrary strings in pasted reports.
-function versionChange(from: string, to: string) {
+function compareStable(from: string, to: string) {
   const stable = /^(0|[1-9]\d{0,19})\.(0|[1-9]\d{0,19})\.(0|[1-9]\d{0,19})$/;
-  if (!stable.test(from) || !stable.test(to)) return 'Measured version changed';
+  if (!stable.test(from) || !stable.test(to)) return null;
   const a = from.split('.').map(BigInt);
   const b = to.split('.').map(BigInt);
   const i = a.findIndex((v, index) => v !== b[index]);
-  return a[i] > b[i] ? 'Selected version is lower' : 'Selected version is newer';
+  return i < 0 ? 0 : a[i] > b[i] ? -1 : 1;
+}
+
+function versionChange(from: string, to: string) {
+  const order = compareStable(from, to);
+  if (order === null) return 'Measured version changed';
+  return order < 0 ? 'Selected version is lower' : 'Selected version is newer';
 }
 
 export function comparison(before: DoctorReport, after: DoctorReport) {
@@ -273,9 +316,21 @@ export function comparison(before: DoctorReport, after: DoctorReport) {
       : samePath
         ? 'Same selected path'
         : 'Selected path changed';
-  const unchanged = !!(samePath && old.version && old.version === current.version);
-  const headline =
-    !old || !current
+  const pathChange =
+    samePath &&
+    !old.owner &&
+    !old.desktop &&
+    !current.owner &&
+    !current.desktop &&
+    old.on_path != null &&
+    current.on_path != null &&
+    old.on_path !== current.on_path;
+  const unchanged = !!(samePath && !pathChange && old.version && old.version === current.version);
+  const headline = pathChange
+    ? current.on_path
+      ? 'Now on PATH'
+      : 'No longer on PATH'
+    : !old || !current
       ? path
       : !old.version || !current.version
         ? 'Version comparison unavailable'
@@ -291,7 +346,11 @@ export function comparison(before: DoctorReport, after: DoctorReport) {
   const note =
     brokenCount !== remaining
       ? (brokenCount > remaining ? 'Fewer' : 'More') +
-        ' broken launchers reported (' + brokenCount + ' → ' + remaining + ').'
+        ' broken launchers reported (' +
+        brokenCount +
+        ' → ' +
+        remaining +
+        ').'
       : unchanged
         ? 'Expected a newer version? Check that you updated this path.'
         : '';
@@ -299,8 +358,120 @@ export function comparison(before: DoctorReport, after: DoctorReport) {
     headline,
     note,
     unchanged,
+    pathChange,
     old,
     current,
     detail: path + ' · Launchers ' + before.launchers.length + ' → ' + after.launchers.length,
   };
+}
+
+type Launcher = DoctorReport['launchers'][number];
+export type Goal = { action: 'switch' | 'update'; target: Launcher };
+
+export function installationName(data: DoctorReport, row: Launcher) {
+  const names = {
+    native: data.provider === 'Codex' ? 'Standalone' : 'Native',
+    npm: 'npm',
+    homebrew: 'Homebrew',
+    winget: 'WinGet',
+  };
+  return row.method ? names[row.method] : 'Unknown source';
+}
+
+// A PATH hit can refer to an alias. Never suggest a directory order for an
+// ambiguous path, a project shim, a pinned sibling or an app-internal binary.
+function directory(data: DoctorReport, row: Launcher) {
+  const index = data.launchers.indexOf(row);
+  if (
+    row.on_path !== true ||
+    !row.method ||
+    row.owner ||
+    row.desktop ||
+    row.aliases?.length ||
+    row.problem ||
+    !row.version ||
+    !/^[\dA-Za-z][\dA-Za-z.+-]{0,127}$/.test(row.version) ||
+    data.findings.some((f) => f.code === 'requires_pin' && f.launcher === index)
+  )
+    return;
+  const windows = data.os === 'windows';
+  if (!windows && row.path.includes('\\')) return;
+  const parts = row.path.split(windows ? /[\\/]/ : '/');
+  const root = parts[0];
+  if (windows ? !/^(?:[A-Za-z]:|~)$/.test(root) : data.os !== 'macos' || (root && root !== '~'))
+    return;
+  if (
+    parts.length < 3 ||
+    parts
+      .slice(1)
+      .some(
+        (part) =>
+          !part ||
+          part === '.' ||
+          part === '..' ||
+          /\.app$|^node_modules$|[\p{C}\p{Zl}\p{Zp}]/iu.test(part),
+      )
+  )
+    return;
+  const file = parts.pop()!;
+  const name = data.provider === 'Codex' ? 'codex' : 'claude';
+  if (windows ? ![name + '.exe', name + '.cmd'].includes(file.toLowerCase()) : file !== name)
+    return;
+  return parts.join(windows ? '\\' : '/');
+}
+
+function reliable(data: DoctorReport) {
+  return (
+    data.probed &&
+    !data.selection_problem &&
+    !data.findings.some(
+      (f) =>
+        f.severity === 'error' ||
+        ['desktop_unverified', 'probe_failed', 'probe_unavailable'].includes(f.code),
+    ) &&
+    !data.launchers.some((r) => r.problem || (r.desktop && !r.owner))
+  );
+}
+
+export function pathChoices(data: DoctorReport) {
+  const current = data.launchers.find((r) => r.selected);
+  if (!current || !reliable(data)) return;
+  const from = directory(data, current);
+  if (!from) return;
+  const alternatives = data.launchers.flatMap((row) => {
+    const to = directory(data, row);
+    if (!to || to.toLowerCase() === from.toLowerCase()) return [];
+    const newer =
+      data.findings.some((f) => f.code === 'older_selected_version') &&
+      compareStable(current.version!, row.version!) === 1;
+    return [{ row, to, newer }];
+  });
+  if (alternatives.length) return { current, from, alternatives };
+}
+
+export type Change = NonNullable<ReturnType<typeof comparison>>;
+
+// A recheck describes the new report only. The shell still needs an independent check.
+export function outcome(before: DoctorReport, after: DoctorReport, goal?: Goal) {
+  const change = comparison(before, after);
+  if (!change) return goal ? 'mismatch' : null;
+  const { current, old, pathChange } = change;
+  const missed = goal ? 'missed' : null;
+  if (!current || !old || !reliable(after) || !directory(after, current)) return missed;
+  if (goal && (current.path !== goal.target.path || current.method !== goal.target.method))
+    return 'missed';
+  if (goal?.action === 'update') {
+    return old.version &&
+      compareStable(old.version, current.version!) === 1 &&
+      old.path === current.path
+      ? 'updated'
+      : 'missed';
+  }
+  if (pathChange && !goal && old.method === current.method) return 'restored';
+  const peer = pathChoices(before)?.alternatives.find(
+    ({ row }) =>
+      row.path === current.path && row.method === current.method && row.version === current.version,
+  );
+  if (peer && (goal || peer.newer)) return 'switched';
+  return missed;
 }

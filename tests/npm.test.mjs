@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { executablePath } from '@etoilee-ai/agent-cli-maintenance';
@@ -91,6 +91,7 @@ function wrapperFixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'maintenance-npm-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   mkdirSync(join(directory, 'npm'));
+  copyFileSync(join(root, 'package.json'), join(directory, 'package.json'));
   for (const file of ['cli.mjs', 'index.mjs', 'terminal.mjs', 'client.mjs', 'protocol.schema.json']) copyFileSync(join(root, 'npm', file), join(directory, 'npm', file));
   const native = join(directory, 'native', process.platform + '-' + process.arch);
   mkdirSync(native, { recursive: true });
@@ -365,6 +366,10 @@ test(
     writeFileSync(file, working);
     await session('v', 'y', 'c', '', backAtMenu);
     assert.equal(menuReturns, 3);
+    assert.ok(output.includes('Keep       ' + selected));
+    assert.ok(output.includes('Back up    ' + old));
+    assert.ok(output.includes('Missing    ' + join(home, 'gone')));
+    assert.match(output.join(' '), /To undo, move it back only if/);
     assert.ok(lstatSync(old).isSymbolicLink());
     await assert.rejects(
       session('v', 'y', 'c', () => {
@@ -626,4 +631,53 @@ test('ordinary Y confirms a probe while cancel and empty cleanup return to the m
   assert.ok(session.calls.some(([op]) => op === 'inspect'));
   assert.ok(!session.calls.some(([op]) => op === 'update'));
   assert.match(session.output.join(' '), /Cancelled.*No eligible.*Check the shell/s);
+});
+
+test('human Doctor distinguishes an off-PATH selection and keeps unverified apps away from probes', () => {
+  const ui = palette({}, {});
+  const row = {
+    selected: true,
+    path: '~/.local/bin/codex',
+    method: 'native',
+    version: '1.0.0',
+    on_path: false,
+  };
+  const report = { provider: 'Codex', probed: true, findings: [], launchers: [row] };
+  assert.match(summary(report, ui), /not on PATH[\s\S]*Check your shell/);
+  assert.doesNotMatch(summary(report, ui), /No repair/);
+  assert.doesNotMatch(summary({ ...report, launchers: [{ ...row, on_path: undefined }] }, ui), /not on PATH/);
+  assert.doesNotMatch(
+    summary({ ...report, probed: false, findings: [{ code: 'desktop_unverified' }] }, ui),
+    /--probe/,
+  );
+  const help = spawnSync(process.execPath, [join(root, 'npm/cli.mjs'), 'doctor', '--help'], {
+    encoding: 'utf8',
+  });
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /--human.*JSON[\s\S]*--probe/);
+});
+
+test('only a measured outdated npm copy gets an update recommendation, and failed refresh clears it', async () => {
+  let queries = 0;
+  const request = async () => ({
+    ok: ++queries === 1,
+    json: async () => ({ name: '@openai/codex', version: '1.1.0' }),
+  });
+  const executable = join(
+    process.env.PATH.split(process.platform === 'win32' ? ';' : ':').find(x => isAbsolute(x)),
+    'codex',
+  );
+  for (const method of ['native', 'npm']) {
+    queries = 0;
+    const run = fixSession(['v', 'y', 'l', 'l', ''], {
+      launch: { method, executable, resolved: executable },
+      request,
+    });
+    await run.done;
+    const output = run.output.join('\n');
+    assert.equal(output.includes('Recommended\n[u] Preview npm update'), method === 'npm');
+    assert.doesNotMatch(output.split('No version assumed.').at(-1), /Preview npm update/);
+    assert.doesNotMatch(output, /No repair required/);
+    assert.ok(!run.calls.some(([op]) => op === 'update' || op === 'plan'));
+  }
 });

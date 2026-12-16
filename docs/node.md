@@ -10,6 +10,8 @@ For npm CLI `doctor` and `fix` sessions launched by npx, the wrapper removes the
 
 ## Interactive repair in the npm CLI
 
+In 0.6.3, a successful version check can still show a PATH warning. Use **p** to check what your shell runs. For a single eligible npm installation, a trusted version check and an optional online comparison can suggest **u** when npm has a newer stable version. Neither check requests an update. The link backup preview lists the selected launcher, dangling link, missing target and recovery instructions before prompting for **MOVE**.
+
 Version 0.6.1 adds `agent-cli-maintenance fix codex` and `agent-cli-maintenance fix claude-code`. The published 0.6.0 wrapper supports `plan` but lacks `fix`. This terminal interface requires interactive stdin and stdout. It runs on top of the typed client. It uses the [optional probe key flags](protocol.md#version-checks-with-a-confirmation-step) in the matching native helper.
 
 - Start with a file inventory. Check the selected path against `type -a codex` or `Get-Command codex -All` (substitute `claude` as needed). An editor, alias or npx process may use a different PATH.

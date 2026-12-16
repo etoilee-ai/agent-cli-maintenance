@@ -3,7 +3,7 @@
 import { createInterface } from 'node:readline/promises';
 import { lstatSync, mkdtempSync, readlinkSync, realpathSync, renameSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, isAbsolute } from 'node:path';
+import { delimiter, dirname, join, isAbsolute, relative } from 'node:path';
 import { run } from './client.mjs';
 import { display, palette, projectBin, shellCheck, unsafe } from './terminal.mjs';
 
@@ -40,18 +40,36 @@ async function latest(pkg, request, signal) {
   return data.version;
 }
 
-function comparison(installed, published) {
-  if (!installed || !stable.test(installed)) return 'Only measured stable versions are compared.';
+function compareStable(installed, published) {
+  if (!installed || !stable.test(installed)) return null;
   const a = installed.split('.').map(BigInt);
   const b = published.split('.').map(BigInt);
   const i = a.findIndex((v, index) => v !== b[index]);
-  return i < 0 ? 'Matches npm latest.' : a[i] < b[i] ? 'Below npm latest.' : 'Above npm latest.';
+  return i < 0 ? 0 : a[i] < b[i] ? -1 : 1;
+}
+
+function comparison(installed, published) {
+  const order = compareStable(installed, published);
+  if (order === null) return 'Only measured stable versions are compared.';
+  return order === 0 ? 'Matches npm latest.' : order < 0 ? 'Below npm latest.' : 'Above npm latest.';
+}
+
+function offPath(row) {
+  if (!row || row.desktop || row.application_owner || !row.launch.executable) return false;
+  const dirs = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute);
+  return ![row.launch.executable, ...(row.aliases ?? [])].some(file =>
+    dirs.some(dir => relative(dir, dirname(file)) === ''),
+  );
 }
 
 function pathGuide(command, rows, selected, print) {
   const windows = process.platform === 'win32';
   print('Check the shell you actually use. Aliases, editor settings and npx can change the selection.');
   print(shellCheck(command));
+  if (offPath(selected))
+    print(
+      'The selected launcher is outside PATH. Check explicit overrides and the trusted installation directory.',
+    );
   if (projectBin(selected?.launch.executable)) {
     print('Check the project path in your original shell before changing PATH.');
     return;
@@ -155,17 +173,14 @@ export function verifyBackup(backup, link) {
 async function cleanup(state, command, home, ask, print, call) {
   const { candidates: rows, selected: keep, reviewed } = state;
   const selected = keep?.launch.executable;
-  print(
-    'Keep app-owned copies. Check editor settings and other shells before removing an independent installation.',
-  );
-  print(
-    'For working copies use the original manager after checking its package and prefix. Never delete individual package files.',
-  );
   const links = rows
     .filter(row => row.launch.executable !== selected)
     .map(row => staleLink(row, command, home))
     .filter(Boolean);
   if (!links.length) {
+    print(
+      'Keep app-owned copies. Review editor settings and other shells before removing a working copy with its original manager.',
+    );
     print('No eligible unused broken links. No changes made.');
     return 'menu';
   }
@@ -185,9 +200,12 @@ async function cleanup(state, command, home, ask, print, call) {
       throw new Error('Selection changed. Review the selected path and run fix again.');
   }
   const [link] = links;
-  print('Keep ' + display(selected) + '. Only move this dangling link if you own it and know it is unused.');
-  print('The backup will be in a new directory next to the link.');
-  print(link.path + ' -> ' + link.target);
+  print('Keep       ' + display(selected));
+  print('Back up    ' + display(link.path));
+  print('Missing    ' + display(link.target));
+  print('Only the dangling link moves to a new folder beside it.');
+  print('To undo, move it back only if the original name is free.');
+  print('Continue only if you own the link and no longer use it.');
   if ((await ask('Type MOVE to back up this link, or press Enter to cancel: ')) !== 'MOVE') {
     print('Cancelled. No changes made.');
     return 'menu';
@@ -345,7 +363,8 @@ export async function guide(
     if (projectBin(selected?.launch.executable)) {
       print(ui.warn('! Project launcher selected. Check your shell path before updating.'));
       print('npx can put project launchers first on PATH.');
-    }
+    } else if (offPath(selected))
+      print(ui.warn('! Installed but not on PATH. Your shell may not find this launcher.'));
     for (const row of candidates) {
       const owner =
         row.application_owner?.name ?? (row.desktop?.claude_desktop?.publisher ? 'Claude Desktop' : null);
@@ -384,6 +403,7 @@ export async function guide(
   }
 
   let state = await inventory();
+  let npmLatest;
   show(state);
   for (;;) {
     const { candidates, selected, missing } = state;
@@ -409,14 +429,25 @@ export async function guide(
     const needsReview = candidates.some(row => !state.reviewed.has(row) || row.probe.status === 'failed');
     let next = 'p';
     if (missing) next = 'i';
-    else if (selected && !multiple && !needsReview && !projectBin(path)) {
+    else if (selected && !multiple && !needsReview && !projectBin(path) && !offPath(selected)) {
       if (selected.probe.status === 'not_requested') next = 'v';
-      else if (selected.probe.status === 'ok') next = 'exit';
+      else if (selected.probe.status === 'ok') {
+        const behind = npmLatest && compareStable(selected.probe.version, npmLatest) === -1;
+        if (behind && canPlan && selected.launch.method === 'npm') {
+          print(ui.ok('✓ Launcher works'));
+          print(ui.warn('↑ npm update available  ' + display(selected.probe.version) + ' → ' + npmLatest));
+          next = 'u';
+        } else next = 'exit';
+      }
     }
     print('\n' + ui.muted('Recommended'));
-    if (next === 'exit') print(ui.ok('✓ Version checked. No repair required for this check.'));
+    if (next === 'exit') print(ui.ok('✓ Launcher works. Version checked locally.'));
     else {
-      print(ui.key('[' + next + '] ' + menu.get(next)) + (next === 'p' ? '  ' + shellCheck(command) : ''));
+      print(
+        ui.key('[' + next + '] ' + (next === 'u' ? 'Preview npm update' : menu.get(next))) +
+          (next === 'p' ? '  ' + shellCheck(command) : ''),
+      );
+      if (next === 'u') print('    Review the target before typing UPDATE.');
       menu.delete(next);
     }
     const options = [...menu].map(([key, label]) => '[' + key + '] ' + label);
@@ -436,13 +467,23 @@ export async function guide(
           await ask('Run these launchers for versions? Continue only if you trust every listed path. [y/N] '),
         )
       ) {
+        const key = state.reviewed.get(selected);
         const versions = await probeReviewed(state, command, call);
         state = await inventory(versions);
+        if (
+          !state.selected ||
+          state.selected.launch.executable !== path ||
+          key !== state.reviewed.get(state.selected) ||
+          !state.selected.probe.version
+        )
+          npmLatest = undefined;
         show(state);
       }
     } else if (action === 'l') {
+      npmLatest = undefined;
       try {
         const version = await latest(pkg, request, signal);
+        npmLatest = version;
         print(pkg + ' · npm latest ' + version + '. ' + comparison(selected?.probe.version, version));
         print('Other channels can differ. This lookup does not choose an update target.');
       } catch {
@@ -454,6 +495,7 @@ export async function guide(
       if ((await cleanup(state, command, home, ask, print, call)) === 'menu') continue;
       return;
     } else if (action === 'i' && missing) {
+      npmLatest = undefined;
       state = await inventory();
       if (!state.missing) {
         show(state);

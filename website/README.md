@@ -4,6 +4,8 @@ Three static Astro pages for the Agent CLI Maintenance project. The browser read
 
 Both checkers suggest `doctor <provider> --probe` by default. This runs available launchers to read their versions. Uncheck **Check versions** before copying to inspect files only. The CLI itself still requires an explicit `--probe` to run launchers.
 
+If you paste a terminal summary, use the suggested JSON command to retry. With multiple measured copies on PATH, confirm your shell selection to compare eligible directories. Review any PATH change yourself, reopen the terminal and recheck against your choice. The checker keeps the previous report and choice in memory until you finish, clear or leave the page.
+
 ## Local preview on macOS
 
 Use Node.js 24. From the repository root, build the local binary first so that the checker can show a runnable command before npm publication.
