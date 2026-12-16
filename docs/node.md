@@ -12,7 +12,7 @@ For npm CLI `doctor` and `fix` sessions launched by npx, the wrapper removes the
 
 ## Interactive repair in the npm CLI
 
-Follow **Check → Review → Verify**. Use **m** to see all actions, or enter a shortcut directly. If the selected npm version already meets the goal, no update is needed. After updating, compare the first shell path and version in a fresh terminal. Press **p** if either differs to review the current selection.
+Follow **Check → Review → Verify**. Use **m** to see all actions, or enter a shortcut directly. When **Finish** appears, press **Enter** to exit. For a final PATH check, choose **m** then **p**. Doctor prints the command and returns to your shell. Run it there and compare the first result with the selected launcher. If the selected npm version already meets the goal, no update is needed. After updating, compare the first shell path and version in a fresh terminal. Press **p** if either differs to review the current selection.
 
 In 0.6.3, a successful version check can still show a PATH warning. Use **p** to check what your shell runs. For a single eligible npm installation, a trusted version check and an optional online comparison can suggest **u** when npm has a newer stable version. Neither check requests an update. The link backup preview lists the selected launcher, dangling link, missing target and recovery instructions before prompting for **MOVE**.
 

@@ -64,8 +64,11 @@ function offPath(row) {
 
 function pathGuide(command, rows, selected, print) {
   const windows = process.platform === 'win32';
-  print('Check the shell you actually use. Aliases, editor settings and npx can change the selection.');
+  print('Check the shell you actually use. Run this at the shell prompt.');
   print(shellCheck(command));
+  if (selected)
+    print('Compare the first result with ' + display(selected.launch.executable));
+  else print('Check the first result for an alias, function or unexpected path.');
   if (offPath(selected))
     print(
       'The selected launcher is outside PATH. Check explicit overrides and the trusted installation directory.',
@@ -412,6 +415,33 @@ export async function guide(
     ).join('  ──  '));
   }
 
+  async function chooseAction(menu, { candidates, selected }, finished) {
+    let reviewingPath = false;
+    for (;;) {
+      const prompt = reviewingPath
+        ? ui.key('[Enter] Finish') + '   [m] More options  '
+        : ui.key('❯ ') + 'Choose an action: ';
+      let action = (await ask(prompt)).trim().toLowerCase();
+      if (action === 'm') {
+        for (const [key, label] of menu) print(ui.key('[' + key + '] ') + label);
+        action = (await ask('Choose an action or press Enter to go back: ')).trim().toLowerCase();
+        if (!action) {
+          if (reviewingPath) continue;
+          return null;
+        }
+      }
+      if (action !== 'p') return action;
+      if (reviewingPath) {
+        print('PATH instructions are above. Press Enter to return to your shell.');
+      } else {
+        pathGuide(command, candidates, selected, print);
+        if (finished) return '';
+        reviewingPath = true;
+        menu.delete('p');
+      }
+    }
+  }
+
   let state = await inventory();
   let npmLatest;
   let retryPreview = false;
@@ -465,24 +495,20 @@ export async function guide(
           else next = 'exit';
         }
       }
-      progress(next === 'u' || next === 'i' ? 1 : reached && next === 'exit' ? 2 : 0);
-      if (next === 'u') print(ui.warn('↑ npm update available  ' + display(measured) + ' → ' + goal));
-      print('\n' + ui.muted('Recommended'));
-      if (next === 'exit') print(ui.key('[Enter] Finish') + '   [p] Review PATH');
-      else {
-        print(
-          ui.key('[' + next + '] ' + (next === 'u' ? 'Preview npm update' : menu.get(next))) +
-            (next === 'p' ? '  ' + shellCheck(command) : ''),
-        );
+      if (next === 'exit') {
+        menu.set('p', 'Show PATH check and finish');
+        if (!reached) print(ui.ok('✓ Version checked'));
+        print(ui.key('[Enter] Finish') + '   [m] More options');
+      } else {
+        progress(next === 'u' || next === 'i' ? 1 : 0);
+        if (next === 'u') print(ui.warn('↑ npm update available  ' + display(measured) + ' → ' + goal));
+        print('\n' + ui.muted('Recommended'));
+        print(ui.key('[' + next + '] ' + (next === 'u' ? 'Preview npm update' : menu.get(next))));
         if (next === 'v') print('Review the paths before allowing any version checks.');
+        print(ui.muted('[m] More options   [Enter] Exit'));
       }
-      print(ui.muted('[m] More options' + (next === 'exit' ? '' : '   [Enter] Exit')));
-      action = (await ask(ui.key('❯ ') + 'Choose an action: ')).trim().toLowerCase();
-      if (action === 'm') {
-        for (const [key, label] of menu) print(ui.key('[' + key + '] ') + label);
-        action = (await ask('Choose an action or press Enter to go back: ')).trim().toLowerCase();
-        if (!action) continue;
-      }
+      action = await chooseAction(menu, state, next === 'exit');
+      if (action === null) continue;
     }
     retryPreview = false;
     signal.throwIfAborted();
@@ -522,8 +548,7 @@ export async function guide(
         signal.throwIfAborted();
         print('Could not verify npm latest. No version assumed. Local checks are still available.');
       }
-    } else if (action === 'p') pathGuide(command, candidates, selected, print);
-    else if (action === 'c') {
+    } else if (action === 'c') {
       if ((await cleanup(state, command, home, ask, print, call)) === 'menu') continue;
       return;
     } else if (action === 'i' && missing) {

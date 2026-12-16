@@ -722,6 +722,36 @@ for (const [agent, pkg] of [['codex', '@openai/codex'], ['claude-code', '@anthro
     }
   });
 
+  test(agent + ' returns to the shell after a completed check and one p', async () => {
+    const command = agent === 'codex' ? 'codex' : 'claude';
+    const executable = join(process.env.PATH.split(process.platform === 'win32' ? ';' : ':').find(isAbsolute), command);
+    const answers = ['v', 'y', 'p', 'p'];
+    const run = fixSession(answers, {
+      agent, launch: { executable, resolved: executable },
+    });
+    await run.done;
+    const text = run.output.join('\n');
+    const finished = text.slice(text.indexOf('[Enter] Finish'));
+    assert.ok(text.includes('[Enter] Finish'));
+    assert.doesNotMatch(finished, /1 Check|Recommended|\[p\]/);
+    const check = process.platform === 'win32' ? 'Get-Command ' + command + ' -All' : 'type -a ' + command;
+    assert.equal(finished.split(check).length - 1, 1);
+    assert.ok(finished.includes(executable));
+    assert.deepEqual(answers, ['p']);
+    assert.equal(run.calls.filter(([op]) => op === 'inspect').length, 1);
+    assert.equal(run.calls.filter(([op]) => op === 'discover').length, 2);
+    assert.ok(!run.calls.some(([op]) => op === 'plan' || op === 'update'));
+  });
+
+  test(agent + ' can continue from PATH help through more options without repeating the guide', async () => {
+    const run = fixSession(['p', 'P', 'm', '', 'm', 'v', 'n', ''], { agent });
+    await run.done;
+    assert.match(run.prompts[1], /\[Enter\] Finish.*\[m\] More options/);
+    assert.ok(run.prompts.some(line => line.includes('Run these launchers')));
+    assert.equal(run.output.filter(line => line.includes('Check the shell')).length, 1);
+    assert.ok(!run.calls.some(([op]) => op === 'inspect'));
+  });
+
   test(agent + ' finishes at or above the npm goal and keeps manual options available', async () => {
     const executable = join(process.env.PATH.split(process.platform === 'win32' ? ';' : ':').find(isAbsolute),
       agent === 'codex' ? 'codex' : 'claude');
