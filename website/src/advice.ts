@@ -30,6 +30,35 @@ export function insidePackage(row: Launcher) {
   return /(?:^|[\\/])node_modules[\\/]/i.test(row.path);
 }
 
+// Only the official Windows package layout can be confirmed through a shim.
+// This prefix is display text. Never interpolate it into shell commands.
+export function npmShimPrefix(data: DoctorReport, row: Launcher) {
+  if (data.os !== 'windows' || (row.method && row.method !== 'npm')) return;
+  const parts = row.path.split(/[\\/]/);
+  const i = parts.findIndex((part) => part.toLowerCase() === 'node_modules');
+  if (i < 1 || !/^(?:[A-Za-z]:|~)$/.test(parts[0])) return;
+  const pkg = data.provider === 'Claude Code' ? '@anthropic-ai/claude-code' : '@openai/codex';
+  if (
+    parts
+      .slice(i + 1, i + 3)
+      .join('/')
+      .toLowerCase() !== pkg ||
+    !/\.exe$/i.test(parts.at(-1)!) ||
+    parts
+      .slice(1)
+      .some(
+        (part, index) =>
+          !part ||
+          part === '.' ||
+          part === '..' ||
+          /\.app$|[\p{C}\p{Zl}\p{Zp}:]/iu.test(part) ||
+          (index + 1 !== i && part.toLowerCase() === 'node_modules'),
+      )
+  )
+    return;
+  return parts.slice(0, i).join('\\') + (i === 1 ? '\\' : '');
+}
+
 export function confirmationSteps(
   data: DoctorReport,
   selected: Launcher,
@@ -40,8 +69,16 @@ export function confirmationSteps(
     text: 'Check the first result. If an alias, function or different path comes first, review your shell settings.',
     command: shellLookup(data),
   };
-  if (restored)
-    return [{ ...lookup, text: 'Check that the first result matches ' + selected.path + '.' }];
+  const prefix = npmShimPrefix(data, selected);
+  if (prefix)
+    lookup.text =
+      'Confirm the first result is the npm shim in ' +
+      prefix +
+      ' and it launches ' +
+      selected.path +
+      '.';
+  else if (restored) lookup.text = 'Check that the first result matches ' + selected.path + '.';
+  if (restored) return [lookup];
   return [
     lookup,
     {
@@ -447,22 +484,28 @@ export function installationName(data: DoctorReport, row: Launcher) {
 // A PATH hit can refer to an alias. Never suggest a directory order for an
 // ambiguous path, a project shim, a pinned sibling or an app-internal binary.
 function directory(data: DoctorReport, row: Launcher) {
-  if (row.on_path !== true || !row.version || !/^[\dA-Za-z][\dA-Za-z.+-]{0,127}$/.test(row.version))
-    return;
+  if (!row.on_path || !measured(row)) return;
   return launcherDirectory(data, row);
 }
 
-function launcherDirectory(data: DoctorReport, row: Launcher) {
+function measured(row: Launcher) {
+  return !!row.version && /^[\dA-Za-z][\dA-Za-z.+-]{0,127}$/.test(row.version);
+}
+
+function independentTarget(data: DoctorReport, row: Launcher) {
   const index = data.launchers.indexOf(row);
-  if (
-    !row.method ||
-    row.owner ||
-    row.desktop ||
-    row.aliases?.length ||
-    row.problem ||
-    data.findings.some((f) => f.code === 'requires_pin' && f.launcher === index)
-  )
-    return;
+  return (
+    !!row.method &&
+    !row.owner &&
+    !row.desktop &&
+    !row.aliases?.length &&
+    !row.problem &&
+    !data.findings.some((f) => f.code === 'requires_pin' && f.launcher === index)
+  );
+}
+
+function launcherDirectory(data: DoctorReport, row: Launcher) {
+  if (!independentTarget(data, row)) return;
   const windows = data.os === 'windows';
   if (!windows && row.path.includes('\\')) return;
   const parts = row.path.split(windows ? /[\\/]/ : '/');
@@ -526,6 +569,22 @@ export function outcome(before: DoctorReport, after: DoctorReport, goal?: Goal) 
   const { current, old, pathChange } = change;
   const missed = goal ? 'missed' : null;
   if (!current || !reliableSelection(after)) return missed;
+  if (!old || goal?.action === 'repair') {
+    const broken = before.launchers.find((row) => row.path === current.path);
+    if (
+      (goal && (goal.action !== 'repair' || goal.target.path !== current.path)) ||
+      broken?.problem !== 'broken_launcher' ||
+      broken.owner ||
+      broken.desktop ||
+      (broken.method && broken.method !== current.method) ||
+      !independentTarget(after, current)
+    )
+      return missed;
+    const direct = current.on_path && launcherDirectory(after, current);
+    if (!direct && !npmShimPrefix(after, current)) return missed;
+    if (!after.probed) return goal ? 'unmeasured' : null;
+    return measured(current) ? 'repaired' : missed;
+  }
   if (!after.probed) {
     if (
       goal &&
@@ -538,18 +597,6 @@ export function outcome(before: DoctorReport, after: DoctorReport, goal?: Goal) 
     return missed;
   }
   if (!directory(after, current)) return missed;
-  if (!old || goal?.action === 'repair') {
-    const broken = before.launchers.find((row) => row.path === current.path);
-    if (
-      (!goal || (goal.action === 'repair' && goal.target.path === current.path)) &&
-      broken?.problem === 'broken_launcher' &&
-      !broken.owner &&
-      !broken.desktop &&
-      (!broken.method || broken.method === current.method)
-    )
-      return 'repaired';
-    return missed;
-  }
   if (goal && (current.path !== goal.target.path || current.method !== goal.target.method))
     return 'missed';
   if (goal?.action === 'update') {

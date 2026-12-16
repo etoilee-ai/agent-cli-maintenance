@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advice, outcome } from '../src/advice.ts';
+import { advice, confirmationSteps, npmShimPrefix, outcome } from '../src/advice.ts';
 import { parseReport, groupLaunchers } from '../src/report.ts';
 import { resultFor, npmLatest } from '../src/results.ts';
 
@@ -211,6 +211,50 @@ for (const [provider, cmd, agent, owner, pkg] of [
       undefined,
     );
     assert.equal(display(report([native, { ...alternative, aliases: ['~/alias'] }])), undefined);
+  });
+
+  test(provider + ' verifies a repaired Windows package via the matching npm shim', () => {
+    const path = '~/AppData/Roaming/npm/node_modules/' + pkg + '/bin/' + cmd + '.exe';
+    const row = { ...npm, on_path: false, path };
+    const broken = {
+      ...row,
+      selected: false,
+      version: null,
+      method: null,
+      problem: 'broken_launcher',
+    };
+    const windows = (r, extra = {}) => report([r], { os: 'windows', ...extra });
+    const before = windows(broken, { selection_problem: 'missing_cli' });
+    const goal = { action: 'repair', target: broken };
+    const after = windows(row);
+    assert.equal(
+      outcome(before, windows({ ...row, version: null }, { probed: false }), goal),
+      'unmeasured',
+    );
+    assert.equal(display(after, outcome(before, after, goal)).success, 'repaired');
+    assert.equal(npmShimPrefix(after, row), '~\\AppData\\Roaming\\npm');
+    const [lookup, version] = confirmationSteps(after, row, false);
+    assert.match(lookup.text, /npm shim/);
+    assert.ok(lookup.text.includes(path));
+    assert.equal(lookup.command, 'Get-Command ' + cmd + ' -All');
+    assert.equal(version.command, cmd + ' --version');
+    for (const diff of [
+      { version: null },
+      { path: path.replace('Roaming', 'Local') },
+      { method: 'native' },
+      { aliases: ['~/other'] },
+    ])
+      assert.equal(outcome(before, windows({ ...row, ...diff }), goal), 'missed');
+    assert.equal(
+      outcome(before, windows(row, { findings: [finding('requires_pin', 'info', 0)] }), goal),
+      'missed',
+    );
+    for (const other of [
+      path.replace(pkg, 'other'),
+      path.replace('bin/', '../'),
+      path.replace('npm/', 'node_modules/'),
+    ])
+      assert.equal(npmShimPrefix(after, { ...row, path: other }), undefined);
   });
 
   test(provider + ' separates broken launchers from failed probes and unrelated repairs', () => {

@@ -3,6 +3,7 @@ import {
   stableVersion,
   confirmationSteps,
   installationName,
+  npmShimPrefix,
   type Advice,
   type Goal,
   type Step,
@@ -318,7 +319,8 @@ export function overview(
     heading('Confirm in a new terminal', undefined, true);
     const [lookup, version] = confirmationSteps(data, target, success === 'restored');
     instructions(root, lookup, false);
-    const matched = confirmPath(root, target.path);
+    const prefix = npmShimPrefix(data, target);
+    const matched = confirmPath(root, prefix ? 'the npm shim in ' + prefix : target.path);
     if (!version) {
       matched.onchange = () => {
         if (matched.checked) verified();
