@@ -1,18 +1,21 @@
 ---
-import { agents, base, providers, repo, review, url, type Agent } from '../site'
+import { agents, base, developers, providers, repo, review, url, type Agent } from '../site'
 import Star from './Star.astro'
 import '../style.css'
-interface Props { agent?: Agent }
-const {agent} = Astro.props
+interface Props { agent?: Agent; developerPage?: boolean }
+const {agent, developerPage} = Astro.props
 const product = agent && providers[agent]
-const title = product ? product.name + ' Installation Checker | Agent Doctor' : 'Agent Doctor – Claude Code and Codex CLI Installation Checker'
-const description = product?.description ?? 'See why updating Claude Code or Codex CLI can leave an older version in use. Try a PATH simulator or check local installations with this free open-source tool.'
-const canonical = new URL(url(agent), Astro.site).href
+const title = developerPage ? 'Agent CLI Maintenance SDK | Developer quick starts'
+  : product ? product.name + ' Installation Checker | Agent Doctor' : 'Agent Doctor – Claude Code and Codex CLI Installation Checker'
+const description = developerPage
+  ? 'Find Claude Code and Codex CLI in your app with TypeScript, Rust or Swift. Preview updates and verify the selected installation.'
+  : product?.description ?? 'Check which Claude Code or Codex CLI your terminal runs, simulate PATH changes or integrate Agent CLI Maintenance into your app.'
+const canonical = new URL(developerPage ? developers : url(agent), Astro.site).href
 const image = new URL(base + (agent ?? 'home') + '.png', Astro.site).href
 const schema = {
   '@context':'https://schema.org',
   '@type':'SoftwareApplication',
-  name: product ? product.name + ' Installation Checker' : 'Agent Doctor',
+  name: developerPage ? 'Agent CLI Maintenance' : product ? product.name + ' Installation Checker' : 'Agent Doctor',
   url: canonical, image, description,
   applicationCategory:'DeveloperApplication', operatingSystem:'macOS, Windows',
   offers:{'@type':'Offer', price:'0', priceCurrency:'USD'},
@@ -45,14 +48,15 @@ const schema = {
   <header class="bar">
     <a class="brand row" href={url()} aria-label="Agent Doctor home"><img alt="" src={base+'favicon.svg'} width="29" height="29"/>agent doctor</a>
     <nav class="row" aria-label="Main">
-      <a href={url()} aria-current={!agent?'page':undefined}>Overview</a>
+      <a href={url()} aria-current={!agent && !developerPage?'page':undefined}>Overview</a>
       {agents.map(key=><a href={url(key)} aria-current={key===agent?'page':undefined}>{providers[key].name}</a>)}
+      <a href={developers} aria-current={developerPage?'page':undefined}>Developers</a>
     </nav>
     <Star/>
   </header>
   <main>
     <slot/>
-    <noscript>Enable JavaScript to use the simulator and analyze reports locally. You can still read the commands and guides below.</noscript>
+    {!developerPage && <noscript>Enable JavaScript to use the simulator and analyze reports locally. You can still read the commands and guides below.</noscript>}
   </main>
   <aside class="promo two">
     <div>

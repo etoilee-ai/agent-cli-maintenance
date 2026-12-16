@@ -1,0 +1,155 @@
+@media (min-width: 981px) {
+  #simulator {
+    padding-top: 104px;
+  }
+  .home-lead {
+    padding: 67px 0 36px;
+  }
+  .home-lead h1 {
+    font-size: 67px;
+  }
+  .home-lead p {
+    margin-top: 19px;
+  }
+}
+.entries {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+  text-align: center;
+  --sub: #fffaf0;
+  --tile: #fdf5e3;
+  --line: #eddfbb;
+  --action: #ffda59;
+  --rim: #eabf3d;
+  --label: #865302;
+}
+.entries .sdk {
+  --sub: #f7f6ff;
+  --tile: #f1efff;
+  --line: #dedaf5;
+  --action: #c9c1ff;
+  --rim: #b5aafa;
+  --label: #5944b4;
+}
+.entries .stage {
+  height: 100%;
+  padding: 33px 22px 35px;
+  background-size: 20px 20px;
+}
+.entries .stage:before {
+  border-color: color-mix(in srgb, var(--label) 26%, transparent);
+}
+.entries .corner {
+  border-color: var(--label);
+}
+.mascot {
+  display: block;
+  margin: 0 auto 19px;
+}
+.audience {
+  font: 650 13px/17px var(--mono);
+  letter-spacing: 0.105em;
+  color: var(--label);
+  text-transform: uppercase;
+}
+.entries h2 {
+  font-size: 35px;
+  font-weight: 670;
+  letter-spacing: -0.04em;
+  line-height: 1.12;
+  margin: 8px 0 12px;
+}
+.entries p {
+  font-size: 17px;
+  color: #56534f;
+}
+.entries .center {
+  gap: 9px;
+  margin: 24px auto 21px;
+}
+.entries .pill {
+  background: var(--action);
+  border-color: var(--rim);
+  box-shadow: 0 2px 0 var(--rim);
+  font-size: 15px;
+  min-height: 45px;
+  padding: 11px 18px;
+  gap: 9px;
+  font-weight: 620;
+}
+.entries .secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--label);
+  font-weight: 570;
+  line-height: 24px;
+}
+.entries svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#simulator h2 {
+  text-align: center;
+  margin-bottom: 24px;
+}
+@media (max-width: 980px) {
+  .entries .stage {
+    padding: 26px 15px;
+  }
+  .entries h2 {
+    font-size: 29px;
+  }
+  .entries p {
+    font-size: 15px;
+  }
+  .entries .pill {
+    padding-inline: 11px;
+    font-size: 13px;
+    gap: 5px;
+  }
+}
+@media (max-width: 765px) {
+  .entries {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .entries .stage {
+    padding: 19px 16px 15px;
+  }
+  .entries .mascot {
+    width: 78px;
+    height: auto;
+    margin-bottom: 9px;
+  }
+  .entries .center {
+    margin: 14px auto 9px;
+  }
+  .entries h2 {
+    margin: 4px 0 7px;
+    font-size: 26px;
+  }
+  .entries .audience {
+    font-size: 11px;
+  }
+  .entries p {
+    font-size: 14px;
+  }
+}
+@media (max-width: 400px) {
+  .entries .pill span {
+    display: none;
+  }
+  .entries .center {
+    gap: 6px;
+  }
+  .entries .pill {
+    padding-inline: 9px;
+  }
+}

@@ -1,8 +1,8 @@
 import type { APIRoute } from 'astro';
-import { agents, url } from '../site';
+import { agents, developers, url } from '../site';
 
 export const GET: APIRoute = ({ site }) => {
-  const locations = [url(), ...agents.map((agent) => url(agent))];
+  const locations = [url(), ...agents.map((agent) => url(agent)), developers];
   const xml = locations
     .map((path) => '<url><loc>' + new URL(path, site).href + '</loc></url>')
     .join('');

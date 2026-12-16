@@ -2,18 +2,24 @@
 
 [English](README.md) · **简体中文**
 
-**升级后还在用旧版本？** Agent Doctor 能帮你查清当前环境选中了哪一份 Claude Code 或 Codex CLI，哪些副本由桌面应用管理。
+查清终端或应用实际启动的是哪一份 **Claude Code** 或 **Codex CLI**，并验证更新是否生效。
 
-[检查 Claude Code](https://etoilee-ai.github.io/agent-cli-maintenance/claude-code/) · [检查 Codex CLI](https://etoilee-ai.github.io/agent-cli-maintenance/codex/) · [模拟 PATH 顺序](https://etoilee-ai.github.io/agent-cli-maintenance/)
+| 我要做什么 | 从这里开始 |
+| --- | --- |
+| **排查本机 CLI**　升级后仍显示旧版本，或终端找不到命令 | [检查 Claude Code](https://etoilee-ai.github.io/agent-cli-maintenance/claude-code/) · [检查 Codex CLI](https://etoilee-ai.github.io/agent-cli-maintenance/codex/) · [模拟 PATH](https://etoilee-ai.github.io/agent-cli-maintenance/#simulator) |
+| **在应用中接入 SDK**　检测安装、预览更新并验证结果 | [TypeScript](https://etoilee-ai.github.io/agent-cli-maintenance/developers/#typescript) · [Rust](https://etoilee-ai.github.io/agent-cli-maintenance/developers/#rust) · [Swift](https://etoilee-ai.github.io/agent-cli-maintenance/developers/#swift) · [JSON 协议](docs/protocol.md) · [示例](docs/examples.md) |
 
 ## 排查本机 CLI
 
-支持 macOS（Apple 芯片或 Intel）和 Windows x64。使用 Node.js 20+，在出现问题的终端中任选一条命令。`npx` 会下载工具。**`--probe` 会运行可用的启动器来读取版本。** 如果还不确定是否信任它们，去掉 `--probe` 先检查文件。
+在 macOS 或 Windows x64 上，使用 Node.js 20+ 在出问题的终端任选一条命令。`npx` 会下载工具。**`--probe` 会运行可用的启动器来读取版本。** 如果不确定是否信任它们，去掉 `--probe` 先检查文件。
 
 ```sh
 npx @etoilee-ai/agent-cli-maintenance@0.6.6 doctor claude-code --probe --human
 npx @etoilee-ai/agent-cli-maintenance@0.6.6 doctor codex --probe --human
 ```
+
+<details>
+<summary>查看报告、排查 PATH 和预览修复</summary>
 
 去掉 `--human` 即可获得 JSON。点击网页的 **Paste & analyze** 或手动粘贴，只在当前标签页分析。省略 `claude-code` 或 `codex` 可同时检查两者。单独检查一个 CLI 时，可以把 `--human` 换成 `--interactive`，按 **c** 再回车复制报告。
 
@@ -30,7 +36,24 @@ npx @etoilee-ai/agent-cli-maintenance@0.6.6 fix codex
 
 交互菜单先列出路径。按 **m** 查看更多操作。输入 `UPDATE` 才会执行更新，输入 `MOVE` 才会备份符合条件的失效链接。回车可取消预览。
 
+</details>
+
 ## 开发者接入
+
+执行 `npm install @etoilee-ai/agent-cli-maintenance` 后，用 [TypeScript 客户端](docs/node.md#typed-asynchronous-client) 列出应用环境中的 Codex 启动器。此检查不会运行它们。
+
+```js
+import { run } from '@etoilee-ai/agent-cli-maintenance/client';
+
+const result = await run('doctor', 'codex');
+if (result.kind === 'error') {
+  console.error(result.error);
+} else {
+  console.log(result.value.launchers);
+}
+```
+
+[诊断报告](docs/protocol.md#doctor-reports)中的路径仅供展示。选择启动器时请使用 `discover`。
 
 **更新应用实际调用的那一份 CLI。** 查看计划，获得用户确认，再复查同一路径和版本。
 
