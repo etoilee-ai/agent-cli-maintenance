@@ -13,13 +13,14 @@ export function add<K extends keyof HTMLElementTagNameMap>(
   parent.append(child);
   return child;
 }
-export function instructions(parent: HTMLElement, step: Step, sample: boolean) {
+export function instructions(parent: HTMLElement, step: Step, sample: boolean, copyLabel = 'Copy') {
   const body = add(parent, 'div', '', 'instructions');
-  add(body, 'p', step.text);
+  if (step.text) add(body, 'p', step.text);
   if (!step.command || sample) return;
   const line = add(body, 'div', '', 'command row');
   const code = add(line, 'code', step.command);
-  const action = add(line, 'button', 'Copy', 'pill');
+  const action = add(line, 'button', copyLabel, 'pill');
+  if (copyLabel !== 'Copy') line.classList.add('copy-next');
   action.type = 'button';
   action.setAttribute('aria-live', 'polite');
   action.onclick = async () => {
@@ -30,6 +31,6 @@ export function instructions(parent: HTMLElement, step: Step, sample: boolean) {
       window.getSelection()?.selectAllChildren(code);
       action.textContent = '⌘C / Ctrl+C';
     }
-    setTimeout(() => (action.textContent = 'Copy'), 2000);
+    setTimeout(() => (action.textContent = copyLabel), 2000);
   };
 }

@@ -383,6 +383,32 @@ export function advice(
   return result(rows.length > 1 ? 'Normal coexistence' : 'Version check passed', 'good');
 }
 
+// Only a validated registry goal can extend the guided npm preview. A
+// different path, provider or platform must keep its own update instructions.
+export function npmGoal(data: DoctorReport, pending?: { before: DoctorReport; goal: Goal }) {
+  if (!pending) return;
+  const { before, goal } = pending;
+  const row = data.launchers.find((r) => r.selected);
+  if (
+    goal.action === 'update' &&
+    goal.minimum &&
+    stableVersion(goal.minimum) &&
+    before.provider === data.provider &&
+    before.os === data.os &&
+    before.arch === data.arch &&
+    row?.method === 'npm' &&
+    goal.target.method === 'npm' &&
+    row.path === goal.target.path
+  )
+    return goal.minimum;
+}
+
+export function updateStep(step: Step, minimum?: string): Step {
+  return step.update && step.preview && step.command && minimum && stableVersion(minimum)
+    ? { ...step, command: step.command + ' --npm-target ' + minimum }
+    : step;
+}
+
 // Only order measured stable versions. Do not rank metadata, prereleases,
 // or arbitrary strings in pasted reports.
 export function stableVersion(version: string) {
@@ -504,7 +530,7 @@ function independentTarget(data: DoctorReport, row: Launcher) {
   );
 }
 
-function launcherDirectory(data: DoctorReport, row: Launcher) {
+export function launcherDirectory(data: DoctorReport, row: Launcher) {
   if (!independentTarget(data, row)) return;
   const windows = data.os === 'windows';
   if (!windows && row.path.includes('\\')) return;
@@ -521,7 +547,8 @@ function launcherDirectory(data: DoctorReport, row: Launcher) {
           !part ||
           part === '.' ||
           part === '..' ||
-          /\.app$|^node_modules$|[\p{C}\p{Zl}\p{Zp}]/iu.test(part),
+          /\.app$|^node_modules$|[\p{C}\p{Zl}\p{Zp}]/iu.test(part) ||
+          part.includes(windows ? ';' : ':'),
       )
   )
     return;
@@ -532,7 +559,33 @@ function launcherDirectory(data: DoctorReport, row: Launcher) {
   return parts.join(windows ? '\\' : '/');
 }
 
-function reliableSelection(data: DoctorReport) {
+// Only fixed, familiar directories have copyable tests. A pasted path is
+// never shell syntax, even if the report claims the CLI was measured.
+export function pathTest(data: DoctorReport, row: Launcher) {
+  const dir = launcherDirectory(data, row);
+  if (!dir) return;
+  const windows = data.os === 'windows';
+  const lookup = shellLookup(data);
+  const directories = new Map([
+    ['~/.local/bin', '$HOME/.local/bin'],
+    ['~/bin', '$HOME/bin'],
+    ['~/.npm-global/bin', '$HOME/.npm-global/bin'],
+    ['/opt/homebrew/bin', '/opt/homebrew/bin'],
+    ['/usr/local/bin', '/usr/local/bin'],
+  ]);
+  const winDirs = new Map([
+    ['~\\.local\\bin', '$HOME\\.local\\bin'],
+    ['~\\bin', '$HOME\\bin'],
+    ['~\\appdata\\roaming\\npm', '$HOME\\AppData\\Roaming\\npm'],
+  ]);
+  const literal = windows ? winDirs.get(dir.toLowerCase()) : directories.get(dir);
+  const exportLine =
+    literal &&
+    (windows ? '$env:Path = "' + literal + ';$env:Path"' : 'export PATH="' + literal + ':$PATH"');
+  return { dir, windows, exportLine, command: exportLine && exportLine + '\n' + lookup };
+}
+
+export function reliableSelection(data: DoctorReport) {
   return (
     !data.selection_problem &&
     !data.findings.some(

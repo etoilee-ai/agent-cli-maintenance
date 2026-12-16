@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.6.5
+
+- Codex and Claude Code now keep your original update goal through repeated checks. See the installed and target versions together when an npm update falls short.
+- The terminal and website both show **Update incomplete** below the npm goal. Choose **u** to review a fresh plan. Each attempt still requires **UPDATE**.
+- Choose the first path your shell actually reports, another path or alias, or a missing command. Test a trusted PATH change in the current session before saving it.
+- Review updates through the detected installer, open **View full report** directly, and get the right JSON command when a terminal summary belongs to the other checker.
+
 ## 0.6.4
 
 - Both the Codex and Claude Code checkers show a single next step for a ready CLI, normal desktop coexistence, an available update, a missing PATH entry, competing versions, a broken launcher and a verified fix. Open **View full report** for paths and diagnostics.

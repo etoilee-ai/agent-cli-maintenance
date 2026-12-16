@@ -1,14 +1,16 @@
 import type { DoctorLauncher, DoctorReport } from '../../npm/protocol';
 import {
   stableVersion,
+  updateStep,
   confirmationSteps,
   installationName,
-  npmShimPrefix,
+  compareStable,
   type Advice,
   type Goal,
   type Step,
 } from './advice';
-import { confirmPath, guide } from './guide';
+import { guide } from './guide';
+import { shellChoice, testPath } from './shell';
 import { add, instructions } from './presentation';
 import { groupLaunchers, sharedEvidence } from './report';
 import { npmLatest, type Result } from './results';
@@ -58,6 +60,7 @@ function row(
 
 type Handlers = {
   finish: () => void;
+  remember: (goal?: Goal) => void;
   details: (back: () => void) => void;
   recheck: (goal?: Goal) => void;
 };
@@ -94,9 +97,7 @@ export function overview(
     root.className = 'report compact' + (mark ? '' : ' followup');
     if (sample) add(root, 'small', 'Example', 'demo-flag');
     if (mark) {
-      const info = button('•••', more, 'result-more');
-      info.title = 'View full report';
-      info.setAttribute('aria-label', info.title);
+      if (state.kind !== 'verify') button('View full report', more, 'quiet report-link');
       icon(add(root, 'div', '', 'result-mark ' + mark), mark);
     } else if (verifying) button('View changes', more, 'back');
     else button('← Back', () => back(), 'back');
@@ -125,7 +126,7 @@ export function overview(
     instructions(root, s, sample);
   }
   function finish() {
-    primary(sample ? 'Check my setup' : 'Done', actions.finish, false);
+    primary(sample ? 'Check my setup' : 'Start new check', actions.finish, false);
   }
   function recheck(goal?: Goal) {
     if (sample) finish();
@@ -133,7 +134,30 @@ export function overview(
   }
   function home() {
     back = home;
-    if (state.kind === 'broken') {
+    if (state.kind === 'incomplete') {
+      const { selected, minimum, previous } = state;
+      heading('Update incomplete', 'path');
+      const change = compareStable(previous, selected.version!);
+      note(
+        change === 1
+          ? name + ' upgraded from ' + previous + '.'
+          : change === 0
+            ? 'Version unchanged.'
+            : 'Previous version · ' + previous,
+      );
+      const diff = add(listing(), 'div', '', 'version-diff goal-diff');
+      for (const [label, version] of [
+        ['Current', selected.version!],
+        ['Target', minimum],
+      ]) {
+        if (label === 'Target') icon(diff, 'arrow');
+        const cell = add(diff, 'div', '');
+        add(cell, 'small', label);
+        add(cell, 'code', version);
+      }
+      primary(preview ? 'Review npm update' : 'Review installer', () => update(selected, minimum));
+      button('Recheck against ' + minimum, () => actions.recheck());
+    } else if (state.kind === 'broken') {
       heading(
         state.selected && !state.selected.problem
           ? 'One launcher is broken'
@@ -167,9 +191,9 @@ export function overview(
       installation(listing(), state.selected);
       primary('Fix PATH', () => {
         heading('Fix PATH');
-        add(root, 'code', state.selected.path, 'entry-path');
-        for (const s of plan.steps) step(s);
-        recheck({ action: 'path', target: state.selected });
+        testPath(root, data, state.selected, () =>
+          actions.recheck({ action: 'path', target: state.selected }),
+        );
       });
       note('Your terminal may not find ' + name + '.');
     } else if (state.kind === 'choose') {
@@ -186,7 +210,7 @@ export function overview(
         installation(list, alt.row, alt.newer ? 'Newer' : undefined);
       primary('Choose a version', () => {
         heading('Check the shell path');
-        instructions(root, plan.steps[0], sample);
+        if (sample) instructions(root, plan.steps[0], true);
         let goal: Goal | undefined;
         guide(
           root,
@@ -221,12 +245,19 @@ export function overview(
             sharedEvidence(group.rows)?.version,
           );
         }
-      finish();
-      if (!sample) {
-        const label = shared ? 'Check for CLI updates' : 'Check for updates';
-        const check = button('', () => checkUpdate(state.selected, check));
-        icon(check, 'refresh');
-        add(check, 'span', label);
+      if (sample) finish();
+      else {
+        const target = state.selected;
+        const label =
+          target.method === 'npm' && target.version && stableVersion(target.version)
+            ? shared
+              ? 'Check for CLI updates'
+              : 'Check for updates'
+            : 'Review ' +
+              (target.method === 'native' ? 'native' : installationName(data, target)) +
+              ' update';
+        const check = primary(label, () => checkUpdate(target, check));
+        button('Start new check', actions.finish, 'quiet restart');
       }
     }
   }
@@ -239,19 +270,21 @@ export function overview(
       recheck(minimum ? { action: 'update', target, minimum } : undefined);
       return;
     }
-    const [lookup] = confirmationSteps(data, target, false);
-    step(lookup);
-    const matched = confirmPath(root, target.path);
-    const panel = add(root, 'div', '');
+    const panel = document.createElement('div');
     panel.hidden = true;
-    instructions(panel, preview, false);
-    const next = primary('Recheck setup', () =>
-      actions.recheck({ action: 'update', target, minimum }),
+    const next = () => actions.recheck({ action: 'update', target, minimum });
+    shellChoice(
+      root,
+      data,
+      target,
+      (active) => {
+        panel.hidden = !active;
+      },
+      minimum ? next : () => actions.recheck(),
     );
-    next.hidden = true;
-    matched.onchange = () => {
-      panel.hidden = next.hidden = !matched.checked;
-    };
+    root.append(panel);
+    instructions(panel, updateStep(preview, minimum), false);
+    panel.append(primary('Recheck setup', next));
   }
 
   async function checkUpdate(target: DoctorLauncher, check: HTMLButtonElement) {
@@ -265,9 +298,10 @@ export function overview(
         target.version,
         AbortSignal.timeout(10000),
       );
-      // Done, report navigation and a new analysis can all race the request.
+      // Restart, report navigation and a new analysis can all race the request.
       if (!check.isConnected) return;
       back = home;
+      actions.remember(order === 1 ? { action: 'update', target, minimum: version } : undefined);
       if (order !== 1) {
         heading(order === 0 ? 'Up to date' : 'Ahead of npm latest', 'ok');
         installation(listing(), target);
@@ -317,23 +351,25 @@ export function overview(
       icon(button('View changes', more), 'down');
     };
     heading('Confirm in a new terminal', undefined, true);
-    const [lookup, version] = confirmationSteps(data, target, success === 'restored');
-    instructions(root, lookup, false);
-    const prefix = npmShimPrefix(data, target);
-    const matched = confirmPath(root, prefix ? 'the npm shim in ' + prefix : target.path);
-    if (!version) {
-      matched.onchange = () => {
-        if (matched.checked) verified();
-      };
-    } else {
-      const panel = add(root, 'div', '');
-      panel.hidden = true;
+    const [, version] = confirmationSteps(data, target, success === 'restored');
+    const panel = document.createElement('div');
+    panel.hidden = true;
+    shellChoice(
+      root,
+      data,
+      target,
+      (active) => {
+        if (active && !version) verified();
+        else panel.hidden = !active;
+      },
+      () => actions.recheck(),
+    );
+    if (version) {
+      root.append(panel);
       instructions(panel, version, false);
-      const confirm = primary('I see ' + target.version, verified, false);
-      confirm.hidden = true;
-      matched.onchange = () => {
-        panel.hidden = confirm.hidden = !matched.checked;
-      };
+      panel.append(primary('I see ' + target.version, verified, false));
+      const retry = button('Different version · Recheck', () => actions.recheck());
+      panel.append(retry);
     }
   }
   home();

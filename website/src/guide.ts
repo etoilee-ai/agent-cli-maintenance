@@ -1,5 +1,6 @@
 import type { DoctorReport } from '../../npm/protocol';
 import { installationName, type Goal, type pathChoices, type Step } from './advice';
+import { shellChoice } from './shell';
 import { add, instructions } from './presentation';
 
 export function progress(parent: HTMLElement, stage: number) {
@@ -14,20 +15,6 @@ export function progress(parent: HTMLElement, stage: number) {
 
 type Choices = NonNullable<ReturnType<typeof pathChoices>>;
 
-export function confirmPath(parent: HTMLElement, path: string, sample = false) {
-  const check = add(parent, 'label', '', 'match');
-  const box = add(check, 'input', '');
-  box.type = 'checkbox';
-  add(
-    check,
-    'span',
-    sample
-      ? 'Preview choices for these example paths'
-      : 'I confirmed the first shell result matches ' + path,
-  );
-  return box;
-}
-
 export function guide(
   parent: HTMLElement,
   data: DoctorReport,
@@ -40,15 +27,23 @@ export function guide(
 ) {
   const name = installationName(data, current);
   const windows = data.os === 'windows';
-  const box = confirmPath(parent, current.path, sample);
-  const area = add(parent, 'section', '', 'choices');
+  const area = document.createElement('section');
+  area.className = 'choices';
   area.hidden = true;
-  box.onchange = () => {
+  function toggle(active: boolean) {
     setGoal();
-    area.hidden = !box.checked;
-    if (box.checked) choose();
+    area.hidden = !active;
+    if (active) choose();
     else area.replaceChildren();
-  };
+  }
+  if (sample) {
+    const label = add(parent, 'label', '', 'match');
+    const box = add(label, 'input', '');
+    box.type = 'checkbox';
+    add(label, 'span', 'Preview choices for these example paths');
+    box.onchange = () => toggle(box.checked);
+  } else shellChoice(parent, data, current, toggle, recheck);
+  parent.append(area);
 
   function button(label: string, style: string, click: () => void) {
     const action = add(area, 'button', label, style);

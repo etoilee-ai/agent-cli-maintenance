@@ -326,3 +326,16 @@ test('recognizes terminal summaries without accepting non-JSON reports', () => {
     );
   }
 });
+
+test('summary retries identify a single provider and keep mixed summaries on the current checker', () => {
+  const line = (name) => 'Agent Doctor  /  ' + name + ' · 1 launcher\nFiles only.';
+  for (const name of ['Codex', 'Claude Code'])
+    assert.throws(
+      () => parseReport(line(name), name === 'Codex' ? 'Claude Code' : 'Codex'),
+      (err) => err instanceof TerminalSummary && err.provider === name && err.filesOnly,
+    );
+  assert.throws(
+    () => parseReport(line('Codex') + '\n\n' + line('Claude Code'), 'Codex'),
+    (err) => err instanceof TerminalSummary && err.provider === undefined && err.filesOnly,
+  );
+});

@@ -1,5 +1,13 @@
 import type { DoctorLauncher, DoctorReport } from '../../npm/protocol';
-import { compareStable, pathChoices, type Advice, type outcome } from './advice.ts';
+import {
+  compareStable,
+  launcherDirectory,
+  pathChoices,
+  reliableSelection,
+  type Advice,
+  type Goal,
+  type outcome,
+} from './advice.ts';
 
 type Outcome = ReturnType<typeof outcome>;
 type Success = Exclude<Outcome, 'missed' | 'mismatch' | 'unmeasured' | null>;
@@ -8,13 +16,36 @@ export type Result =
   | ({ kind: 'ready' | 'coexist' | 'path' } & Selection)
   | ({ kind: 'choose'; choices: NonNullable<ReturnType<typeof pathChoices>> } & Selection)
   | ({ kind: 'verify'; success: Success } & Selection)
+  | ({ kind: 'incomplete'; minimum: string; previous: string } & Selection)
   | { kind: 'broken'; broken: DoctorLauncher; selected?: DoctorLauncher };
 
 // Use the full diagnosis for ambiguous reports. A compact success must never
 // cover a wrong target, a publisher warning or an incomplete version check.
-export function resultFor(data: DoctorReport, plan: Advice, result: Outcome): Result | undefined {
+export function resultFor(
+  data: DoctorReport,
+  plan: Advice,
+  result: Outcome,
+  goal?: Goal,
+): Result | undefined {
   const rows = data.launchers;
   const selected = rows.find((row) => row.selected);
+  if (
+    result === 'missed' &&
+    goal?.action === 'update' &&
+    goal.minimum &&
+    goal.target.method === 'npm' &&
+    goal.target.version &&
+    selected?.method === 'npm' &&
+    selected.path === goal.target.path &&
+    selected.version &&
+    data.probed &&
+    selected.on_path &&
+    launcherDirectory(data, selected) &&
+    reliableSelection(data) &&
+    data.findings.every((f) => f.severity === 'info') &&
+    compareStable(selected.version, goal.minimum) === 1
+  )
+    return { kind: 'incomplete', selected, minimum: goal.minimum, previous: goal.target.version };
   if (
     result === 'missed' ||
     result === 'unmeasured' ||

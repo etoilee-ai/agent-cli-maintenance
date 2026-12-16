@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advice, confirmationSteps, npmShimPrefix, outcome } from '../src/advice.ts';
+import {
+  advice,
+  npmGoal,
+  updateStep,
+  confirmationSteps,
+  npmShimPrefix,
+  outcome,
+} from '../src/advice.ts';
 import { parseReport, groupLaunchers } from '../src/report.ts';
 import { resultFor, npmLatest } from '../src/results.ts';
 
@@ -299,3 +306,71 @@ test('no registry request can be directed by report content', async () => {
   );
   assert.equal(calls, 0);
 });
+
+for (const [provider, cmd] of [
+  ['Codex', 'codex'],
+  ['Claude Code', 'claude'],
+]) {
+  test(provider + ' keeps incomplete updates separate from other verification failures', () => {
+    const target = {
+      selected: true,
+      method: 'npm',
+      path: '~/bin/' + cmd,
+      on_path: true,
+      version: '1.0.0',
+    };
+    const goal = { action: 'update', target, minimum: '1.2.0' };
+    const before = {
+      provider,
+      os: 'macos',
+      arch: 'aarch64',
+      probed: true,
+      automatic_update: true,
+      launchers: [target],
+      findings: [],
+    };
+    const pending = { before, goal };
+    const preview = plan(before).steps.find((step) => step.update);
+    assert.match(updateStep(preview, npmGoal(before, pending)).command, / --npm-target 1[.]2[.]0$/);
+    assert.equal(updateStep(preview, '1.2.0;echo'), preview);
+    const nativePlan = advice(before, 'tool', false).steps.find((step) => step.preview);
+    assert.equal(updateStep(nativePlan, goal.minimum), nativePlan);
+    for (const diff of [
+      { provider: 'other' },
+      { os: 'windows' },
+      { arch: 'x86_64' },
+      { launchers: [{ ...target, method: 'native' }] },
+      { launchers: [{ ...target, path: '/other' }] },
+    ])
+      assert.equal(npmGoal({ ...before, ...diff }, pending), undefined);
+    const check = (changes, extra = {}) => {
+      const data = {
+        ...before,
+        launchers: [{ ...target, version: '1.1.0', ...changes }],
+        ...extra,
+      };
+      return resultFor(data, plan(data), outcome(before, data, goal), goal);
+    };
+    for (const version of ['1.0.0', '1.1.0']) {
+      const state = check({ version });
+      assert.equal(state.kind, 'incomplete');
+      assert.equal(state.minimum, '1.2.0');
+      assert.equal(state.previous, '1.0.0');
+    }
+    assert.equal(check({ version: '1.2.0' }).success, 'updated');
+    for (const row of [
+      { path: '/bin/' + cmd },
+      { method: 'native' },
+      { on_path: false },
+      { aliases: ['~/alias'] },
+      { version: '1.1.0-rc' },
+    ])
+      assert.equal(check(row), undefined);
+    for (const extra of [
+      { arch: 'x86_64' },
+      { findings: [finding('probe_failed', 'warning', 0)] },
+      { selection_problem: 'invalid_override' },
+    ])
+      assert.equal(check({}, extra), undefined);
+  });
+}

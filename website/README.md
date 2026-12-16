@@ -6,7 +6,7 @@ Both checkers suggest `doctor <provider> --probe` by default. This runs availabl
 
 The result card highlights the next action. Use **View full report** for all launchers and guidance. Analysis is offline. For a measured stable npm installation, clicking **Check for updates** requests the official package’s latest version from registry.npmjs.org without sending the report, installed version or paths. Other installation methods use their original installer. The page never changes a local installation.
 
-If you paste a terminal summary, use the suggested JSON command to retry. With multiple measured copies on PATH, confirm your shell selection to compare eligible directories. Review any PATH change yourself, reopen the terminal and recheck against your choice. The checker keeps the previous report and choice in memory until you finish, clear or leave the page.
+If you paste a terminal summary, use the suggested JSON command to retry. With multiple measured copies on PATH, confirm your shell selection to compare eligible directories. Review any PATH change yourself, reopen the terminal and recheck against your choice. The checker keeps the original goal and latest report in memory until you finish, clear or leave the page. Only fixed directory templates can produce a copyable PATH test. Custom paths get manual guidance. The optional npm target comes from the validated registry response.
 
 ## Local preview on macOS
 
@@ -23,7 +23,7 @@ DOCTOR_TEST_BINARY="$LOCAL_DOCTOR" npm test
 npm run preview
 ```
 
-Open http://127.0.0.1:4873/agent-cli-maintenance/ . The integration test uses local fixtures and overrides both providers. Use `npm run dev` for live updates. The optional LOCAL_DOCTOR override embeds a local shell path in the generated HTML. Never deploy that output.
+Open http://127.0.0.1:4873/agent-cli-maintenance/ . Set DOCTOR_CHROME to the absolute path of a Chromium executable to run the offline browser tests against a production build. The integration test uses local fixtures and overrides both providers. Use `npm run dev` for live updates. The optional LOCAL_DOCTOR override embeds a local shell path in the generated HTML. Never deploy that output.
 
 To exercise the interactive flow with an unpublished local npm build, set LOCAL_DOCTOR to the absolute path of its executable `npm/cli.mjs` with bundled binaries and set LOCAL_FIX=1. Native binaries use the default plan-only preview. Production uses the version pinned above and enables the interactive wrapper for 0.6.1 or newer. The 0.6.0 checker offers a read-only plan. Recheck keeps just the previous report in this tab for comparison, and clearing or leaving the page discards it.
 

@@ -154,7 +154,7 @@ function fixSession(answers, overrides = {}) {
   const calls = [];
   const output = [];
   const invoke = async (op, agent, options) => {
-    assert.equal(agent, 'codex');
+    assert.equal(agent, overrides.agent ?? 'codex');
     calls.push([op, options]);
     if (op === 'update' && overrides.error) return { kind: 'error', error: overrides.error };
     const value = {
@@ -179,7 +179,10 @@ function fixSession(answers, overrides = {}) {
         target_key: 'snapshot',
         ...overrides.plan,
       },
-      update: { after: { installation: { executable: launch.executable, version: '1.0.0', ...overrides.after } } },
+      update: {
+        before: { ...launch, version: '0.9.0' },
+        after: { installation: { ...launch, version: '1.0.0', ...overrides.after } },
+      },
     }[op];
     assert.ok(value, op);
     return { kind: 'response', ok: true, value };
@@ -187,7 +190,8 @@ function fixSession(answers, overrides = {}) {
   return {
     calls,
     output,
-    done: guide('codex', {
+    done: guide(overrides.agent ?? 'codex', {
+      npmTarget: overrides.npmTarget,
       invoke,
       print: line => output.push(line),
       ask: async () => answers.shift() ?? '',
@@ -340,7 +344,7 @@ test(
     assert.ok(!existsSync(join(home, 'updated')));
     await session('u', 'UPDATE');
     assert.ok(existsSync(join(home, 'updated')), output.join('\n'));
-    assert.match(output.join(' '), /Verified.*1\.2\.3/);
+    assert.match(output.join(' '), /Version unchanged.*1\.2\.3/);
     let menuReturns = 0;
     const backAtMenu = question => {
       assert.match(question, /Choose an action/);
@@ -684,3 +688,34 @@ test('only a measured outdated npm copy gets an update recommendation, and faile
     assert.ok(!run.calls.some(([op]) => op === 'update' || op === 'plan'));
   }
 });
+
+for (const [agent, pkg] of [['codex', '@openai/codex'], ['claude-code', '@anthropic-ai/claude-code']]) {
+  test(agent + ' reports the advertised npm goal and requires a fresh preview and UPDATE for a retry', async () => {
+    const npm = { agent, launch: { method: 'npm' }, plan: { method: 'npm' } };
+    for (const online of [true, false]) {
+      const session = fixSession([...(online ? ['l'] : []), 'u', 'UPDATE', 'u', ''], {
+        ...npm,
+        npmTarget: online ? undefined : '1.1.0',
+        request: async () => Response.json({ name: pkg, version: '1.1.0' }),
+      });
+      await session.done;
+      const log = session.output.join('\n');
+      assert.match(log, /Update incomplete\s+Current +1\.0\.0 +Target +1\.1\.0/);
+      assert.doesNotMatch(log, /Verified/);
+      assert.equal(session.calls.filter(([op]) => op === 'plan').length, 2);
+      assert.equal(session.calls.filter(([op]) => op === 'update').length, 1);
+    }
+    for (const [version, message] of [
+      ['1.1.0', /Verified update/], ['1.2.0', /Verified update/],
+      ['1.2.0-beta', /Update incomplete/], ['0.9.0', /Update incomplete/],
+    ]) {
+      const session = fixSession(['u', 'UPDATE', ''], { ...npm, npmTarget: '1.1.0', after: { version } });
+      await session.done;
+      assert.match(session.output.join('\n'), message);
+    }
+    const wrongMethod = fixSession(['u', 'UPDATE'], { agent, npmTarget: '1.1.0' });
+    await wrongMethod.done;
+    assert.ok(!wrongMethod.calls.some(([op]) => op === 'plan' || op === 'update'));
+    await assert.rejects(fixSession([], { ...npm, npmTarget: '1.1.0;echo' }).done, /Usage/);
+  });
+}

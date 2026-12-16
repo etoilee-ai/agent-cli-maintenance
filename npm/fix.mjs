@@ -11,10 +11,10 @@ const providers = {
   codex: { command: 'codex', package: '@openai/codex' },
   'claude-code': { command: 'claude', package: '@anthropic-ai/claude-code' },
 };
-const usage = 'Usage: agent-cli-maintenance fix <codex|claude-code> (interactive terminal only)';
+const usage = 'Usage: agent-cli-maintenance fix <codex|claude-code> [--npm-target X.Y.Z] (interactive terminal only)';
 const yes = answer => answer.trim().toLowerCase() === 'y';
 
-const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const stable = /^(0|[1-9]\d{0,19})\.(0|[1-9]\d{0,19})\.(0|[1-9]\d{0,19})$/;
 async function latest(pkg, request, signal) {
   const url = 'https://registry.npmjs.org/' + pkg.replace('/', '%2f') + '/latest';
   const controller = new AbortController();
@@ -41,7 +41,7 @@ async function latest(pkg, request, signal) {
 }
 
 function compareStable(installed, published) {
-  if (!installed || !stable.test(installed)) return null;
+  if (!installed || !stable.test(installed) || !stable.test(published)) return null;
   const a = installed.split('.').map(BigInt);
   const b = published.split('.').map(BigInt);
   const i = a.findIndex((v, index) => v !== b[index]);
@@ -269,11 +269,13 @@ export async function guide(
     ui = palette({ isTTY: false }),
     invoke = run,
     request = fetch,
+    npmTarget,
     home = homedir(),
     signal = new AbortController().signal,
   },
 ) {
   if (!Object.hasOwn(providers, agent)) throw new Error(usage);
+  if (npmTarget !== undefined && !stable.test(npmTarget)) throw new Error(usage);
   const { command, package: pkg } = providers[agent];
   async function call(op, options = {}) {
     signal.throwIfAborted();
@@ -404,10 +406,16 @@ export async function guide(
 
   let state = await inventory();
   let npmLatest;
+  let retryPreview = false;
+  let expectedPath = state.selected?.launch.executable;
   show(state);
   for (;;) {
     const { candidates, selected, missing } = state;
     const path = selected?.launch.executable;
+    if (npmTarget && (!path || path !== expectedPath || selected.launch.method !== 'npm')) {
+      print(ui.warn('Expected the same npm installation. Check the shell path and run Doctor again.'));
+      return;
+    }
     const canPlan =
       path &&
       state.reviewed.has(selected) &&
@@ -418,42 +426,48 @@ export async function guide(
       !unsafe.test(path) &&
       !projectBin(path) &&
       ['not_requested', 'ok'].includes(selected.probe.status);
-    const menu = new Map();
-    if (state.reviewed.size) menu.set('v', 'Check versions');
-    menu.set('p', 'Review PATH');
-    menu.set('l', 'npm latest online');
-    menu.set('c', 'Review cleanup');
-    if (canPlan) menu.set('u', 'Preview update');
-    if (missing) menu.set('i', 'Preview first installation');
-    const multiple = candidates.filter(row => !row.desktop && !row.application_owner).length > 1;
-    const needsReview = candidates.some(row => !state.reviewed.has(row) || row.probe.status === 'failed');
-    let next = 'p';
-    if (missing) next = 'i';
-    else if (selected && !multiple && !needsReview && !projectBin(path) && !offPath(selected)) {
-      if (selected.probe.status === 'not_requested') next = 'v';
-      else if (selected.probe.status === 'ok') {
-        const behind = npmLatest && compareStable(selected.probe.version, npmLatest) === -1;
-        if (behind && canPlan && selected.launch.method === 'npm') {
-          print(ui.ok('✓ Launcher works'));
-          print(ui.warn('↑ npm update available  ' + display(selected.probe.version) + ' → ' + npmLatest));
-          next = 'u';
-        } else next = 'exit';
+    let action = 'u';
+    if (retryPreview && !canPlan) throw new Error('Cannot preview this launcher. Run Doctor again.');
+    if (!retryPreview) {
+      const menu = new Map();
+      if (state.reviewed.size) menu.set('v', 'Check versions');
+      menu.set('p', 'Review PATH');
+      menu.set('l', 'npm latest online');
+      menu.set('c', 'Review cleanup');
+      if (canPlan) menu.set('u', 'Preview update');
+      if (missing) menu.set('i', 'Preview first installation');
+      const multiple = candidates.filter(row => !row.desktop && !row.application_owner).length > 1;
+      const needsReview = candidates.some(row => !state.reviewed.has(row) || row.probe.status === 'failed');
+      let next = 'p';
+      if (npmTarget && canPlan) next = 'u';
+      else if (missing) next = 'i';
+      else if (selected && !multiple && !needsReview && !projectBin(path) && !offPath(selected)) {
+        if (selected.probe.status === 'not_requested') next = 'v';
+        else if (selected.probe.status === 'ok') {
+          const behind = npmLatest && compareStable(selected.probe.version, npmLatest) === -1;
+          if (behind && canPlan && selected.launch.method === 'npm') {
+            print(ui.ok('✓ Launcher works'));
+            print(ui.warn('↑ npm update available  ' + display(selected.probe.version) + ' → ' + npmLatest));
+            next = 'u';
+          } else next = 'exit';
+        }
       }
+      print('\n' + ui.muted('Recommended'));
+      if (next === 'exit') print(ui.ok('✓ Launcher works. Version checked locally.'));
+      else {
+        print(
+          ui.key('[' + next + '] ' + (next === 'u' ? 'Preview npm update' : menu.get(next))) +
+            (next === 'p' ? '  ' + shellCheck(command) : ''),
+        );
+        if (next === 'u') print('    Review the target before typing UPDATE.');
+        menu.delete(next);
+      }
+      const options = [...menu].map(([key, label]) => '[' + key + '] ' + label);
+      for (let i = 0; i < options.length; i += 3) print(options.slice(i, i + 3).join('   '));
+      print(ui.muted('[Enter] Keep and exit'));
+      action = (await ask(ui.key('❯ ') + 'Choose an action: ')).trim().toLowerCase();
     }
-    print('\n' + ui.muted('Recommended'));
-    if (next === 'exit') print(ui.ok('✓ Launcher works. Version checked locally.'));
-    else {
-      print(
-        ui.key('[' + next + '] ' + (next === 'u' ? 'Preview npm update' : menu.get(next))) +
-          (next === 'p' ? '  ' + shellCheck(command) : ''),
-      );
-      if (next === 'u') print('    Review the target before typing UPDATE.');
-      menu.delete(next);
-    }
-    const options = [...menu].map(([key, label]) => '[' + key + '] ' + label);
-    for (let i = 0; i < options.length; i += 3) print(options.slice(i, i + 3).join('   '));
-    print(ui.muted('[Enter] Keep and exit'));
-    const action = (await ask(ui.key('❯ ') + 'Choose an action: ')).trim().toLowerCase();
+    retryPreview = false;
     signal.throwIfAborted();
     if (!action || action === 'q') return;
     if (action === 'v' && state.reviewed.size) {
@@ -517,6 +531,8 @@ export async function guide(
       );
       print('No installation requested. Review the source and location before using install.');
     } else if (action === 'u' && canPlan) {
+      // A goal describes the expected outcome only. Every attempt still needs a
+      // newly bound plan, user review and explicit confirmation.
       const plan = await call('plan', { rememberedLauncher: path });
       if (
         plan.executable !== path ||
@@ -533,6 +549,7 @@ export async function guide(
         );
         return;
       }
+      const target = plan.method === 'npm' ? npmTarget ?? npmLatest : undefined;
       print('\n' + ui.bold('Preview update') + '  ·  ' + display(plan.method));
       print('  Target    ' + ui.key(display(path)));
       print(
@@ -540,6 +557,7 @@ export async function guide(
           (selected.probe.version ? display(selected.probe.version) : 'Not checked · Use [v] in the menu'),
       );
       print('  Updater   ' + JSON.stringify([plan.program, ...plan.args]));
+      if (target) print('  npm goal  ' + target);
       print(ui.warn('! Close active sessions first.'));
       if (plan.remove_env.length) print('Clears for the updater: ' + display(plan.remove_env.join(', ')));
       if (plan.method === 'homebrew') print('Homebrew metadata will be refreshed first.');
@@ -553,18 +571,31 @@ export async function guide(
         onProgress: event => print(display(event.phase)),
       });
       const after = result.after.installation;
-      if (after.executable !== path)
+      if (after.executable !== path || after.method !== plan.method)
         throw new Error('Selection changed after update. Recheck the installation.');
-      print(
-        ui.ok('✓ Verified ') +
-          display(path) +
-          ' · ' +
-          display(result.before?.version ?? 'unknown') +
-          ' → ' +
-          display(after.version),
-      );
-      if (result.before?.version === after.version)
-        print(ui.warn('The updater did not change the measured version.'));
+      const before = result.before?.version;
+      const change = compareStable(before, after.version);
+      const reached = target && compareStable(after.version, target);
+      if (target && (reached === -1 || reached === null)) {
+        print(ui.warn('! Update incomplete'));
+        print('  Current  ' + display(after.version) + '   Target  ' + target);
+        print('  ' + display(path) + ' · same path');
+        const retry = await ask(ui.key('[u] Review npm update') + '   [Enter] Exit  ');
+        if (retry.trim().toLowerCase() !== 'u') return;
+        state = await inventory();
+        if (state.selected?.launch.executable !== path || state.selected.launch.method !== 'npm')
+          throw new Error('Selection changed. Run Doctor again before updating.');
+        expectedPath = path;
+        npmTarget = target;
+        show(state);
+        retryPreview = true;
+        continue;
+      }
+      const detail = display(path) + ' · ' + display(before ?? 'unknown') + ' → ' + display(after.version);
+      if (before === after.version) print(ui.warn('! Version unchanged · ') + detail);
+      else if (change === 1) print(ui.warn('! Version is lower · ') + detail);
+      else if (change === -1) print(ui.ok('✓ Verified update · ') + detail);
+      else print(ui.warn('! Version comparison unavailable · ') + detail);
       print('Recheck your shell with ' + command + ' --version and run doctor again.');
       return;
     } else print('Choose a listed action or press Enter to exit.');
@@ -574,7 +605,7 @@ export async function guide(
 export async function interactiveFix(args) {
   if (args.length === 1 && ['-h', '--help'].includes(args[0])) return console.log(usage);
   if (
-    args.length !== 1 ||
+    !(args.length === 1 || (args.length === 3 && args[1] === '--npm-target' && stable.test(args[2]))) ||
     !Object.hasOwn(providers, args[0]) ||
     !process.stdin.isTTY ||
     !process.stdout.isTTY
@@ -592,6 +623,7 @@ export async function interactiveFix(args) {
   process.on('SIGTERM', cancel);
   try {
     await guide(args[0], {
+      npmTarget: args[2],
       ask: question => terminal.question(question, { signal: stop.signal }),
       print: line => console.log(line),
       ui: palette(),
