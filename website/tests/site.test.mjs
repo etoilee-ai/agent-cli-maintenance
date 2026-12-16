@@ -57,23 +57,30 @@ for (const path of ['', ...checkers, 'developers/']) {
   });
 }
 
-test('both languages link to the same two developer tools on every page', () => {
+test('More tools lists Catch, OpenHoot and HeyDeer on every localized page', () => {
   for (const prefix of ['', 'zh-cn/']) {
     for (const path of ['', ...checkers, 'developers/']) {
       const html = read(prefix + path + 'index.html');
       const nav = html.match(/<nav\b[^>]*>(.*?)<\/nav>/s)[1];
       assert.ok(nav.includes('href="#tools"'));
-      assert.ok(nav.includes(prefix ? '更多工具' : 'More tools'));
+      const title = prefix ? '更多工具' : 'More tools';
+      assert.ok(nav.includes(title));
+      assert.ok(nav.includes('src="' + base + 'openhoot.svg"'));
       const tools = html.match(/<section [^>]*id="tools"[^>]*>(.*?)<\/section>/s)[1];
       const links = [...tools.matchAll(/<a [^>]*href="([^"]+)".*?<\/a>/gs)];
-      assert.equal(links.length, 2);
+      assert.equal(tools.match(/<h2\b[^>]*>(.*?)<\/h2>/s)[1], title);
+      assert.equal(links.length, 3);
       assert.equal(links[0][1], 'https://github.com/etoilee-ai/catch');
       assert.equal(
-        links[1][1].replaceAll('&amp;', '&'),
+        links[2][1].replaceAll('&amp;', '&'),
         'https://heydeer.ai/?utm_source=agent-doctor&utm_medium=referral&utm_content=review',
       );
       assert.ok(links[0][0].includes(prefix ? '对话搜索' : 'Chat search'));
-      assert.ok(links[1][0].includes(prefix ? '代码审查' : 'Code review'));
+      assert.equal(links[1][1], 'https://github.com/etoilee-ai/openhoot');
+      assert.ok(links[1][0].includes(prefix ? '语音助手' : 'Voice assistant'));
+      assert.ok(links[1][0].includes(prefix ? '右 Option' : 'Right Option'));
+      assert.ok(links[1][0].includes('macOS 15+'));
+      assert.ok(links[2][0].includes(prefix ? '代码审查' : 'Code review'));
     }
   }
 });
