@@ -13,6 +13,8 @@ export type Step = {
   command?: string;
   probe?: boolean;
   update?: boolean;
+  preview?: boolean;
+  cleanup?: boolean;
   offPath?: boolean;
 };
 export type Advice = { status: string; tone: 'good' | 'review' | 'bad' | 'neutral'; steps: Step[] };
@@ -20,6 +22,41 @@ export type Advice = { status: string; tone: 'good' | 'review' | 'bad' | 'neutra
 function shellLookup(data: DoctorReport) {
   const name = data.provider === 'Codex' ? 'codex' : 'claude';
   return data.os === 'windows' ? 'Get-Command ' + name + ' -All' : 'type -a ' + name;
+}
+
+// Windows npm can expose a shim on PATH while Doctor selects its nested
+// package executable. The executable's own directory is not the shim's.
+export function insidePackage(row: Launcher) {
+  return /(?:^|[\\/])node_modules[\\/]/i.test(row.path);
+}
+
+// Only the official Windows package layout can be confirmed through a shim.
+// This prefix is display text. Never interpolate it into shell commands.
+export function npmShimPrefix(data: DoctorReport, row: Launcher) {
+  if (data.os !== 'windows' || (row.method && row.method !== 'npm')) return;
+  const parts = row.path.split(/[\\/]/);
+  const i = parts.findIndex((part) => part.toLowerCase() === 'node_modules');
+  if (i < 1 || !/^(?:[A-Za-z]:|~)$/.test(parts[0])) return;
+  const pkg = data.provider === 'Claude Code' ? '@anthropic-ai/claude-code' : '@openai/codex';
+  if (
+    parts
+      .slice(i + 1, i + 3)
+      .join('/')
+      .toLowerCase() !== pkg ||
+    !/\.exe$/i.test(parts.at(-1)!) ||
+    parts
+      .slice(1)
+      .some(
+        (part, index) =>
+          !part ||
+          part === '.' ||
+          part === '..' ||
+          /\.app$|[\p{C}\p{Zl}\p{Zp}:]/iu.test(part) ||
+          (index + 1 !== i && part.toLowerCase() === 'node_modules'),
+      )
+  )
+    return;
+  return parts.slice(0, i).join('\\') + (i === 1 ? '\\' : '');
 }
 
 export function confirmationSteps(
@@ -32,8 +69,16 @@ export function confirmationSteps(
     text: 'Check the first result. If an alias, function or different path comes first, review your shell settings.',
     command: shellLookup(data),
   };
-  if (restored)
-    return [{ ...lookup, text: 'Check that the first result matches ' + selected.path + '.' }];
+  const prefix = npmShimPrefix(data, selected);
+  if (prefix)
+    lookup.text =
+      'Confirm the first result is the npm shim in ' +
+      prefix +
+      ' and it launches ' +
+      selected.path +
+      '.';
+  else if (restored) lookup.text = 'Check that the first result matches ' + selected.path + '.';
+  if (restored) return [lookup];
   return [
     lookup,
     {
@@ -179,6 +224,7 @@ export function advice(
     )
       steps.unshift({
         title: 'Review broken links',
+        cleanup: true,
         text: 'Choose [c] first to check whether a broken link can be backed up. If prompted, confirm [v] only if you trust every launcher it lists. It runs each one to check versions. Once the selected launcher passes, choose [c] again. A backup requires separate confirmation.',
         command: tool + ' fix ' + agent,
       });
@@ -186,6 +232,25 @@ export function advice(
   }
   const app = !!(selected.owner || selected.desktop);
   const manager = selected.method;
+  if (!app && !localBin && insidePackage(selected)) {
+    steps.push(
+      {
+        title: 'Check the npm launcher',
+        text: 'Check the first shell result. The npm shim can be on PATH even when the package executable is not. Keep node_modules off PATH.',
+        command: shellLookup(data),
+      },
+      {
+        title: 'Check the npm prefix',
+        text: windows
+          ? 'For a global install, look for ' +
+            name +
+            '.cmd in this prefix. Compare it with the shell result.'
+          : 'For a global install, compare the shell result with the launcher in this prefix’s bin directory.',
+        command: 'npm prefix -g',
+      },
+    );
+    return result('Check the npm shim', 'review');
+  }
   if (!app && selected.on_path === false) {
     steps.push({
       ...path,
@@ -193,7 +258,7 @@ export function advice(
       title: 'Check your terminal',
       text: 'Run this where the command failed. Check aliases and explicit CLI overrides before editing PATH.',
     });
-    if (!localBin && manager && !pins.has(rows.indexOf(selected)))
+    if (launcherDirectory(data, selected))
       steps.push({
         title: 'Review PATH',
         text:
@@ -266,6 +331,7 @@ export function advice(
         ? {
             title: 'Review an update',
             update: true,
+            preview: true,
             text:
               'Once the shell path matches, choose [u] to preview the update. Check the selected path and ' +
               origin +
@@ -274,6 +340,7 @@ export function advice(
           }
         : {
             title: 'Preview an update',
+            preview: true,
             text:
               'Match the plan’s executable to the intended path and confirm the ' +
               origin +
@@ -318,9 +385,11 @@ export function advice(
 
 // Only order measured stable versions. Do not rank metadata, prereleases,
 // or arbitrary strings in pasted reports.
-function compareStable(from: string, to: string) {
-  const stable = /^(0|[1-9]\d{0,19})\.(0|[1-9]\d{0,19})\.(0|[1-9]\d{0,19})$/;
-  if (!stable.test(from) || !stable.test(to)) return null;
+export function stableVersion(version: string) {
+  return /^(0|[1-9]\d{0,19})\.(0|[1-9]\d{0,19})\.(0|[1-9]\d{0,19})$/.test(version);
+}
+export function compareStable(from: string, to: string) {
+  if (!stableVersion(from) || !stableVersion(to)) return null;
   const a = from.split('.').map(BigInt);
   const b = to.split('.').map(BigInt);
   const i = a.findIndex((v, index) => v !== b[index]);
@@ -396,7 +465,11 @@ export function comparison(before: DoctorReport, after: DoctorReport) {
 }
 
 type Launcher = DoctorReport['launchers'][number];
-export type Goal = { action: 'switch' | 'update'; target: Launcher };
+export type Goal = {
+  action: 'switch' | 'update' | 'path' | 'repair';
+  target: Launcher;
+  minimum?: string;
+};
 
 export function installationName(data: DoctorReport, row: Launcher) {
   const names = {
@@ -411,19 +484,28 @@ export function installationName(data: DoctorReport, row: Launcher) {
 // A PATH hit can refer to an alias. Never suggest a directory order for an
 // ambiguous path, a project shim, a pinned sibling or an app-internal binary.
 function directory(data: DoctorReport, row: Launcher) {
+  if (!row.on_path || !measured(row)) return;
+  return launcherDirectory(data, row);
+}
+
+function measured(row: Launcher) {
+  return !!row.version && /^[\dA-Za-z][\dA-Za-z.+-]{0,127}$/.test(row.version);
+}
+
+function independentTarget(data: DoctorReport, row: Launcher) {
   const index = data.launchers.indexOf(row);
-  if (
-    row.on_path !== true ||
-    !row.method ||
-    row.owner ||
-    row.desktop ||
-    row.aliases?.length ||
-    row.problem ||
-    !row.version ||
-    !/^[\dA-Za-z][\dA-Za-z.+-]{0,127}$/.test(row.version) ||
-    data.findings.some((f) => f.code === 'requires_pin' && f.launcher === index)
-  )
-    return;
+  return (
+    !!row.method &&
+    !row.owner &&
+    !row.desktop &&
+    !row.aliases?.length &&
+    !row.problem &&
+    !data.findings.some((f) => f.code === 'requires_pin' && f.launcher === index)
+  );
+}
+
+function launcherDirectory(data: DoctorReport, row: Launcher) {
+  if (!independentTarget(data, row)) return;
   const windows = data.os === 'windows';
   if (!windows && row.path.includes('\\')) return;
   const parts = row.path.split(windows ? /[\\/]/ : '/');
@@ -450,9 +532,8 @@ function directory(data: DoctorReport, row: Launcher) {
   return parts.join(windows ? '\\' : '/');
 }
 
-function reliable(data: DoctorReport) {
+function reliableSelection(data: DoctorReport) {
   return (
-    data.probed &&
     !data.selection_problem &&
     !data.findings.some(
       (f) =>
@@ -465,7 +546,7 @@ function reliable(data: DoctorReport) {
 
 export function pathChoices(data: DoctorReport) {
   const current = data.launchers.find((r) => r.selected);
-  if (!current || !reliable(data)) return;
+  if (!current || !data.probed || !reliableSelection(data)) return;
   const from = directory(data, current);
   if (!from) return;
   const alternatives = data.launchers.flatMap((row) => {
@@ -487,17 +568,51 @@ export function outcome(before: DoctorReport, after: DoctorReport, goal?: Goal) 
   if (!change) return goal ? 'mismatch' : null;
   const { current, old, pathChange } = change;
   const missed = goal ? 'missed' : null;
-  if (!current || !old || !reliable(after) || !directory(after, current)) return missed;
+  if (!current || !reliableSelection(after)) return missed;
+  if (!old || goal?.action === 'repair') {
+    const broken = before.launchers.find((row) => row.path === current.path);
+    if (
+      (goal && (goal.action !== 'repair' || goal.target.path !== current.path)) ||
+      broken?.problem !== 'broken_launcher' ||
+      broken.owner ||
+      broken.desktop ||
+      (broken.method && broken.method !== current.method) ||
+      !independentTarget(after, current)
+    )
+      return missed;
+    const direct = current.on_path && launcherDirectory(after, current);
+    if (!direct && !npmShimPrefix(after, current)) return missed;
+    if (!after.probed) return goal ? 'unmeasured' : null;
+    return measured(current) ? 'repaired' : missed;
+  }
+  if (!after.probed) {
+    if (
+      goal &&
+      current.on_path &&
+      current.path === goal.target.path &&
+      (!goal.target.method || current.method === goal.target.method) &&
+      launcherDirectory(after, current)
+    )
+      return 'unmeasured';
+    return missed;
+  }
+  if (!directory(after, current)) return missed;
   if (goal && (current.path !== goal.target.path || current.method !== goal.target.method))
     return 'missed';
   if (goal?.action === 'update') {
+    if (goal.minimum) {
+      const reached = compareStable(goal.minimum, current.version!);
+      if (reached === null || reached < 0) return 'missed';
+    }
     return old.version &&
       compareStable(old.version, current.version!) === 1 &&
       old.path === current.path
       ? 'updated'
       : 'missed';
   }
-  if (pathChange && !goal && old.method === current.method) return 'restored';
+  if (pathChange && (!goal || goal.action === 'path') && old.method === current.method)
+    return 'restored';
+  if (goal?.action === 'path') return 'missed';
   const peer = pathChoices(before)?.alternatives.find(
     ({ row }) =>
       row.path === current.path && row.method === current.method && row.version === current.version,

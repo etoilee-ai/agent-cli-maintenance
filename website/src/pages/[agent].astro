@@ -3,6 +3,7 @@ import Layout from '../components/Layout.astro'
 import cli from '../../../package.json'
 import { supportsFix } from '../advice'
 import Stage from '../components/Stage.astro'
+import '../overview.css'
 import { agents, providers, type Agent } from '../site'
 export function getStaticPaths() {
   return agents.map(agent=>({params:{agent}}))
@@ -16,7 +17,7 @@ const prefix=tool+' doctor '
 const command=prefix+agent+' --probe'
 const faq=[
   ...product.faq,
-  ['Where do version numbers come from?', 'With --probe, Doctor runs each available launcher to read its version. Inferred versions come from recognized native release paths. App metadata comes from a verified Claude Desktop bundle. Unknown means the report has no reliable version evidence. Doctor does not look up the latest release.'],
+  ['Where do version numbers come from?', 'Doctor measures local versions with --probe. File checks can show hints from paths or verified app metadata. For an npm installation, Check for updates asks registry.npmjs.org for the official package’s latest version. No local report, path or version is sent. Other installers use their own update channels.'],
   ['What does the selected path mean?', 'Agent Doctor resolves a launcher using the environment of the command you ran, including explicit overrides and fallback directories. Shell aliases, functions, npm’s temporary PATH and desktop app settings can change the result. Verify it in the environment you care about.'],
   ['Does this upload my data or change my installation?', 'The report stays in this tab. The suggested command includes --probe and runs available launchers. If you’re unsure about an installation, turn off version checks before copying the command. Doctor will inspect files without running the CLIs. Neither mode requests an agent install, update or sign-in. Paths outside your home directory may still contain identifying details.'],
 ]

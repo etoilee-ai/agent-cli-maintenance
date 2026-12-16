@@ -4,6 +4,8 @@ Three static Astro pages for the Agent CLI Maintenance project. The browser read
 
 Both checkers suggest `doctor <provider> --probe` by default. This runs available launchers to read their versions. Uncheck **Check versions** before copying to inspect files only. The CLI itself still requires an explicit `--probe` to run launchers.
 
+The result card highlights the next action. Use **View full report** for all launchers and guidance. Analysis is offline. For a measured stable npm installation, clicking **Check for updates** requests the official package’s latest version from registry.npmjs.org without sending the report, installed version or paths. Other installation methods use their original installer. The page never changes a local installation.
+
 If you paste a terminal summary, use the suggested JSON command to retry. With multiple measured copies on PATH, confirm your shell selection to compare eligible directories. Review any PATH change yourself, reopen the terminal and recheck against your choice. The checker keeps the previous report and choice in memory until you finish, clear or leave the page.
 
 ## Local preview on macOS
