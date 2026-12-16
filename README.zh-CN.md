@@ -68,6 +68,14 @@ npx @etoilee-ai/agent-cli-maintenance@0.6.7 fix codex
 
 </details>
 
+## 更多工具
+
+[<img src="https://raw.githubusercontent.com/etoilee-ai/agent-cli-maintenance/main/website/public/catch.png" width="22" height="22" align="absmiddle" alt=""> **Catch**](https://github.com/etoilee-ai/catch) · 按项目搜索 Claude Code 和 Codex 的历史对话，找回上次的决定。
+
+[<img src="https://raw.githubusercontent.com/etoilee-ai/agent-cli-maintenance/main/website/public/openhoot.svg" width="22" height="22" align="absmiddle" alt=""> **OpenHoot**](https://github.com/etoilee-ai/openhoot) · 在 macOS 15+ 上离线听写，或向 Codex、Claude Code 口述任务。
+
+[<img src="https://raw.githubusercontent.com/etoilee-ai/agent-cli-maintenance/main/website/public/deer.svg" width="22" height="22" align="absmiddle" alt=""> **HeyDeer**](https://heydeer.ai/?utm_source=agent-cli-maintenance&utm_medium=referral&utm_content=readme) · 自动审查 GitHub PR，在合并前发现潜在问题。开源项目免费。
+
 ## 开发者接入
 
 [TypeScript](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/developers/#typescript) · [Rust](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/developers/#rust) · [Swift](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/developers/#swift) · [JSON 协议](docs/protocol.md) · [示例](docs/examples.md)
