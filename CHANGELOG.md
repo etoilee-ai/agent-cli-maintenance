@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.6
+
 - For both Codex and Claude Code, keep the copy your terminal already uses. Check the detected installer when a manual update is needed.
 - Rechecking PATH keeps an available npm update separate from an attempted update. Unchanged healthy reports stay compact.
 - Use npm `doctor <agent> --interactive` to copy or view the report. Choose **Paste & analyze** in the checker or paste manually. A terminal summary leads to the right JSON command.
