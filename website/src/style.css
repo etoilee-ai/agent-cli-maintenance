@@ -1031,7 +1031,10 @@ footer .row {
 }
 @media (max-width: 540px) {
   nav.row {
-    gap: 2.4vw;
+    gap: 2vw;
+  }
+  .tools-link {
+    gap: 3px;
   }
   .tools-link img {
     width: 16px;

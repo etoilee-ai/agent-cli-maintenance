@@ -7,6 +7,7 @@ import { locales, type Locale } from '../locale'
 interface Props { locale: Locale; agent?: Agent; developerPage?: boolean }
 const {agent, developerPage, locale} = Astro.props
 const {providers, url, developers, t} = site(locale)
+const toolsTitle = t('More tools', '更多工具')
 const pathFor = (lang: Locale) => pageUrl(lang, developerPage ? 'developers' : agent)
 const other = locale === 'en' ? 'zh-CN' : 'en'
 const product = agent && providers[agent]
@@ -62,8 +63,9 @@ const schema = {
       <a href={developers} aria-current={developerPage?'page':undefined}>{t('Developers', '开发者')}</a>
       <a href="#tools" class="tools-link">
         <img src={base+'catch.png'} alt="" width="20" height="20"/>
+        <img src={base+'openhoot.svg'} alt="" width="20" height="20"/>
         <img src={base+'deer.svg'} alt="" width="20" height="20"/>
-        {t('More tools', '更多工具')} <span aria-hidden="true">↓</span>
+        {toolsTitle} <span aria-hidden="true">↓</span>
       </a>
     </nav>
     <div class="row actions">
@@ -75,7 +77,7 @@ const schema = {
     <slot/>
     {!developerPage && <noscript>{t('Enable JavaScript to use the simulator and analyze reports locally. You can still read the commands and guides below.', '启用 JavaScript 即可使用模拟器并在本地分析报告。也可以直接阅读页面上的命令和指南。')}</noscript>}
   </main>
-  <Tools locale={locale}/>
+  <Tools locale={locale} title={toolsTitle}/>
   <footer><a href={repo+'/blob/main/LICENSE'}>{t('Agent Doctor · MIT License', 'Agent Doctor · MIT 许可证')}</a>
     <div class="row">{agents.map(key=><a href={url(key)}>{providers[key].name}</a>)}<a href={repo}>GitHub ↗</a></div>
   </footer>

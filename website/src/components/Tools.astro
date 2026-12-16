@@ -2,7 +2,7 @@
 import { translate, type Locale } from '../locale'
 import { base, review } from '../site'
 
-interface Props { locale: Locale }
+interface Props { locale: Locale; title: string }
 const t = translate(Astro.props.locale)
 const tools = [
   {
@@ -16,6 +16,20 @@ const tools = [
       '在 Claude Code 里聊过的需求，换到 Codex 也能查到原话。',
     ),
     action: t('View on GitHub', '在 GitHub 查看'),
+  },
+  {
+    name: 'OpenHoot',
+    logo: 'openhoot.svg',
+    illustration: 'voice.svg',
+    href: 'https://github.com/etoilee-ai/openhoot',
+    category: t('Voice assistant', '语音助手'),
+    shortcut: t('Right Option', '右 Option'),
+    description: t(
+      'to dictate offline. Double-tap to ask Codex or Claude Code by voice.',
+      '离线听写，双击向 Codex 或 Claude Code 口述任务。',
+    ),
+    action: t('View on GitHub', '在 GitHub 查看'),
+    platform: 'macOS 15+',
   },
   {
     name: 'HeyDeer',
@@ -32,21 +46,22 @@ const tools = [
 ]
 ---
 <section id="tools" aria-labelledby="tools-title">
-  <h2 id="tools-title">{t('More developer tools', '更多开发工具')}</h2>
+  <h2 id="tools-title">{Astro.props.title}</h2>
   <div class="tool-grid">
     {tools.map(tool => (
-      <a class="tool-card" href={tool.href} target="_blank" rel="noopener noreferrer">
+      <a class="tool-card" data-tool={tool.name} href={tool.href} target="_blank" rel="noopener noreferrer">
         <div class="tool-brand">
-          <img src={base + tool.logo} alt="" width="36" height="36"/>
+          <img src={base + tool.logo} alt="" width="32" height="32"/>
           <h3>{tool.name}</h3>
           <span>{tool.category}</span>
         </div>
-        <p>{tool.description}</p>
+        <p>{tool.shortcut && <>{t('Tap', '按')} <kbd>{tool.shortcut}</kbd> </>}{tool.description}</p>
         <span class="tool-action">
           {tool.action}
           <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M3 13 13 3M4 3h9v9"/>
           </svg>
+          {tool.platform && <span class="platform">{tool.platform}</span>}
         </span>
         <img class="illustration" src={base + tool.illustration} width="168" height="136" alt="" loading="lazy"/>
       </a>
@@ -64,9 +79,9 @@ const tools = [
   }
   .tool-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     grid-auto-rows: 1fr;
-    gap: 22px;
+    gap: 16px;
   }
   .tool-card {
     --accent: #5b40ab;
@@ -77,13 +92,19 @@ const tools = [
     align-items: flex-start;
     position: relative;
     isolation: isolate;
-    gap: 12px;
-    padding: clamp(18px, 2.1vw, 26px);
+    gap: 14px;
+    padding: 20px 18px;
     border: 1px solid var(--line);
-    border-radius: 20px;
+    border-radius: 18px;
     background: #f7f6ff;
   }
-  .tool-card:last-child {
+  [data-tool="OpenHoot"] {
+    --accent: #086b58;
+    --line: #bbdfd5;
+    --tile: #dbf5ed;
+    background: #f0fcf8;
+  }
+  [data-tool="HeyDeer"] {
     --accent: #875500;
     --line: #f0deb0;
     --tile: #fff1d2;
@@ -107,14 +128,15 @@ const tools = [
   .tool-brand {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 9px;
+    flex-wrap: wrap;
   }
   .tool-brand img {
     border-radius: 28%;
     box-shadow: 0 0 0 1px #0001;
   }
   h3 {
-    font-size: 24px;
+    font-size: 22px;
     line-height: 1;
     letter-spacing: -0.04em;
   }
@@ -122,36 +144,65 @@ const tools = [
     font-size: 12px;
     font-weight: 600;
     color: var(--accent);
-    padding: 3px 8px;
+    padding: 2px 7px;
     border: 1px solid var(--line);
     border-radius: 6px;
     background: #ffffff83;
   }
   p {
-    max-width: 67%;
+    max-width: min(74%, 32em);
     color: #504e49;
-    font-size: clamp(14px, 1.35vw, 16px);
+    font-size: 14px;
     line-height: 1.6;
     text-wrap: balance;
   }
+  kbd {
+    white-space: nowrap;
+    padding: 0 5px;
+    font: 600 12px/16px Arial, sans-serif;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--paper);
+    box-shadow: 0 1px 0 var(--line);
+  }
   .tool-action {
     display: flex;
+    width: 100%;
+    font-size: 13px;
     align-items: center;
     gap: 6px;
     color: var(--accent);
     font-weight: 650;
     margin-top: auto;
   }
+  .platform {
+    margin-left: auto;
+    color: #46655e;
+    font-size: 12px;
+    font-weight: 400;
+  }
   .illustration {
     position: absolute;
     top: 50%;
-    right: 3%;
-    width: 32%;
+    right: 1%;
+    width: 26%;
     height: auto;
     transform: translateY(-50%);
     z-index: -1;
   }
-  @media (max-width: 1000px) {
+  @media (max-width: 1079px) {
+    h2 {
+      margin-bottom: 16px;
+    }
+    .tool-grid {
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+    .tool-card {
+      border-radius: 16px;
+      gap: 9px;
+      padding: 16px 18px;
+    }
     .tool-brand {
       gap: 8px;
     }
@@ -166,25 +217,26 @@ const tools = [
       font-size: 11px;
       padding: 2px 6px;
     }
-    .tool-card {
-      border-radius: 16px;
-      gap: 10px;
-    }
-    p {
-      max-width: 73%;
-    }
     .illustration {
-      right: 1%;
-      width: min(26%, 124px);
-      top: 55%;
+      width: min(25%, 110px);
+      /* Keep the microphone above the platform label on short cards. */
+      top: calc(50% - 4px);
+      max-height: calc(100% - 68px);
+      object-fit: contain;
     }
   }
-  @media (max-width: 765px) {
-    .tool-grid {
-      grid-template-columns: 1fr;
-      gap: 14px;
+  @media (min-width: 480px) and (max-width: 1079px) {
+    .illustration {
+      top: calc(50% - 12px);
+      max-height: calc(100% - 54px);
     }
-    .tool-action {
+  }
+  @media (max-width: 359px) {
+    .tool-card {
+      padding: 14px;
+      gap: 8px;
+    }
+    p {
       font-size: 13px;
     }
   }

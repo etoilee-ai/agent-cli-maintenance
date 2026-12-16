@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 168 136">
+  <defs>
+    <path id="spark" d="M6 0h3v6h6v3H9v6H6V9H0V6h6z"/>
+    <path id="mic" d="M73 14h22v5h7v7h5v42h-5v7h-7v5H73v-5h-7v-7h-5V26h5v-7h7z"/>
+  </defs>
+  <use href="#spark" x="122" y="15" fill="#2bb892"/>
+  <use href="#spark" x="26" y="89" fill="#f8af37"/>
+  <path stroke="#7ae0be" d="M45 51v21h5v10h8v9h11v4h30v-4h11v-9h8V72h5V51M84 95v19M62 117h44" stroke-width="8" transform="translate(0 5)" fill="none"/>
+  <path stroke="#263b39" d="M45 51v21h5v10h8v9h11v4h30v-4h11v-9h8V72h5V51M84 95v19M62 117h44" stroke-width="6" fill="none"/>
+  <use href="#mic" fill="#6bcfb7" transform="translate(0 4)"/>
+  <use href="#mic" fill="white" stroke="#253534" stroke-width="4"/>
+  <path stroke="#26ab8a" stroke-width="5" d="M71 45v7m8-17v25m9-30v34m8-24v15"/>
+  <path stroke="#45c7a6" stroke-width="5" d="M15 53v10m9-20v30m9-24v18m102-18v18m9-24v30m9-20v10"/>
+</svg>
