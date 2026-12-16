@@ -423,7 +423,7 @@ test('first install preview refreshes discovery and waits for explicit probe con
   ]) {
     let scans = 0,
       plans = 0;
-    const answers = appears ? ['y', ''] : ['i', consent];
+    const answers = appears ? ['y', ''] : ['i', consent, 'unexpected'];
     await guide('codex', {
       print: () => {},
       ask: async question => {
@@ -440,6 +440,7 @@ test('first install preview refreshes discovery and waits for explicit probe con
     });
     assert.equal(scans, 2);
     assert.equal(plans, !appears && consent === 'y' ? 1 : 0);
+    if (!appears) assert.deepEqual(answers, ['unexpected']);
   }
 });
 
