@@ -27,12 +27,14 @@ async function exercise(agent) {
     if (!button) throw Error('Missing button ' + s + ' in ' + text());
     button.click();
   };
+  const chinese = document.documentElement.lang === 'zh-CN';
   const check = (value) => {
-    if (query('#input-error').dataset.summary) press('Paste a new report');
-    if (query('#json').hidden) press('Paste manually');
+    if (query('#input-error').dataset.summary)
+      press(chinese ? '粘贴新报告' : 'Paste a new report');
+    if (query('#json').hidden) press(chinese ? '手动粘贴' : 'Paste manually');
     query('#json').value = value;
     query('#json').dispatchEvent(new Event('input'));
-    press('Analyze results');
+    press(chinese ? '分析结果' : 'Analyze results');
   };
   const npm = {
     path: '~/bin/' + cmd,
@@ -77,10 +79,42 @@ async function exercise(agent) {
     },
   });
   const paste = async () => {
-    press('Paste & analyze');
+    press(chinese ? '粘贴并分析' : 'Paste & analyze');
     await new Promise((resolve) => setTimeout(resolve, 0));
   };
   if (reads) throw Error('Unrequested clipboard read');
+  if (chinese) {
+    query('#example').click();
+    expect('选中了较旧版本');
+    press('查看完整报告');
+    expect('已检查版本');
+    press('检查本机安装');
+    await paste();
+    expect('无法读取剪贴板');
+    check('Agent Doctor / ' + otherName + ' · 1 launcher\nFiles only.');
+    expect('复制 ' + otherName + ' 的 JSON 命令');
+    if (!query('#input-error code').textContent.endsWith('doctor ' + other))
+      throw Error('Invalid retry command');
+    query('#probe').click();
+    check('invalid');
+    expect('JSON 格式无效');
+    report([npm]);
+    expect('已就绪');
+    press('检查更新');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect('有可用更新');
+    expect('1.2.0');
+    press('预览更新');
+    expect('哪条路径排在第一位');
+    select(0);
+    expect('fix ' + agent + ' --npm-target 1.2.0');
+    press('已更新，验证版本');
+    report([{ ...npm, version: '1.1.0' }]);
+    expect('更新未完成');
+    expect('目标版本');
+    if (requests !== 1) throw Error('Unexpected registry requests');
+    return;
+  }
   await paste();
   expect('Clipboard unavailable');
   check('Agent Doctor / ' + otherName + ' · 1 launcher\nFiles only.');
@@ -214,16 +248,17 @@ async function exercise(agent) {
   if (query('#json').value) throw Error('Oversized report retained');
 }
 
-for (const agent of ['codex', 'claude-code']) {
+for (const path of ['codex', 'claude-code', 'zh-cn/codex', 'zh-cn/claude-code']) {
+  const agent = path.split('/').at(-1);
   test(
-    agent + ' browser rechecks, PATH and summary recovery',
+    path + ' browser checks and update verification',
     { skip: !process.env.DOCTOR_CHROME },
     (t) => {
       const dir = mkdtempSync(join(tmpdir(), 'doctor-browser-'));
       t.after(() => rmSync(dir, { recursive: true, force: true }));
       const file = join(dir, 'index.html');
       const asset = (name) => readFileSync('dist/_astro/' + name, 'utf8');
-      const html = readFileSync('dist/' + agent + '/index.html', 'utf8')
+      const html = readFileSync('dist/' + path + '/index.html', 'utf8')
         .replace(
           /<link rel="stylesheet" href="[^"]*\/_astro\/([^"/]+)">/g,
           (_, name) => '<style>' + asset(name) + '</style>',

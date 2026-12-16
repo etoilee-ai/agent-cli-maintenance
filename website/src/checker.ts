@@ -15,7 +15,8 @@ import { add, instructions } from './presentation';
 import { guide } from './guide';
 import { overview } from './overview';
 import { resultFor } from './results';
-import { agents, providers, url, type Agent } from './site';
+import { agents, base, pageUrl, site, type Agent } from './site';
+import { pageLocale, t } from './locale';
 import {
   aliasPage,
   diagnosis,
@@ -33,6 +34,7 @@ import {
   sharedEvidence,
 } from './report';
 
+const { providers, url } = site(pageLocale);
 const checker = document.querySelector<HTMLElement>('.checker')!;
 let agent = checker.dataset.agent as Agent;
 let product = providers[agent];
@@ -147,17 +149,25 @@ function versionLabel(
 ) {
   const box = add(parent, 'span', '', 'version-info');
   if (!first) {
-    add(box, 'span', 'See versions');
+    add(box, 'span', t('See versions', '查看版本'));
     return;
   }
   add(
     box,
     'code',
-    first.version ? 'v' + first.version : 'Unknown',
+    first.version ? 'v' + first.version : t('Unknown', '未知'),
     first.source === 'Probed' ? 'good' : '',
   );
   if (first.source !== 'Probed')
-    add(box, 'small', first.version ? first.source : probed ? 'Unavailable' : 'Probe to check');
+    add(
+      box,
+      'small',
+      first.version
+        ? first.source
+        : probed
+          ? t('Unavailable', '无法获取')
+          : t('Probe to check', '请运行版本检查'),
+    );
 }
 
 function launcherDetails(
@@ -170,18 +180,26 @@ function launcherDetails(
   const item = add(parent, 'div', '', 'entry');
   const label = add(item, 'div', '', 'entry-label');
   if (row.desktop || grouped) add(label, 'strong', entryName(row));
-  if (grouped && row.selected) add(label, 'span', 'Selected', 'active');
+  if (grouped && row.selected) add(label, 'span', t('Selected', '已选中'), 'active');
   if (row.on_path)
-    add(label, 'span', row.aliases?.length ? 'On PATH directly or via alias' : 'On PATH');
+    add(
+      label,
+      'span',
+      row.aliases?.length
+        ? t('On PATH directly or via alias', '直接或通过别名出现在 PATH 中')
+        : t('On PATH', '在 PATH 中'),
+    );
   else if (row.on_path === false && !row.desktop && !row.owner)
     add(
       label,
       'span',
-      insidePackage(row) ? 'Package executable' : 'Not on PATH',
+      insidePackage(row)
+        ? t('Package executable', '包内可执行文件')
+        : t('Not on PATH', '不在 PATH 中'),
       insidePackage(row) ? '' : 'bad',
     );
   if (separateVersions) versionLabel(label, evidence(row), data.probed);
-  add(item, 'code', row.path || 'No path available', 'entry-path');
+  add(item, 'code', row.path || t('No path available', '没有可用路径'), 'entry-path');
   if (row.aliases?.length) {
     const aliases = row.aliases;
     const list = add(item, 'div', '');
@@ -190,10 +208,12 @@ function launcherDetails(
     let offset = 0;
     function nextPage() {
       const { items, remaining } = aliasPage(aliases, offset);
-      for (const alias of items) add(list, 'code', 'Alias · ' + alias, 'entry-path');
+      for (const alias of items)
+        add(list, 'code', t('Alias · ', '别名 · ') + alias, 'entry-path');
       offset += items.length;
       more.hidden = remaining === 0;
-      more.textContent = 'Show more aliases (' + remaining + ' remaining)';
+      more.textContent =
+        t('Show more aliases (', '查看更多别名（还剩 ') + remaining + t(' remaining)', ' 个）');
     }
     more.onclick = nextPage;
     nextPage();
@@ -213,18 +233,31 @@ function showChange(change: Change) {
   add(panel, 'h3', change.headline);
   const columns = add(panel, 'div', '', 'compare');
   for (const [label, row] of [
-    ['Previous check', change.old],
-    ['This check', change.current],
+    [t('Previous check', '上次检查'), change.old],
+    [t('This check', '本次检查'), change.current],
   ] as const) {
     const cell = add(columns, 'div', '');
     add(cell, 'small', label);
     if (change.pathChange && row)
-      add(cell, 'strong', row.on_path ? 'On PATH' : 'Not on PATH', row.on_path ? 'good' : 'bad');
-    add(cell, 'strong', row?.version ?? (row ? 'Not measured' : 'No default'));
+      add(
+        cell,
+        'strong',
+        row.on_path ? t('On PATH', '在 PATH 中') : t('Not on PATH', '不在 PATH 中'),
+        row.on_path ? 'good' : 'bad',
+      );
+    add(
+      cell,
+      'strong',
+      row?.version ?? (row ? t('Not measured', '未实测') : t('No default', '无默认项')),
+    );
     if (row) add(cell, 'code', row.path);
   }
   add(panel, 'p', change.detail);
   if (change.note) add(panel, 'p', change.note);
+}
+
+function launcherCount(count: number) {
+  return t(`${count} ${count === 1 ? 'launcher' : 'launchers'}`, `${count} 个启动器`);
 }
 
 function launcherList(parent: HTMLElement, data: DoctorReport) {
@@ -237,21 +270,25 @@ function launcherList(parent: HTMLElement, data: DoctorReport) {
     const toggle = add(details, 'summary', '');
     const info = add(toggle, 'span', '', 'entry-name');
     add(info, 'strong', name);
-    if (selected) add(info, 'span', 'Selected by Doctor', 'active');
-    if (attention) add(info, 'span', 'Needs review', 'bad');
+    if (selected) add(info, 'span', t('Selected by Doctor', 'Doctor 已选中'), 'active');
+    if (attention) add(info, 'span', t('Needs review', '需要检查'), 'bad');
     if (first.owner) {
       const types = [...new Set(rows.filter((r) => r.desktop).map(entryName))];
-      add(
-        info,
-        'small',
-        [rows.length + (rows.length === 1 ? ' launcher' : ' launchers'), ...types].join(' · '),
-      );
+      add(info, 'small', [launcherCount(rows.length), ...types].join(' · '));
     } else if (!selected && first.method) {
       add(info, 'code', first.path, 'preview-path');
     }
     const shared = sharedEvidence(rows);
     versionLabel(toggle, shared, data.probed);
-    if (first.owner) add(details, 'p', 'Managed by ' + first.owner + '. Update through the app.');
+    if (first.owner)
+      add(
+        details,
+        'p',
+        t(
+          `Managed by ${first.owner}. Update through the app.`,
+          `由 ${first.owner} 管理。请通过该应用更新。`,
+        ),
+      );
     for (const row of rows) launcherDetails(details, row, data, rows.length > 1, !shared);
   });
 }
@@ -259,7 +296,7 @@ function launcherList(parent: HTMLElement, data: DoctorReport) {
 function options(more: Step[], sample: boolean) {
   if (more.length) {
     const extras = add(report, 'details', '', 'more-actions');
-    add(extras, 'summary', 'More options (' + more.length + ')');
+    add(extras, 'summary', t('More options (', '更多选项 (') + more.length + ')');
     for (const step of more) {
       const item = add(extras, 'details', '');
       add(item, 'summary', step.title);
@@ -302,11 +339,15 @@ function show(data: DoctorReport, sample: boolean) {
     setError('');
   }
   reset.dataset.sample = String(sample);
-  reset.textContent = sample ? 'Check my setup →' : 'Clear & start over';
+  reset.textContent = sample
+    ? t('Check my setup →', '检查本机安装 →')
+    : t('Clear & start over', '清空并重新开始');
   reset.classList.toggle('primary', sample);
   recheck.hidden = sample;
   const revisit = state?.kind === 'verify' && !!pathChoices(data);
-  recheck.textContent = revisit ? 'Back to choices' : 'Recheck setup →';
+  recheck.textContent = revisit
+    ? t('Back to choices', '返回选择')
+    : t('Recheck setup →', '重新检查 →');
   recheck.dataset.choices = String(revisit);
   recheck.dataset.filesOnly = String(!data.probed);
   recheck.classList.remove('primary');
@@ -316,7 +357,7 @@ function show(data: DoctorReport, sample: boolean) {
     report.className = 'report';
     footer.hidden = false;
     if (back) {
-      const action = add(report, 'button', '← Back to result', 'back');
+      const action = add(report, 'button', t('← Back to result', '← 返回结果'), 'back');
       action.type = 'button';
       action.onclick = () => {
         footer.hidden = true;
@@ -331,15 +372,18 @@ function show(data: DoctorReport, sample: boolean) {
       report,
       'div',
       [
-        sample ? 'Example' : 'Your report',
+        sample ? t('Example', '示例') : t('Your report', '你的报告'),
         platform,
         arch,
-        count + (count === 1 ? ' launcher' : ' launchers'),
+        launcherCount(count),
         ...(data.probed && count
           ? [
               measured === count
-                ? 'Versions checked'
-                : measured + ' of ' + count + ' versions checked',
+                ? t('Versions checked', '已检查版本')
+                : t(
+                    `${measured} of ${count} versions checked`,
+                    `已检查 ${measured}/${count} 个版本`,
+                  ),
             ]
           : []),
       ].join(' · '),
@@ -348,10 +392,10 @@ function show(data: DoctorReport, sample: boolean) {
 
     if (back) {
       if (change) showChange(change);
-      const info = add(report, 'h2', 'Report details');
+      const info = add(report, 'h2', t('Report details', '报告详情'));
       launcherList(report, data);
       const minimum = goalForReport();
-      if (minimum) add(report, 'p', 'npm target · ' + minimum);
+      if (minimum) add(report, 'p', t('npm target · ', 'npm 目标版本 · ') + minimum);
       options(
         plan.steps.map((step) => updateStep(step, minimum)),
         sample,
@@ -381,18 +425,26 @@ function show(data: DoctorReport, sample: boolean) {
 
   details();
   if (result === 'unmeasured') {
-    const h = add(report, 'h2', 'Check the version to verify');
+    const h = add(report, 'h2', t('Check the version to verify', '检查版本以验证更改'));
     if (change) showChange(change);
     add(
       report,
       'p',
-      'Only check versions if you trust every launcher. This runs each available CLI.',
+      t(
+        'Only check versions if you trust every launcher. This runs each available CLI.',
+        '仅在信任每个启动器时检查版本。此操作会运行每个可用的 CLI。',
+      ),
     );
-    const action = add(report, 'button', 'Get version check command →', 'pill primary');
+    const action = add(
+      report,
+      'button',
+      t('Get version check command →', '获取版本检查命令 →'),
+      'pill primary',
+    );
     action.type = 'button';
     action.onclick = () => startRecheck(true);
     launcherList(report, data);
-    recheck.textContent = 'Recheck files only';
+    recheck.textContent = t('Recheck files only', '仅复查文件');
     h.tabIndex = -1;
     h.focus({ preventScroll: true });
     report.scrollIntoView({ block: 'start' });
@@ -405,12 +457,13 @@ function show(data: DoctorReport, sample: boolean) {
   const panel = document.createElement('section');
   panel.className = 'next';
   if (change) showChange(change);
-  if (result === 'preview' && goalForReport()) add(report, 'p', 'npm target · ' + goalForReport());
+  if (result === 'preview' && goalForReport())
+    add(report, 'p', t('npm target · ', 'npm 目标版本 · ') + goalForReport());
   if (pending && (result === 'missed' || result === 'mismatch')) {
     add(
       report,
       'code',
-      'Target · ' +
+      t('Target · ', '目标 · ') +
         pending.goal.target.path +
         (pending.goal.minimum ? ' ≥ ' + pending.goal.minimum : ''),
       'entry-path',
@@ -419,8 +472,14 @@ function show(data: DoctorReport, sample: boolean) {
       report,
       'p',
       result === 'missed'
-        ? 'The requested change wasn’t confirmed. Review the current path and measured version.'
-        : 'Different agent or platform. This report can’t verify the previous choice.',
+        ? t(
+            'The requested change wasn’t confirmed. Review the current path and measured version.',
+            '未能确认预期的更改。请核对当前路径和实测版本。',
+          )
+        : t(
+            'Different agent or platform. This report can’t verify the previous choice.',
+            'CLI 或平台不同。这份报告无法验证上次的选择。',
+          ),
       'bad',
     );
   }
@@ -431,16 +490,19 @@ function show(data: DoctorReport, sample: boolean) {
     (!change?.unchanged || plan.tone !== 'neutral')
   )
     add(report, 'strong', plan.status, 'health ' + plan.tone);
-  heading.textContent = offPath ? product.name + ' is installed but off PATH' : title;
+  heading.textContent = offPath
+    ? product.name + t(' is installed but off PATH', ' 已安装，但不在 PATH 中')
+    : title;
   report.append(heading);
   const callout = add(report, 'div', '', warning ? 'callout warning' : 'callout');
   if (offPath) {
     add(
       callout,
       'p',
-      'Doctor found this installation, but your shell may not find it when you type ' +
-        product.command +
-        '.',
+      t(
+        `Doctor found this installation, but your shell may not find it when you type ${product.command}.`,
+        `Doctor 找到了这份安装，但在终端输入 ${product.command} 时，Shell 可能找不到它。`,
+      ),
     );
     add(callout, 'code', selected!.path, 'entry-path');
   } else {
@@ -449,11 +511,14 @@ function show(data: DoctorReport, sample: boolean) {
   }
   const choices = pathChoices(data);
   if ((result === 'missed' || result === 'mismatch') && plan.tone === 'good') {
-    add(panel, 'h3', 'Review the selected launcher');
+    add(panel, 'h3', t('Review the selected launcher', '核对选中的启动器'));
     add(
       panel,
       'p',
-      'Compare the path and version to the copy you intended to use. Check aliases and any explicit path overrides.',
+      t(
+        'Compare the path and version to the copy you intended to use. Check aliases and any explicit path overrides.',
+        '将路径和版本与希望使用的安装对比。请检查别名和显式指定的路径。',
+      ),
     );
   } else if (!choices || sample) {
     add(panel, 'h3', firstStep.title);
@@ -461,7 +526,14 @@ function show(data: DoctorReport, sample: boolean) {
   }
   report.append(panel);
   if (sample)
-    add(panel, 'small', 'Example only. Check your setup for commands tailored to your report.');
+    add(
+      panel,
+      'small',
+      t(
+        'Example only. Check your setup for commands tailored to your report.',
+        '这只是示例。检查本机安装后可获取适用于你的命令。',
+      ),
+    );
   if (choices) {
     let selection: Goal | undefined;
     guide(
@@ -500,7 +572,12 @@ function show(data: DoctorReport, sample: boolean) {
     data.launchers.some((row) => !row.problem && (!row.desktop || row.owner)) &&
     !data.launchers.some((row) => row.desktop && !row.owner);
   if (firstStep.probe && canProbe && !sample) {
-    const action = add(panel, 'button', 'Get version check command →', 'pill primary');
+    const action = add(
+      panel,
+      'button',
+      t('Get version check command →', '获取版本检查命令 →'),
+      'pill primary',
+    );
     action.type = 'button';
     action.onclick = () => startRecheck(true);
   }
@@ -517,10 +594,20 @@ function selectAgent(next: Agent) {
   agent = next;
   checker.dataset.agent = agent;
   product = providers[agent];
-  document.title = product.name + ' Installation Checker | Agent Doctor';
+  document.title =
+    product.name + t(' Installation Checker | Agent Doctor', ' 安装检查 | Agent Doctor');
   const canonical = document.querySelector<HTMLLinkElement>('link[rel=canonical]')!;
   canonical.href = new URL(url(agent), canonical.href).href;
-  const image = new URL('../' + agent + '.png', canonical.href).href;
+  const image = new URL(base + agent + '.png', canonical.href).href;
+  const alternateLinks = document.querySelectorAll<HTMLLinkElement>('link[rel=alternate]');
+  for (const link of alternateLinks) {
+    const path = pageUrl(link.hreflang === 'zh-CN' ? 'zh-CN' : 'en', agent);
+    link.href = new URL(path, canonical.href).href;
+  }
+  document.querySelector<HTMLAnchorElement>('.language')!.href = pageUrl(
+    pageLocale === 'en' ? 'zh-CN' : 'en',
+    agent,
+  );
   const metadata: Record<string, string> = {
     'og:title': document.title,
     'og:url': canonical.href,
@@ -547,7 +634,8 @@ function selectAgent(next: Agent) {
   });
   document.querySelector('#agent-name')!.textContent = product.name;
   document.querySelector('#intro')!.textContent = product.intro;
-  document.querySelector('#faq-name')!.textContent = product.name + ' troubleshooting';
+  document.querySelector('#faq-name')!.textContent =
+    product.name + t(' troubleshooting', ' 故障排查');
   document.querySelectorAll<HTMLDetailsElement>('.faq details').forEach((item, i) => {
     item.open = false;
     if (i >= product.faq.length) return;
@@ -570,23 +658,25 @@ function setError(message: string) {
 function summaryHelp(target: Agent) {
   input.hidden = analyzeButton.hidden = paste.hidden = true;
   manualPaste.hidden = false;
-  manualPaste.textContent = 'Paste a new report';
+  manualPaste.textContent = t('Paste a new report', '粘贴新报告');
   error.replaceChildren();
   error.dataset.summary = target;
   const name = providers[target].provider;
-  const title = name + ' needs a JSON report';
+  const title = name + t(' needs a JSON report', ' 需要 JSON 报告');
   add(error, 'strong', title);
   instructions(
     error,
     {
       title,
       text: probe.checked
-        ? 'Runs ' + name + ' launchers. Use only if trusted.'
-        : 'Files only. Paste the JSON output here.',
+        ? t('Runs ', '将运行 ') +
+          name +
+          t(' launchers. Use only if trusted.', ' 启动器。请确认可信后再使用。')
+        : t('Files only. Paste the JSON output here.', '只检查文件。将输出的 JSON 粘贴到这里。'),
       command: command.dataset.prefix! + target + (probe.checked ? ' --probe' : ''),
     },
     false,
-    'Copy ' + name + ' JSON command',
+    t('Copy ', '复制 ') + name + t(' JSON command', ' 的 JSON 命令'),
   );
 }
 
@@ -595,7 +685,10 @@ function analyze(target: Agent) {
     const data = parseReport(input.value, providers[target].provider);
     if (target === agent && !previous.hidden && probe.checked && !data.probed) {
       setError(
-        'This report has no version checks. Run the command above with --probe and paste the new JSON, or uncheck Check versions to use this report.',
+        t(
+          'This report has no version checks. Run the command above with --probe and paste the new JSON, or uncheck Check versions to use this report.',
+          '这份报告未检查版本。请使用上方带有 --probe 的命令重新运行并粘贴新的 JSON，或取消勾选“检查版本”以使用当前报告。',
+        ),
       );
       input.focus();
       return;
@@ -603,7 +696,9 @@ function analyze(target: Agent) {
     if (target !== agent) selectAgent(target);
     show(data, false);
   } catch (err) {
-    setError(err instanceof Error ? err.message : 'Check the report format.');
+    setError(
+      err instanceof Error ? err.message : t('Check the report format.', '请检查报告格式。'),
+    );
     if (err instanceof TerminalSummary) {
       if (err.filesOnly) setProbe(false);
       summaryHelp(agents.find((key) => providers[key].provider === err.provider) ?? agent);
@@ -612,9 +707,11 @@ function analyze(target: Agent) {
     } else if (err instanceof ReportMismatch) {
       const next = agents.find((key) => providers[key].provider === err.provider);
       if (next) {
-        error.textContent = 'This is a ' + providers[next].name + ' report.';
+        error.textContent =
+          t('This is a ', '这是一份 ') + providers[next].name + t(' report.', ' 报告。');
         suggestedAgent = next;
-        analyzeButton.textContent = 'Analyze with ' + providers[next].name + ' →';
+        analyzeButton.textContent =
+          t('Analyze with ', '切换并分析 ') + providers[next].name + ' →';
       }
     }
     if (suggestedAgent) analyzeButton.focus();
@@ -627,7 +724,7 @@ function pasteMode(manual: boolean) {
   paste.disabled = false;
   input.hidden = analyzeButton.hidden = !manual;
   manualPaste.hidden = paste.hidden = manual;
-  manualPaste.textContent = 'Paste manually';
+  manualPaste.textContent = t('Paste manually', '手动粘贴');
 }
 
 manualPaste.onclick = () => {
@@ -646,7 +743,9 @@ paste.onclick = async () => {
   } catch {
     if (id !== readId) return;
     pasteMode(true);
-    setError('Clipboard unavailable. Paste the JSON manually.');
+    setError(
+      t('Clipboard unavailable. Paste the JSON manually.', '无法读取剪贴板，请手动粘贴 JSON。'),
+    );
     input.focus();
     return;
   }
@@ -706,7 +805,7 @@ function startRecheck(withVersions: boolean) {
   report.replaceChildren();
   archive.replaceChildren();
   const card = add(archive, 'div', '', 'report');
-  add(card, 'div', 'Previous report · ' + product.name, 'eyebrow');
+  add(card, 'div', t('Previous report · ', '上次报告 · ') + product.name, 'eyebrow');
   launcherList(card, lastReport);
   previous.hidden = clear.hidden = false;
   previous.open = false;
@@ -751,22 +850,27 @@ function setProbe(enabled: boolean) {
   rerun.hidden = previous.hidden;
   rerun.textContent =
     pending && !enabled
-      ? 'Files only. To verify the change, turn on Check versions if you trust every launcher.'
+      ? t(
+          'Files only. To verify the change, turn on Check versions if you trust every launcher.',
+          '只检查文件。要验证更改，请在确认所有启动器可信后勾选“检查版本”。',
+        )
       : pending?.goal.previewOnly
-        ? 'Check the selected path again before updating.'
+        ? t('Check the selected path again before updating.', '更新前请再次核对选中的路径。')
         : pending?.goal.minimum
-          ? 'Recheck ' +
-            pending.goal.target.path +
-            ' against ' +
-            pending.goal.minimum +
-            '. Paste the new JSON below.'
-          : 'Run the command again and paste the new JSON to compare with your previous report.';
+          ? t(
+              `Recheck ${pending.goal.target.path} against ${pending.goal.minimum}. Paste the new JSON below.`,
+              `重新检查 ${pending.goal.target.path} 是否已达到目标版本 ${pending.goal.minimum}。请在下方粘贴新的 JSON。`,
+            )
+          : t(
+              'Run the command again and paste the new JSON to compare with your previous report.',
+              '再次运行命令，粘贴新的 JSON，与上次报告对比。',
+            );
   command.textContent =
     command.dataset.prefix! +
     agent +
     (enabled ? ' --probe' : '') +
     (command.dataset.interactive === 'true' ? ' --interactive' : '');
-  copy.textContent = 'Copy';
+  copy.textContent = t('Copy', '复制');
 }
 probe.onchange = () => {
   setProbe(probe.checked);
@@ -778,21 +882,27 @@ window.addEventListener('pageshow', () => setProbe(probe.checked));
 copy.onclick = async () => {
   try {
     await navigator.clipboard.writeText(command.textContent!);
-    copy.textContent = 'Copied ✓';
+    copy.textContent = t('Copied ✓', '已复制 ✓');
   } catch {
     window.getSelection()?.selectAllChildren(command);
     copy.textContent = '⌘C / Ctrl+C';
   }
-  setTimeout(() => (copy.textContent = 'Copy'), 2300);
+  setTimeout(() => (copy.textContent = t('Copy', '复制')), 2300);
 };
 copyLink.onclick = async () => {
   const link = new URL(url(agent), location.origin).href;
   try {
     await navigator.clipboard.writeText(link);
-    copyLink.textContent = 'Link copied ✓';
-    setTimeout(() => (copyLink.textContent = 'Copy page link'), 2300);
+    copyLink.textContent = t('Link copied ✓', '链接已复制 ✓');
+    setTimeout(() => (copyLink.textContent = t('Copy page link', '复制页面链接')), 2300);
   } catch {
-    window.prompt('Copy this link to open the checker on your computer', link);
+    window.prompt(
+      t(
+        'Copy this link to open the checker on your computer',
+        '复制此链接，在电脑上打开检查工具',
+      ),
+      link,
+    );
   }
 };
 window.addEventListener('pagehide', resetChecker);

@@ -1,3 +1,4 @@
+import { t } from './locale.ts';
 import type { DoctorLauncher, DoctorReport } from '../../npm/protocol';
 import {
   stableVersion,
@@ -54,7 +55,13 @@ function row(
   const copy = add(item, 'div', '');
   const title = add(copy, 'div', '', 'result-name');
   add(title, 'strong', name);
-  if (badge) add(title, 'span', badge, 'result-tag ' + badge.toLowerCase());
+  if (badge)
+    add(
+      title,
+      'span',
+      t(badge, { Selected: '已选中', Newer: '较新版本', Verified: '已验证' }[badge]),
+      'result-tag ' + badge.toLowerCase(),
+    );
   add(copy, source === 'app' ? 'small' : 'code', path);
   if (version) add(item, 'code', 'v' + version, 'result-version');
 }
@@ -97,19 +104,19 @@ export function overview(
   ) {
     root.replaceChildren();
     root.className = 'report compact' + (mark ? '' : ' followup');
-    if (sample) add(root, 'small', 'Example', 'demo-flag');
+    if (sample) add(root, 'small', t('Example', '示例'), 'demo-flag');
     if (mark) {
       if (state.kind !== 'verify')
         button(
           actions.unchanged && (state.kind === 'ready' || state.kind === 'coexist')
-            ? 'View changes'
-            : 'View full report',
+            ? t('View changes', '查看变化')
+            : t('View full report', '查看完整报告'),
           more,
           'quiet report-link',
         );
       icon(add(root, 'div', '', 'result-mark ' + mark), mark);
-    } else if (verifying) button('View changes', more, 'back');
-    else button('← Back', () => back(), 'back');
+    } else if (verifying) button(t('View changes', '查看变化'), more, 'back');
+    else button(t('← Back', '← 返回'), () => back(), 'back');
     const h = add(root, 'h2', title);
     h.tabIndex = -1;
     h.focus({ preventScroll: true });
@@ -135,53 +142,64 @@ export function overview(
     instructions(root, s, sample);
   }
   function finish() {
-    primary(sample ? 'Check my setup' : 'Start new check', actions.finish, false);
+    primary(
+      sample ? t('Check my setup', '检查本机安装') : t('Start new check', '开始新检查'),
+      actions.finish,
+      false,
+    );
   }
   function recheck(goal?: Goal) {
     if (sample) finish();
-    else primary('Recheck setup', () => actions.recheck(goal));
+    else primary(t('Recheck setup', '重新检查'), () => actions.recheck(goal));
   }
   function home() {
     back = home;
     if (state.kind === 'incomplete' || state.kind === 'available') {
       const { selected, minimum, previous } = state;
       const available = state.kind === 'available';
-      heading(available ? 'Ready to update' : 'Update incomplete', available ? 'update' : 'path');
+      heading(
+        available ? t('Ready to update', '可以更新') : t('Update incomplete', '更新未完成'),
+        available ? 'update' : 'path',
+      );
       const change = compareStable(previous, selected.version!);
       if (available) add(root, 'code', selected.path, 'entry-path');
       else
         note(
           change === 1
-            ? name + ' upgraded from ' + previous + '.'
+            ? t(`${name} upgraded from ${previous}.`, `${name} 已从 ${previous} 升级。`)
             : change === 0
-              ? 'Version unchanged.'
-              : 'Previous version · ' + previous,
+              ? t('Version unchanged.', '版本未变。')
+              : t('Previous version · ', '上次版本 · ') + previous,
         );
       const diff = add(listing(), 'div', '', 'version-diff goal-diff');
-      for (const [label, version] of [
-        ['Current', selected.version!],
-        ['Target', minimum],
-      ]) {
-        if (label === 'Target') icon(diff, 'arrow');
+      for (const [label, version, target] of [
+        [t('Current', '当前版本'), selected.version!],
+        [t('Target', '目标版本'), minimum, true],
+      ] as const) {
+        if (target) icon(diff, 'arrow');
         const cell = add(diff, 'div', '');
         add(cell, 'small', label);
         add(cell, 'code', version);
       }
       primary(
-        preview ? (available ? 'Preview update' : 'Review npm update') : 'Review installer',
+        preview
+          ? available
+            ? t('Preview update', '预览更新')
+            : t('Review npm update', '查看 npm 更新方案')
+          : t('Review installer', '检查安装工具'),
         () => update(selected, minimum),
       );
-      button('Recheck against ' + minimum, () => actions.recheck());
+      button(t('Recheck against ', '对照目标版本复查 · ') + minimum, () => actions.recheck());
     } else if (state.kind === 'broken') {
       heading(
         state.selected && !state.selected.problem
-          ? 'One launcher is broken'
-          : name + ' can’t start',
+          ? t('One launcher is broken', '有一个启动器已损坏')
+          : name + t(' can’t start', ' 无法启动'),
         'broken',
       );
-      row(listing(), 'link', 'Broken launcher', state.broken.path);
-      primary('Review repair', () => {
-        heading('Review repair');
+      row(listing(), 'link', t('Broken launcher', '损坏的启动器'), state.broken.path);
+      primary(t('Review repair', '查看修复方案'), () => {
+        heading(t('Review repair', '查看修复方案'));
         add(root, 'code', state.broken.path, 'entry-path');
         const cleanup = plan.steps.find((s) => s.cleanup);
         if (cleanup) step(cleanup);
@@ -189,7 +207,10 @@ export function overview(
           add(
             root,
             'p',
-            'Repair or reinstall this copy with its original installer. Reopen your terminal and check the path.',
+            t(
+              'Repair or reinstall this copy with its original installer. Reopen your terminal and check the path.',
+              '请使用原安装工具修复或重新安装这份 CLI。重新打开终端并检查路径。',
+            ),
           );
           const [lookup] = confirmationSteps(data, state.broken, true);
           instructions(root, lookup, sample);
@@ -200,31 +221,31 @@ export function overview(
             : undefined,
         );
       });
-      note('No files will be changed.');
+      note(t('No files will be changed.', '不会更改任何文件。'));
     } else if (state.kind === 'path') {
-      heading(name + ' is off PATH', 'path');
+      heading(name + t(' is off PATH', ' 不在 PATH 中'), 'path');
       installation(listing(), state.selected);
-      primary('Fix PATH', () => {
-        heading('Fix PATH');
+      primary(t('Fix PATH', '修复 PATH'), () => {
+        heading(t('Fix PATH', '修复 PATH'));
         testPath(root, data, state.selected, () =>
           actions.recheck({ action: 'path', target: state.selected }),
         );
       });
-      note('Your terminal may not find ' + name + '.');
+      note(t(`Your terminal may not find ${name}.`, `终端可能找不到 ${name}。`));
     } else if (state.kind === 'choose') {
       const choices = state.choices;
       heading(
         choices.alternatives.some((a) => a.newer)
-          ? 'Older version selected'
-          : 'Multiple installations found',
+          ? t('Older version selected', '选中了较旧版本')
+          : t('Multiple installations found', '发现多份安装'),
         'choose',
       );
       const list = listing();
       installation(list, choices.current, 'Selected');
       for (const alt of choices.alternatives)
         installation(list, alt.row, alt.newer ? 'Newer' : undefined);
-      primary('Choose a version', () => {
-        heading('Check the shell path');
+      primary(t('Choose a version', '选择版本'), () => {
+        heading(t('Check the shell path', '检查 Shell 查找路径'));
         if (sample) instructions(root, plan.steps[0], true);
         let goal: Goal | undefined;
         guide(
@@ -241,12 +262,18 @@ export function overview(
         );
         if (sample) finish();
       });
-      button(sample ? 'Check my setup' : 'Keep current version', actions.finish);
+      button(
+        sample ? t('Check my setup', '检查本机安装') : t('Keep current version', '保留当前版本'),
+        actions.finish,
+      );
     } else if (state.kind === 'verify') {
       verify(state.selected, state.success);
     } else {
       const shared = state.kind === 'coexist';
-      heading(shared ? 'No conflicts found' : name + ' is ready', 'ok');
+      heading(
+        shared ? t('No conflicts found', '未发现冲突') : name + t(' is ready', ' 已就绪'),
+        'ok',
+      );
       const list = listing();
       installation(list, state.selected, shared ? 'Selected' : undefined);
       if (shared)
@@ -256,24 +283,26 @@ export function overview(
             list,
             'app',
             group.name,
-            'Updates with ' + group.name,
+            t('Updates with ', '随应用更新 · ') + group.name,
             sharedEvidence(group.rows)?.version,
           );
         }
       if (sample) finish();
       else {
-        if (actions.unchanged) note('Same path and version');
+        if (actions.unchanged) note(t('Same path and version', '路径和版本均未变化'));
         const target = state.selected;
         const label =
           target.method === 'npm' && target.version && stableVersion(target.version)
             ? shared
-              ? 'Check for CLI updates'
-              : 'Check for updates'
-            : 'Review ' +
-              (target.method === 'native' ? 'native' : installationName(data, target)) +
-              ' update';
+              ? t('Check for CLI updates', '检查 CLI 更新')
+              : t('Check for updates', '检查更新')
+            : t('Review ', '查看 ') +
+              (target.method === 'native'
+                ? t('native', '原生安装')
+                : installationName(data, target)) +
+              t(' update', ' 更新方案');
         const check = primary(label, () => checkUpdate(target, check));
-        button('Start new check', actions.finish, 'quiet restart');
+        button(t('Start new check', '开始新检查'), actions.finish, 'quiet restart');
       }
     }
   }
@@ -283,19 +312,19 @@ export function overview(
       const check = installerCheck(data, target);
       heading(check.title);
       add(root, 'code', target.path, 'entry-path');
-      instructions(root, check, false, 'Copy check command');
+      instructions(root, check, false, t('Copy check command', '复制检查命令'));
       button(
-        'Recheck setup',
+        t('Recheck setup', '重新检查'),
         () => actions.recheck(),
         check.command ? 'quiet' : 'pill primary result-action',
       );
       if (minimum)
-        button('I updated · Verify version', () =>
+        button(t('I updated · Verify version', '已更新，验证版本'), () =>
           actions.recheck({ action: 'update', target, minimum }),
         );
       return;
     }
-    heading('Preview update');
+    heading(t('Preview update', '预览更新'));
     add(root, 'code', target.path, 'entry-path');
     const panel = document.createElement('div');
     panel.hidden = true;
@@ -311,14 +340,14 @@ export function overview(
     );
     root.append(panel);
     instructions(panel, updateStep(preview, minimum), false);
-    panel.append(primary('I updated · Verify version', next));
+    panel.append(primary(t('I updated · Verify version', '已更新，验证版本'), next));
   }
 
   async function checkUpdate(target: DoctorLauncher, check: HTMLButtonElement) {
     if (target.method !== 'npm' || !target.version || !stableVersion(target.version))
       return update(target);
     check.disabled = true;
-    check.textContent = 'Checking npm…';
+    check.textContent = t('Checking npm…', '正在查询 npm…');
     try {
       const { pkg, version, order } = await npmLatest(
         name,
@@ -329,18 +358,25 @@ export function overview(
       if (!check.isConnected) return;
       back = home;
       actions.remember(
-        order === 1 ? { action: 'update', target, minimum: version, previewOnly: true } : undefined,
+        order === 1
+          ? { action: 'update', target, minimum: version, previewOnly: true }
+          : undefined,
       );
       if (order !== 1) {
-        heading(order === 0 ? 'Up to date' : 'Ahead of npm latest', 'ok');
+        heading(
+          order === 0
+            ? t('Up to date', '已是最新版本')
+            : t('Ahead of npm latest', '高于 npm 最新版'),
+          'ok',
+        );
         installation(listing(), target);
         finish();
-        button('Back to result', home);
+        button(t('Back to result', '返回结果'), home);
         return;
       }
       function available() {
         back = available;
-        heading('Update available', 'update');
+        heading(t('Update available', '有可用更新'), 'update');
         const list = listing();
         const pkgName = add(list, 'div', '', 'package-name');
         icon(pkgName, 'box');
@@ -349,37 +385,46 @@ export function overview(
         add(diff, 'code', 'v' + target.version);
         icon(diff, 'arrow');
         add(diff, 'code', 'v' + version);
-        primary(preview ? 'Preview update' : 'Review installer', () => update(target, version));
-        note('Nothing changes until you confirm.');
-        button('Back to result', home);
+        primary(
+          preview ? t('Preview update', '预览更新') : t('Review installer', '检查安装工具'),
+          () => update(target, version),
+        );
+        note(t('Nothing changes until you confirm.', '确认前不会进行任何更改。'));
+        button(t('Back to result', '返回结果'), home);
       }
       available();
     } catch {
       if (!check.isConnected) return;
       check.disabled = false;
-      check.textContent = 'Retry npm check';
+      check.textContent = t('Retry npm check', '重新查询 npm');
       const message = root.querySelector('.result-note') ?? add(root, 'p', '', 'result-note');
-      message.textContent = 'Couldn’t compare stable versions. Your installation is unchanged.';
+      message.textContent = t(
+        'Couldn’t compare stable versions. Your installation is unchanged.',
+        '无法对比稳定版本。你的安装未发生变化。',
+      );
     }
   }
 
-  function verify(target: DoctorLauncher, success: Extract<Result, { kind: 'verify' }>['success']) {
+  function verify(
+    target: DoctorLauncher,
+    success: Extract<Result, { kind: 'verify' }>['success'],
+  ) {
     const titles = {
-      restored: name + ' is back on PATH',
-      repaired: name + ' is ready',
-      switched: 'Switch verified',
-      updated: 'Update verified',
+      restored: name + t(' is back on PATH', ' 已重新加入 PATH'),
+      repaired: name + t(' is ready', ' 已就绪'),
+      switched: t('Switch verified', '已验证切换结果'),
+      updated: t('Update verified', '已验证更新结果'),
     };
     const verified = () => {
       back = verified;
       heading(titles[success], 'ok');
       installation(listing(), target, 'Verified');
       if (data.findings.some((f) => f.code === 'older_selected_version'))
-        note('A newer local copy is also available.');
-      primary('Finish', actions.finish, false);
-      icon(button('View changes', more), 'down');
+        note(t('A newer local copy is also available.', '本机还有一份更新的安装。'));
+      primary(t('Finish', '完成'), actions.finish, false);
+      icon(button(t('View changes', '查看变化'), more), 'down');
     };
-    heading('Confirm in a new terminal', undefined, true);
+    heading(t('Confirm in a new terminal', '在新终端中确认'), undefined, true);
     const [, version] = confirmationSteps(data, target, success === 'restored');
     const panel = document.createElement('div');
     panel.hidden = true;
@@ -396,8 +441,10 @@ export function overview(
     if (version) {
       root.append(panel);
       instructions(panel, version, false);
-      panel.append(primary('I see ' + target.version, verified, false));
-      const retry = button('Different version · Recheck', () => actions.recheck());
+      panel.append(primary(t('I see ', '我看到的版本是 ') + target.version, verified, false));
+      const retry = button(t('Different version · Recheck', '版本不同，重新检查'), () =>
+        actions.recheck(),
+      );
       panel.append(retry);
     }
   }

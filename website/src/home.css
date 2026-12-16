@@ -12,6 +12,12 @@
     margin-top: 19px;
   }
 }
+.home-lead:lang(zh-CN) h1 {
+  word-break: keep-all;
+}
+.home-lead strong {
+  white-space: nowrap;
+}
 .entries {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

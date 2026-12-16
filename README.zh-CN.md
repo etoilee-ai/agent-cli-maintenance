@@ -6,8 +6,8 @@
 
 | 我要做什么 | 从这里开始 |
 | --- | --- |
-| **排查本机 CLI**　升级后仍显示旧版本，或终端找不到命令 | [检查 Claude Code](https://etoilee-ai.github.io/agent-cli-maintenance/claude-code/) · [检查 Codex CLI](https://etoilee-ai.github.io/agent-cli-maintenance/codex/) · [模拟 PATH](https://etoilee-ai.github.io/agent-cli-maintenance/#simulator) |
-| **在应用中接入 SDK**　检测安装、预览更新并验证结果 | [TypeScript](https://etoilee-ai.github.io/agent-cli-maintenance/developers/#typescript) · [Rust](https://etoilee-ai.github.io/agent-cli-maintenance/developers/#rust) · [Swift](https://etoilee-ai.github.io/agent-cli-maintenance/developers/#swift) · [JSON 协议](docs/protocol.md) · [示例](docs/examples.md) |
+| **排查本机 CLI**　升级后仍显示旧版本，或终端找不到命令 | [检查 Claude Code](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/claude-code/) · [检查 Codex CLI](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/codex/) · [模拟 PATH](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/#simulator) |
+| **在应用中接入 SDK**　检测安装、预览更新并验证结果 | [TypeScript](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/developers/#typescript) · [Rust](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/developers/#rust) · [Swift](https://etoilee-ai.github.io/agent-cli-maintenance/zh-cn/developers/#swift) · [JSON 协议](docs/protocol.md) · [示例](docs/examples.md) |
 
 ## 排查本机 CLI
 
@@ -21,11 +21,11 @@ npx @etoilee-ai/agent-cli-maintenance@0.6.7 doctor codex --probe --human
 <details>
 <summary>查看报告、排查 PATH 和预览修复</summary>
 
-去掉 `--human` 即可获得 JSON。点击网页的 **Paste & analyze** 或手动粘贴，只在当前标签页分析。省略 `claude-code` 或 `codex` 可同时检查两者。单独检查一个 CLI 时，可以把 `--human` 换成 `--interactive`，按 **c** 再回车复制报告。
+去掉 `--human` 即可获得 JSON。点击网页的 **粘贴并分析** 或手动粘贴，只在当前标签页分析。省略 `claude-code` 或 `codex` 可同时检查两者。单独检查一个 CLI 时，可以把 `--human` 换成 `--interactive`，按 **c** 再回车复制报告。
 
-按结果卡上的提示操作，或点 **View full report** 查看详情。对于通过 npm 安装的稳定版，点击 **Check for updates** 后，网页只用官方包名向 npm 查询最新版。其他安装方式沿用各自的更新渠道。
+按结果卡上的提示操作，或点 **查看完整报告** 查看详情。对于通过 npm 安装的稳定版，点击 **检查更新** 后，网页只用官方包名向 npm 查询最新版。其他安装方式沿用各自的更新渠道。
 
-如果终端找到了另一份安装或找不到命令，请选择对应结果并检查 PATH。先在当前会话中测试信任的目录，再决定是否保存。npm 更新未达目标时，**Update incomplete** 会同时显示当前版本和目标版本，可继续复查。
+如果终端找到了另一份安装或找不到命令，请选择对应结果并检查 PATH。先在当前会话中测试信任的目录，再决定是否保存。npm 更新未达目标时，**更新未完成** 会同时显示当前版本和目标版本，可继续复查。
 
 要更改安装，请先核对路径。用 macOS 的 `type -a claude` 或 PowerShell 的 `Get-Command claude -All` 查看实际顺序。检查 Codex 时把 `claude` 换成 `codex`。再任选一条命令[预览修复](docs/node.md#interactive-repair-in-the-npm-cli)。
 

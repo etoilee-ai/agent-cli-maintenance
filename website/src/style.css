@@ -97,8 +97,27 @@ nav [aria-current='page'] {
   color: var(--ink);
   box-shadow: 0 2px var(--pop);
 }
-.git {
+:lang(zh-CN):is(html, h1, h2, h3) {
+  letter-spacing: normal;
+}
+html:lang(zh-CN) h1 {
+  line-height: 1.25;
+}
+.bar .actions {
   margin-left: auto;
+  gap: clamp(10px, 2vw, 24px);
+}
+.language {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--blueink);
+  padding-block: 8px;
+}
+.language:hover {
+  text-decoration: underline;
+}
+.git {
   position: relative;
   display: flex;
   align-items: center;
@@ -1002,7 +1021,7 @@ footer .row {
     font-size: 11px;
   }
 }
-@media (max-width: 780px) {
+@media (max-width: 900px) {
   .bar {
     flex-wrap: wrap;
     padding-top: 15px;
@@ -1041,6 +1060,18 @@ footer .row {
   }
   nav.row {
     padding-bottom: 4px;
+  }
+}
+@media (max-width: 430px) {
+  .bar .git {
+    font-size: 0;
+    gap: 0;
+    padding: 9px;
+  }
+  .language {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
   }
 }
 @media (max-width: 400px) {

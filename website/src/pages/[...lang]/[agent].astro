@@ -1,0 +1,92 @@
+---
+import Layout from '../../components/Layout.astro'
+import cli from '../../../../package.json'
+import { compareStable, supportsFix } from '../../advice'
+import Stage from '../../components/Stage.astro'
+import '../../overview.css'
+import { agents, site, localePaths, type Agent } from '../../site'
+export function getStaticPaths() {
+  return localePaths().flatMap(({params,props}) => agents.map(agent => ({ params: {...params,agent}, props })))
+}
+const agent=Astro.params.agent as Agent
+const { locale } = Astro.props
+const { providers, t } = site(locale)
+const product=providers[agent]
+const local=import.meta.env.LOCAL_DOCTOR
+const tool=(local ? "'"+local.replaceAll("'", "'\\''") + "'" : 'npx '+cli.name+'@'+cli.version)
+const guided = local ? import.meta.env.LOCAL_FIX === '1' : supportsFix(cli.version)
+const prefix=tool+' doctor '
+const interactive = local ? guided : compareStable('0.6.5', cli.version) === 1
+const command=prefix+agent+' --probe'+(interactive?' --interactive':'')
+const faq=[
+  ...product.faq,
+  [t('Where do version numbers come from?', '版本号从哪里来？'), t('Doctor measures local versions with --probe. File checks can show hints from paths or verified app metadata. For an npm installation, Check for updates asks registry.npmjs.org for the official package’s latest version. No local report, path or version is sent. Other installers use their own update channels.', 'Doctor 通过 --probe 实测本机版本。仅检查文件时，可根据路径或已验证的应用元数据推测版本。对于 npm 安装，点击“检查更新”会向 registry.npmjs.org 查询官方包的最新版本，不会发送本地报告、路径或版本号。其他安装方式使用各自的更新渠道。')],
+  [t('What does the selected path mean?', '选中的路径代表什么？'), t('Agent Doctor resolves a launcher using the environment of the command you ran, including explicit overrides and fallback directories. Shell aliases, functions, npm’s temporary PATH and desktop app settings can change the result. Verify it in the environment you care about.', 'Agent Doctor 根据运行命令时的环境查找启动器，也会考虑显式指定的路径和备用目录。Shell 别名、函数、npm 临时设置的 PATH 和桌面应用设置都可能影响结果。请在实际使用的环境中核实。')],
+  [t('Does this upload my data or change my installation?', '会上传我的数据或修改安装吗？'), t('The report stays in this tab. The suggested command includes --probe and runs available launchers. If you’re unsure about an installation, turn off version checks before copying the command. Doctor will inspect files without running the CLIs. Neither mode requests an agent install, update or sign-in. Paths outside your home directory may still contain identifying details.', '报告只保留在当前标签页。建议的命令包含 --probe，会运行可用的启动器。如果不确定是否信任某项安装，复制命令前请取消勾选“检查版本”。这样 Doctor 只检查文件，不运行 CLI。两种模式都不会要求安装、更新或登录。主目录之外的路径仍可能包含可识别个人身份的信息。')],
+]
+---
+<Layout locale={locale} agent={agent}>
+  <div class="lead">
+    <h1><b id="agent-name">{product.name}</b> <span>{t('Installation Checker', '安装检查')}</span></h1>
+    <p><span id="intro">{product.intro}</span><br/>macOS ({t('Apple silicon and Intel', 'Apple 芯片和 Intel')}) · Windows x64</p>
+  </div>
+  <Stage>
+    <div class="checker" data-agent={agent} data-tool={tool} data-guided={String(guided)}>
+      <form autocomplete="off">
+        <div class="mobile-tools center">
+          <button class="pill" type="button" data-example>▷ &nbsp;{t('Try example', '试用示例')}</button>
+          <button type="button" id="copy-link" aria-live="polite">{t('Copy page link', '复制页面链接')}</button>
+        </div>
+        <p id="rerun" hidden>{t('Run the command again and paste the new JSON to compare with your previous report.', '再次运行命令，粘贴新的 JSON，与上次报告对比。')}</p>
+        <div class="step"><i>1</i>{t('Run this in your terminal', '在终端运行命令')}</div>
+        <div class="hint">
+          <label class="row"><input type="checkbox" id="probe" checked aria-describedby="trust"/>{t('Check versions ', '检查版本 ')}<small>{t('Recommended', '推荐')}</small></label>
+          <span id="trust" aria-live="polite">
+            {local?t('Local build. ', '本地构建。'):t('Node.js 20+ · npx downloads the tool. ', 'Node.js 20+ · npx 会下载工具。')}
+            <span id="probe-on">{t('Runs each available CLI. If you’re unsure about any launcher, uncheck before copying to inspect files only.', '会运行每个可用的 CLI。如果对任一启动器的来源有疑问，请先取消勾选再复制命令，这样只会检查文件。')}</span>
+            <span id="probe-off" hidden>{t('Inspects files without running the CLIs. Some versions may be unknown.', '只检查文件，不运行 CLI。部分版本可能无法确定。')}</span>
+          </span>
+        </div>
+        <div class="command row">
+          <code id="command" data-prefix={prefix} data-interactive={String(interactive)}>{command}</code>
+          <button class="pill" type="button" id="copy" aria-describedby="trust" aria-live="polite">{t('Copy', '复制')}</button>
+        </div>
+        <div class="paste-label">
+          <div class="step"><i>2</i>{t('Analyze your report', '分析报告')}</div>
+          <span id="privacy">{t('Local to this tab. Nothing is uploaded.', '仅在当前标签页分析，不会上传。')}</span>
+        </div>
+        {interactive && <p class="copy-hint">{t('In the terminal, press ', '在终端按 ')}<kbd>C</kbd>{t(' then Enter to copy the JSON report.', ' 再按回车键，即可复制 JSON 报告。')}</p>}
+        <button class="pill primary" type="button" id="paste" aria-describedby="privacy">
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M8 5H4v16h16V5h-4M8 3h8v4H8zM8 12h8M8 16h5"/></svg>
+          {t('Paste & analyze', '粘贴并分析')}
+        </button>
+        <textarea hidden id="json" aria-label={t('Paste the JSON output', '粘贴 JSON 输出')} rows="3" spellcheck="false" aria-describedby="privacy input-error" autocapitalize="off" placeholder={'{ "provider": "'+product.provider+'", "launchers": [ … ] }'}></textarea>
+        <div class="alert" id="input-error" role="alert"></div>
+        <div class="center formbuttons">
+          <button type="button" id="manual-paste">{t('Paste manually', '手动粘贴')}</button>
+          <button hidden class="pill primary" id="analyze">{t('Analyze results →', '分析结果 →')}</button>
+          <button class="pill" id="example" type="button" data-example>▷ &nbsp;{t('Try example', '试用示例')}</button>
+        </div>
+        <details id="previous" hidden>
+          <summary>{t('Previous report', '上次报告')}</summary>
+          <div id="archive"></div>
+        </details>
+        <button type="button" id="clear" hidden>{t('Clear & start over', '清空并重新开始')}</button>
+      </form>
+      <div id="results" hidden>
+        <div class="report" aria-live="polite"></div>
+        <div class="center formbuttons">
+          <button class="pill primary" type="button" id="recheck" hidden>{t('Recheck setup →', '重新检查 →')}</button>
+          <button class="pill" id="reset">{t('Check my setup →', '检查本机安装 →')}</button></div>
+      </div>
+    </div>
+  </Stage>
+  <section class="section faq">
+    <div class="eyebrow"><span id="faq-name">{product.name}{t(' troubleshooting', ' 故障排查')}</span></div>
+    <h2>{t('Common questions', '常见问题')}</h2>
+    {faq.map(([q,a])=><details><summary>{q}</summary><p>{a}</p></details>)}
+  </section>
+</Layout>
+<script>
+  import '../../checker'
+</script>

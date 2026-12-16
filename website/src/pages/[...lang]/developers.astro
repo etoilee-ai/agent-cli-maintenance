@@ -1,11 +1,15 @@
 ---
-import Layout from '../components/Layout.astro'
-import { languages, repo } from '../site'
+import Layout from '../../components/Layout.astro'
+import { translate } from '../../locale'
+import { languages, repo, localePaths } from '../../site'
+export function getStaticPaths() { return localePaths() }
+const { locale } = Astro.props
+const t = translate(locale)
 
 const docs = repo + '/blob/main/docs/'
 const examples = {
   TypeScript: {
-    setup: 'Use Node.js 20+ and an ES module on macOS or Windows x64. The npm package includes the native executable.',
+    setup: t('Use Node.js 20+ and an ES module on macOS or Windows x64. The npm package includes the native executable.', '在 macOS 或 Windows x64 上使用 Node.js 20+ 和 ES 模块。npm 包已包含原生可执行文件。'),
     install: 'npm install @etoilee-ai/agent-cli-maintenance',
     guide: docs + 'node.md#typed-asynchronous-client',
     code: `import { run } from '@etoilee-ai/agent-cli-maintenance/client';
@@ -18,7 +22,7 @@ if (result.kind === 'error') {
 }`,
   },
   Rust: {
-    setup: 'Use Rust 1.97+ on macOS or Windows x64. This example is synchronous. In an async host, use client.spawn to keep blocking work off the event loop.',
+    setup: t('Use Rust 1.97+ on macOS or Windows x64. This example is synchronous. In an async host, use client.spawn to keep blocking work off the event loop.', '在 macOS 或 Windows x64 上使用 Rust 1.97+。此示例为同步调用。异步应用可用 client.spawn 避免阻塞事件循环。'),
     install: 'cargo add agent-cli-maintenance',
     guide: docs + 'rust.md#recommended-facade',
     code: `use agent_cli_maintenance::{MaintenanceClient, OperationOptions, providers};
@@ -33,7 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }`,
   },
   Swift: {
-    setup: 'On macOS 13+ with Swift 6, add this repository in SwiftPM and link AgentCLIMaintenance. Bundle the matching native executable and pass its URL to this function.',
+    setup: t('On macOS 13+ with Swift 6, add this repository in SwiftPM and link AgentCLIMaintenance. Bundle the matching native executable and pass its URL to this function.', '使用 macOS 13+ 和 Swift 6。在 SwiftPM 中添加本仓库并链接 AgentCLIMaintenance。将匹配的原生可执行文件随应用打包，把它的 URL 传给此函数。'),
     install: repo + '.git',
     guide: repo + '/tree/main/examples/swift-app',
     code: `import AgentCLIMaintenance
@@ -47,13 +51,13 @@ func checkCodex(bundledTool: URL) async throws {
   },
 }
 ---
-<Layout developerPage>
+<Layout locale={locale} developerPage>
   <div class="lead">
     <h1>Agent CLI <span>Maintenance</span></h1>
-    <p>Find the copy of Claude Code or Codex CLI your app launches. These examples list local launchers without running them.</p>
+    <p>{t('Find the copy of Claude Code or Codex CLI your app launches. These examples list local launchers without running them.', '查清应用实际启动了哪一份 Claude Code 或 Codex CLI。以下示例只列出本机启动器，不会运行它们。')}</p>
     <div class="center">
       {languages.map(language=><a class="pill" href={'#'+language.toLowerCase()}>{language}</a>)}
-      <a class="pill" href={docs+'protocol.md#doctor-reports'}>JSON protocol ↗</a>
+      <a class="pill" href={docs+'protocol.md#doctor-reports'}>{t('JSON protocol ↗', 'JSON 协议 ↗')}</a>
     </div>
   </div>
   {languages.map(language=>{
@@ -61,10 +65,10 @@ func checkCodex(bundledTool: URL) async throws {
     return (
       <section class="section two" id={language.toLowerCase()}>
         <div>
-          <div class="eyebrow">Quick start</div>
+          <div class="eyebrow">{t('Quick start', '快速入门')}</div>
           <h2>{language}</h2>
           <p>{example.setup}</p>
-          <a class="inline" href={example.guide}>{language} integration guide ↗</a>
+          <a class="inline" href={example.guide}>{language} {t('integration guide ↗', '接入指南 ↗')}</a>
         </div>
         <div class="editor">
           <pre><code>{example.install}</code></pre>
@@ -74,13 +78,23 @@ func checkCodex(bundledTool: URL) async throws {
     )
   })}
   <section class="section">
-    <h2>From diagnosis to an update</h2>
+    <h2>{t('From diagnosis to an update', '从诊断到更新')}</h2>
+    {locale === 'zh-CN' ? (
+      <Fragment>
+        <p>要检查 Claude Code，请将示例中的 Codex 标识替换为 TypeScript 的 <code>'claude-code'</code>、Rust 的 <code>providers::CLAUDE_CODE</code> 或 Swift 的 <code>.claudeCode</code>。</p>
+        <p>请在应用的启动环境中运行检查，终端的 PATH 可能不同。Doctor 返回的路径仅供展示。请通过<a href={docs+'protocol.md#choosing-among-installations'}>安装发现接口</a>选择启动器。</p>
+        <p>先预览所选安装的更新，征得用户确认后再执行。更新后请核对路径和版本。有关更新、取消和恢复，请参阅<a href={docs+'examples.md'}>可运行的示例</a>。</p>
+      </Fragment>
+    ) : (
+    <Fragment>
     <p>For Claude Code, replace the Codex provider with <code>'claude-code'</code> in TypeScript,
       <code>providers::CLAUDE_CODE</code> in Rust or <code>.claudeCode</code> in Swift.</p>
     <p>Run the check in your app’s launch environment. Your terminal may use a different PATH.
       Doctor paths are for display only. Use <a href={docs+'protocol.md#choosing-among-installations'}>discovery</a> to select a launcher.</p>
     <p>Preview an update for that installation, get confirmation and verify the path and version afterward.
       See the <a href={docs+'examples.md'}>runnable examples</a> for updates, cancellation and recovery.</p>
+    </Fragment>
+    )}
   </section>
 </Layout>
 <style>
