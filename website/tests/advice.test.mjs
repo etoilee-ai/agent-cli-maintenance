@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advice, comparison, supportsFix, pathChoices, outcome } from '../src/advice.ts';
+import { advice, comparison, supportsFix, pathChoices, outcome, confirmationSteps } from '../src/advice.ts';
 
 const local = { selected: true, path: '~/.local/bin/codex', method: 'native', version: '1.0.0' };
 const npm = { ...local, selected: false, path: '~/npm/bin/codex', method: 'npm', version: '1.1.0' };
@@ -220,6 +220,19 @@ test('guide compares actual measured choices and verifies the requested goal on 
     advice({ ...first, automatic_update: false }, 'tool', true).steps.some((s) => s.update),
     false,
   );
+});
+
+test('equal versions still require a shell lookup before the final version check', () => {
+  const same = { ...npm, version: local.version };
+  const data = report([local, same]);
+  const checks = (options, restored = false) =>
+    confirmationSteps({ ...data, ...options }, local, restored).map((step) => step.command);
+  assert.deepEqual(checks({}), ['type -a codex', 'codex --version']);
+  assert.deepEqual(checks({ provider: 'Claude Code', os: 'windows' }), [
+    'Get-Command claude -All',
+    'claude --version',
+  ]);
+  assert.deepEqual(checks({}, true), ['type -a codex']);
 });
 
 test('reordering requires two distinct, trusted, reproducible PATH directories', () => {

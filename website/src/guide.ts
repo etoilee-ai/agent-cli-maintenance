@@ -14,6 +14,20 @@ export function progress(parent: HTMLElement, stage: number) {
 
 type Choices = NonNullable<ReturnType<typeof pathChoices>>;
 
+export function confirmPath(parent: HTMLElement, path: string, sample = false) {
+  const check = add(parent, 'label', '', 'match');
+  const box = add(check, 'input', '');
+  box.type = 'checkbox';
+  add(
+    check,
+    'span',
+    sample
+      ? 'Preview choices for these example paths'
+      : 'I confirmed the first shell result matches ' + path,
+  );
+  return box;
+}
+
 export function guide(
   parent: HTMLElement,
   data: DoctorReport,
@@ -25,16 +39,7 @@ export function guide(
 ) {
   const name = installationName(data, current);
   const windows = data.os === 'windows';
-  const check = add(parent, 'label', '', 'match');
-  const box = add(check, 'input', '');
-  box.type = 'checkbox';
-  add(
-    check,
-    'span',
-    sample
-      ? 'Preview choices for these example paths'
-      : 'I confirmed the first shell result matches ' + current.path,
-  );
+  const box = confirmPath(parent, current.path, sample);
   const area = add(parent, 'section', '', 'choices');
   area.hidden = true;
   box.onchange = () => {

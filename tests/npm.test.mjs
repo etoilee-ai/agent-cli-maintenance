@@ -643,6 +643,9 @@ test('human Doctor distinguishes an off-PATH selection and keeps unverified apps
     on_path: false,
   };
   const report = { provider: 'Codex', probed: true, findings: [], launchers: [row] };
+  const empty = summary({ ...report, probed: false, launchers: [] }, ui, 'npx tool@0.6.3');
+  assert.match(empty, /0 launchers[\s\S]*Files only\.[\s\S]*npx tool@0.6.3 fix codex/);
+  assert.doesNotMatch(empty, /--probe/);
   assert.match(summary(report, ui), /not on PATH[\s\S]*Check your shell/);
   assert.doesNotMatch(summary(report, ui), /No repair/);
   assert.doesNotMatch(summary({ ...report, launchers: [{ ...row, on_path: undefined }] }, ui), /not on PATH/);

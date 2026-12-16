@@ -295,6 +295,16 @@ test('a large alias list renders in bounded batches without losing entries', () 
   assert.deepEqual(aliasPage(['x', 'y', 'z'], 2), { items: ['z'], remaining: 0 });
 });
 
+test('legacy empty summaries and mixed reports retry without running launchers', () => {
+  const empty = 'Agent Doctor  /  Codex · 0 launchers\n! No usable default · missing_cli';
+  const other = 'Agent Doctor  /  Claude Code · 1 launcher\n✓ All versions checked';
+  for (const summary of [empty, other + '\n\n' + empty, empty.replace('·', '\x1b[90m·')])
+    assert.throws(
+      () => parseReport(summary, 'Codex'),
+      (err) => err instanceof TerminalSummary && err.filesOnly,
+    );
+});
+
 test('recognizes terminal summaries without accepting non-JSON reports', () => {
   for (const provider of ['Claude Code', 'Codex']) {
     for (const title of ['Agent Doctor', '\x1b[1mAgent Doctor\x1b[0m']) {

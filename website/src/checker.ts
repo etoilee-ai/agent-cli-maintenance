@@ -2,6 +2,7 @@ import type { DoctorLauncher, DoctorReport } from '../../npm/protocol';
 import {
   advice,
   comparison,
+  confirmationSteps,
   installationName,
   outcome,
   pathChoices,
@@ -9,7 +10,7 @@ import {
   type Change,
 } from './advice';
 import { add, instructions } from './presentation';
-import { guide, progress } from './guide';
+import { confirmPath, guide, progress } from './guide';
 import { agents, providers, url, type Agent } from './site';
 import {
   aliasPage,
@@ -287,28 +288,20 @@ function show(data: DoctorReport, sample: boolean) {
         add(report, 'p', '✓ Both installations are still available.');
     }
     panel.classList.add('confirmed');
-    add(panel, 'h3', 'Confirm in a new terminal');
-    instructions(
-      panel,
-      restored
-        ? {
-            title: '',
-            text: 'Check that the first result matches the selected path above.',
-            command:
-              data.os === 'windows'
-                ? 'Get-Command ' + product.command + ' -All'
-                : 'type -a ' + product.command,
-          }
-        : {
-            title: '',
-            text:
-              'Once you trust the selected path, check its version. If you see ' +
-              selected.version +
-              ', you’re done.',
-            command: product.command + ' --version',
-          },
-      false,
-    );
+    const [lookup, version] = confirmationSteps(data, selected, restored);
+    add(panel, 'h3', lookup.title);
+    instructions(panel, lookup, false);
+    if (version) {
+      const matched = confirmPath(panel, selected.path);
+      const check = add(panel, 'div', '');
+      check.hidden = true;
+      instructions(check, version, false);
+      matched.onchange = () => {
+        check.hidden = !matched.checked;
+        reset.classList.toggle('primary', matched.checked);
+        reset.textContent = matched.checked ? 'Finish ✓' : 'Clear & start over';
+      };
+    }
   } else {
     if (change) showChange(change, data);
     if (result === 'missed' || result === 'mismatch')
@@ -428,6 +421,8 @@ function show(data: DoctorReport, sample: boolean) {
     action.onclick = () => startRecheck(true);
   }
   recheck.hidden = sample;
+  recheck.dataset.choices = String(!!(success && choices));
+  recheck.textContent = success && choices ? 'Back to choices' : 'Recheck setup →';
   recheck.classList.toggle(
     'primary',
     !firstStep.probe && !success && !choices && !firstStep.offPath,
@@ -438,9 +433,13 @@ function show(data: DoctorReport, sample: boolean) {
     lastReport = data;
     setError('');
   }
-  reset.classList.toggle('primary', sample || success);
+  reset.classList.toggle('primary', sample || result === 'restored');
   reset.dataset.sample = String(sample);
-  reset.textContent = sample ? 'Check my setup →' : success ? 'Finish ✓' : 'Clear & start over';
+  reset.textContent = sample
+    ? 'Check my setup →'
+    : result === 'restored'
+      ? 'Done'
+      : 'Clear & start over';
   heading.focus({ preventScroll: true });
   report.scrollIntoView({ block: 'start' });
 }
@@ -579,7 +578,13 @@ function clearPrevious() {
   rerun.hidden = true;
 }
 
-recheck.onclick = () => startRecheck(!!lastReport?.probed);
+recheck.onclick = () => {
+  if (recheck.dataset.choices === 'true' && lastReport) {
+    const current = lastReport;
+    clearPrevious();
+    show(current, false);
+  } else startRecheck(!!lastReport?.probed);
+};
 
 function startRecheck(withVersions: boolean) {
   report

@@ -17,6 +17,36 @@ export type Step = {
 };
 export type Advice = { status: string; tone: 'good' | 'review' | 'bad' | 'neutral'; steps: Step[] };
 
+function shellLookup(data: DoctorReport) {
+  const name = data.provider === 'Codex' ? 'codex' : 'claude';
+  return data.os === 'windows' ? 'Get-Command ' + name + ' -All' : 'type -a ' + name;
+}
+
+export function confirmationSteps(
+  data: DoctorReport,
+  selected: Launcher,
+  restored: boolean,
+): Step[] {
+  const lookup = {
+    title: 'Confirm in a new terminal',
+    text: 'Check the first result. If an alias, function or different path comes first, review your shell settings.',
+    command: shellLookup(data),
+  };
+  if (restored)
+    return [{ ...lookup, text: 'Check that the first result matches ' + selected.path + '.' }];
+  return [
+    lookup,
+    {
+      title: 'Confirm the version',
+      text:
+        'Run this only if you trust that path. If the version matches ' +
+        selected.version +
+        ', you’re done.',
+      command: (data.provider === 'Codex' ? 'codex' : 'claude') + ' --version',
+    },
+  ];
+}
+
 // Commands use only build configuration and allowlisted constants. Pasted paths,
 // versions, ownership labels and updater arguments never become shell input.
 export function advice(
@@ -52,7 +82,7 @@ export function advice(
     text: localBin
       ? 'Doctor selected a project launcher. npx may put it ahead of your usual CLI. Compare the first result in your original terminal with the selected path before changing anything.'
       : 'In the affected terminal, compare the first result with the path selected by Doctor. Aliases, npx and editor settings can change which copy runs.',
-    command: windows ? 'Get-Command ' + name + ' -All' : 'type -a ' + name,
+    command: shellLookup(data),
   };
   const verify: Step = {
     title: 'Verify the result',

@@ -121,19 +121,21 @@ export function summary(report, ui, tool = 'agent-cli-maintenance') {
     if (findings.some(f => f.launcher === i && f.code === 'requires_pin'))
       rows.push('  Requires an explicit path.');
   }
-  if (launchers.length) {
+  if (!report.probed) {
+    rows.push(
+      '',
+      has('desktop_unverified') || !launchers.length
+        ? 'Files only.'
+        : 'Files only. Add --probe if you trust every launcher.',
+    );
+  } else if (launchers.length) {
     const count = launchers.filter(row => row.version).length;
-    rows.push('');
-    if (!report.probed)
-      rows.push(
-        has('desktop_unverified') ? 'Files only.' : 'Files only. Add --probe if you trust every launcher.',
-      );
-    else
-      rows.push(
-        (count === launchers.length
-          ? ui.ok('✓ All versions checked')
-          : ui.warn(count + '/' + launchers.length + ' versions checked')) + ui.muted(' · Local only'),
-      );
+    rows.push(
+      '',
+      (count === launchers.length
+        ? ui.ok('✓ All versions checked')
+        : ui.warn(count + '/' + launchers.length + ' versions checked')) + ui.muted(' · Local only'),
+    );
   }
   rows.push('', ui.bold('Next') + '  ' + next);
   return rows.join('\n');

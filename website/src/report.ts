@@ -140,7 +140,11 @@ export class TerminalSummary extends Error {
   readonly filesOnly: boolean;
   constructor(text: string) {
     super('You pasted a terminal summary');
-    this.filesOnly = /^Files only\.|^! Desktop publisher unverified/m.test(text);
+    // Older summaries omit the mode when no launchers were found.
+    this.filesOnly =
+      /^Files only\.|^! Desktop publisher unverified|^Agent Doctor[^\n]*·\s*0 launchers?\b/m.test(
+        text,
+      );
   }
 }
 
