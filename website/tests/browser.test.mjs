@@ -84,6 +84,13 @@ async function exercise(agent) {
   };
   await new Promise((resolve) => window.addEventListener('pageshow', resolve, { once: true }));
   if (reads) throw Error('Unrequested clipboard read');
+  const entries = history.length;
+  const route = location.pathname + location.search;
+  query('nav a[href="#tools"]').click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  if (location.hash !== '#tools' || location.pathname + location.search !== route)
+    throw Error('Tools jump changed the checker or demo route');
+  if (history.length !== entries) throw Error('Tools jump left a stale checker history entry');
   function checkWindowsNpm() {
     const path = 'C:/Users/dev/npm/node_modules/' + pkg + '/bin/' + cmd + '.exe';
     report([{ ...npm, path, on_path: false }], { os: 'windows', arch: 'x86_64' });

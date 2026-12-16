@@ -597,6 +597,15 @@ function show(data: DoctorReport, sample: boolean) {
   report.scrollIntoView({ block: 'start' });
 }
 
+// A new fragment entry could restore a stale checker or demo URL on Back
+// after selectAgent or setDemo replaces the current history entry.
+const toolsLink = document.querySelector<HTMLAnchorElement>('.tools-link')!;
+toolsLink.onclick = (event) => {
+  if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  location.replace(toolsLink.hash);
+};
+
 // Switch using only the known route. The pasted text never enters history or storage.
 function selectAgent(next: Agent) {
   history.replaceState(null, '', url(next));
