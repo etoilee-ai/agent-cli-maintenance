@@ -82,12 +82,19 @@ async function exercise(agent) {
     press(chinese ? '粘贴并分析' : 'Paste & analyze');
     await new Promise((resolve) => setTimeout(resolve, 0));
   };
+  await new Promise((resolve) => window.addEventListener('pageshow', resolve, { once: true }));
   if (reads) throw Error('Unrequested clipboard read');
   if (chinese) {
-    query('#example').click();
     expect('选中了较旧版本');
+    if (query('#sample-links').hidden || query('.language').search !== '?demo=1')
+      throw Error('Missing demo links');
     press('查看完整报告');
     expect('已检查版本');
+    press('检查本机安装');
+    if (!query('#sample-links').hidden || query('.language').search)
+      throw Error('Demo links not cleared');
+    query('#example').click();
+    expect('选中了较旧版本');
     press('检查本机安装');
     await paste();
     expect('无法读取剪贴板');
@@ -270,11 +277,11 @@ for (const path of ['codex', 'claude-code', 'zh-cn/codex', 'zh-cn/claude-code'])
       writeFileSync(
         file,
         html +
-          '<script type="module">try {await (' +
+          '<script type="module">(async()=>{try {await (' +
           exercise +
           ')("' +
           agent +
-          '");document.body.textContent="passed"} catch (err) {document.body.textContent="failed "+err.message+" "+err.stack}</script>',
+          '");document.body.textContent="passed"} catch (err) {document.body.textContent="failed "+err.message+" "+err.stack}})()</script>',
       );
       const output = execFileSync(
         process.env.DOCTOR_CHROME,
@@ -285,7 +292,7 @@ for (const path of ['codex', 'claude-code', 'zh-cn/codex', 'zh-cn/claude-code'])
           '--user-data-dir=' + join(dir, 'profile'),
           '--virtual-time-budget=3000',
           '--dump-dom',
-          pathToFileURL(file).href,
+          pathToFileURL(file).href + (path.startsWith('zh-cn/') ? '?demo=1' : ''),
         ],
         { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] },
       );

@@ -5,7 +5,10 @@ edition = "2024"
 rust-version = "1.97"
 license = "MIT"
 repository = "https://github.com/etoilee-ai/agent-cli-maintenance"
-description = "Inspect, install, update and verify the Codex CLI and Claude Code selected by a host application."
+homepage = "https://etoilee-ai.github.io/agent-cli-maintenance/developers/#rust"
+keywords = ["claude-code", "codex-cli", "cli", "diagnostics", "path"]
+categories = ["development-tools", "command-line-utilities"]
+description = "Detect conflicting Claude Code and Codex CLI installations, plan updates and verify the executable selected by your app."
 autobins = false
 include = ["/Cargo.toml", "/Cargo.lock", "/src/**", "/tests/**", "/examples/*.rs", "/docs/**", "/README.md", "/README.zh-CN.md", "/LICENSE", "/CONTRIBUTING.md", "/SECURITY.md", "/CHANGELOG.md"]
 
