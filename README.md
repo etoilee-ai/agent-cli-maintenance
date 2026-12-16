@@ -68,6 +68,14 @@ A healthy local check ends automatically. In `fix`, answer **y** only for a path
 
 </details>
 
+## More tools
+
+[<img src="https://raw.githubusercontent.com/etoilee-ai/agent-cli-maintenance/main/website/public/catch.png" width="22" height="22" align="absmiddle" alt=""> **Catch**](https://github.com/etoilee-ai/catch) · Search Claude Code and Codex chats by project to find past decisions.
+
+[<img src="https://raw.githubusercontent.com/etoilee-ai/agent-cli-maintenance/main/website/public/openhoot.svg" width="22" height="22" align="absmiddle" alt=""> **OpenHoot**](https://github.com/etoilee-ai/openhoot) · On macOS 15+, dictate offline or talk to Codex or Claude Code.
+
+[<img src="https://raw.githubusercontent.com/etoilee-ai/agent-cli-maintenance/main/website/public/deer.svg" width="22" height="22" align="absmiddle" alt=""> **HeyDeer**](https://heydeer.ai/?utm_source=agent-cli-maintenance&utm_medium=referral&utm_content=readme) · Get automatic reviews on GitHub pull requests. Free for open source.
+
 ## For developers
 
 [TypeScript](https://etoilee-ai.github.io/agent-cli-maintenance/developers/#typescript) · [Rust](https://etoilee-ai.github.io/agent-cli-maintenance/developers/#rust) · [Swift](https://etoilee-ai.github.io/agent-cli-maintenance/developers/#swift) · [JSON protocol](docs/protocol.md) · [Examples](docs/examples.md)
