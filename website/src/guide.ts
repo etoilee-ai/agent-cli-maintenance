@@ -42,7 +42,7 @@ export function guide(
     box.type = 'checkbox';
     add(label, 'span', 'Preview choices for these example paths');
     box.onchange = () => toggle(box.checked);
-  } else shellChoice(parent, data, current, toggle, recheck);
+  } else shellChoice(parent, data, current, toggle, recheck, finish);
   parent.append(area);
 
   function button(label: string, style: string, click: () => void) {
@@ -156,7 +156,11 @@ export function guide(
     button('Back to choices', 'pill', choose);
     if (!sample) {
       setGoal({ action: alternative ? 'switch' : 'update', target });
-      button('Recheck setup →', 'pill primary', recheck);
+      button(
+        alternative ? 'Recheck setup →' : 'I updated · Verify version →',
+        'pill primary',
+        recheck,
+      );
     }
   }
 }

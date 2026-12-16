@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 // npm exec prepends a cache bin, project/ancestor bins, then npm's node-gyp-bin.
 // Strip only a recognized block. Preserve intentional .bin entries on the original
@@ -47,11 +48,43 @@ export function help(ui) {
     '',
     ui.key('doctor [agent] --human') + '   Read a local summary. Omit --human for JSON.',
     '                         Add --probe only if you trust every launcher.',
+    ui.key('doctor <agent> --interactive') + '   Copy or view a JSON report in the terminal.',
     ui.key('fix <agent>') + '              Review paths and repairs in an interactive terminal.',
     ui.key('inspect <agent>') + '          Run the selected launcher and read its version as JSON.',
     '',
     'Run agent-cli-maintenance --help --json for all commands and flags.',
   ].join('\n');
+}
+
+// Use the OS clipboard utility directly. Report data only ever goes to stdin.
+function copyReport(json) {
+  const windows = process.platform === 'win32';
+  if (!windows && process.platform !== 'darwin') return false;
+  if (windows && !path.isAbsolute(process.env.SystemRoot ?? '')) return false;
+  const program = windows ? path.join(process.env.SystemRoot, 'System32', 'clip.exe') : '/usr/bin/pbcopy';
+  const result = spawnSync(program, [], {
+    input: Buffer.from(json, windows ? 'utf16le' : 'utf8'),
+    timeout: 5000,
+    windowsHide: true,
+    env: windows ? process.env : { ...process.env, LC_ALL: 'en_US.UTF-8' },
+  });
+  return !result.error && result.status === 0;
+}
+
+export async function offerReport(report, { ask, print, ui, copy = copyReport }) {
+  const json = JSON.stringify(report);
+  const selected = report.launchers.find(row => row.selected);
+  print(ui.bold('Agent Doctor') + ' / ' + display(report.provider));
+  print(ui.ok('✓ Report ready') + (report.probed ? '' : ' · Files only'));
+  if (selected)
+    print(display(selected.path) + (selected.version ? ' · ' + display(selected.version) : ''));
+  print(ui.muted('Includes local paths. Copy only if you want them on your clipboard.'));
+  const choice = (await ask(ui.key('[C] Copy JSON report') + '   [V] View JSON   [Enter] Exit  ')).trim().toLowerCase();
+  if (choice === 'c') {
+    if (copy(json)) return print(ui.ok('✓ Copied') + ' · Choose Paste & analyze in your browser.');
+    print(ui.warn('Clipboard unavailable. Copy this JSON manually.'));
+  }
+  if (choice === 'v' || choice === 'c') print(json);
 }
 
 export function summary(report, ui, tool = 'agent-cli-maintenance') {

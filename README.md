@@ -11,11 +11,11 @@
 On macOS (Apple silicon or Intel) or Windows x64 with Node.js 20+, run either command in the affected terminal. `npx` downloads the tool. **`--probe` runs available launchers to read their versions.** Omit it to check files first if you are unsure which launchers to trust.
 
 ```sh
-npx @etoilee-ai/agent-cli-maintenance@0.6.5 doctor claude-code --probe --human
-npx @etoilee-ai/agent-cli-maintenance@0.6.5 doctor codex --probe --human
+npx @etoilee-ai/agent-cli-maintenance@0.6.6 doctor claude-code --probe --human
+npx @etoilee-ai/agent-cli-maintenance@0.6.6 doctor codex --probe --human
 ```
 
-Omit `--human` for JSON to paste into a checker. The report stays in that tab. Omit the provider to check both CLIs.
+Omit `--human` for JSON. Choose **Paste & analyze** in the checker or paste manually. The report stays in that tab. Omit the provider to check both CLIs. Replace `--human` with `--interactive` for one CLI and press **c** then Enter to copy the report.
 
 Follow the next step on the result card or open **View full report** for details. For stable npm installations, **Check for updates** queries npm for the official package name only. Other installations use their own update channel.
 
@@ -24,11 +24,11 @@ If the shell finds a different copy or no command, choose that result to review 
 Before changing anything, compare the selection with `type -a claude` on macOS or `Get-Command claude -All` in PowerShell. Substitute `codex` for `claude` as needed. Then [preview a repair](docs/node.md#interactive-repair-in-the-npm-cli) with either command.
 
 ```sh
-npx @etoilee-ai/agent-cli-maintenance@0.6.5 fix claude-code
-npx @etoilee-ai/agent-cli-maintenance@0.6.5 fix codex
+npx @etoilee-ai/agent-cli-maintenance@0.6.6 fix claude-code
+npx @etoilee-ai/agent-cli-maintenance@0.6.6 fix codex
 ```
 
-The interactive menu starts with a file inventory. Type `UPDATE` to authorize an update or `MOVE` to back up an eligible broken link. Press Enter to cancel a preview.
+The interactive menu starts with a file inventory. Use **m** for more options. Type `UPDATE` to authorize an update or `MOVE` to back up an eligible broken link. Press Enter to cancel a preview.
 
 ## For developers
 

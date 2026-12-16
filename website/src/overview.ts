@@ -4,6 +4,7 @@ import {
   updateStep,
   confirmationSteps,
   installationName,
+  installerCheck,
   compareStable,
   type Advice,
   type Goal,
@@ -59,6 +60,7 @@ function row(
 }
 
 type Handlers = {
+  unchanged: boolean;
   finish: () => void;
   remember: (goal?: Goal) => void;
   details: (back: () => void) => void;
@@ -97,7 +99,14 @@ export function overview(
     root.className = 'report compact' + (mark ? '' : ' followup');
     if (sample) add(root, 'small', 'Example', 'demo-flag');
     if (mark) {
-      if (state.kind !== 'verify') button('View full report', more, 'quiet report-link');
+      if (state.kind !== 'verify')
+        button(
+          actions.unchanged && (state.kind === 'ready' || state.kind === 'coexist')
+            ? 'View changes'
+            : 'View full report',
+          more,
+          'quiet report-link',
+        );
       icon(add(root, 'div', '', 'result-mark ' + mark), mark);
     } else if (verifying) button('View changes', more, 'back');
     else button('← Back', () => back(), 'back');
@@ -134,17 +143,20 @@ export function overview(
   }
   function home() {
     back = home;
-    if (state.kind === 'incomplete') {
+    if (state.kind === 'incomplete' || state.kind === 'available') {
       const { selected, minimum, previous } = state;
-      heading('Update incomplete', 'path');
+      const available = state.kind === 'available';
+      heading(available ? 'Ready to update' : 'Update incomplete', available ? 'update' : 'path');
       const change = compareStable(previous, selected.version!);
-      note(
-        change === 1
-          ? name + ' upgraded from ' + previous + '.'
-          : change === 0
-            ? 'Version unchanged.'
-            : 'Previous version · ' + previous,
-      );
+      if (available) add(root, 'code', selected.path, 'entry-path');
+      else
+        note(
+          change === 1
+            ? name + ' upgraded from ' + previous + '.'
+            : change === 0
+              ? 'Version unchanged.'
+              : 'Previous version · ' + previous,
+        );
       const diff = add(listing(), 'div', '', 'version-diff goal-diff');
       for (const [label, version] of [
         ['Current', selected.version!],
@@ -155,7 +167,10 @@ export function overview(
         add(cell, 'small', label);
         add(cell, 'code', version);
       }
-      primary(preview ? 'Review npm update' : 'Review installer', () => update(selected, minimum));
+      primary(
+        preview ? (available ? 'Preview update' : 'Review npm update') : 'Review installer',
+        () => update(selected, minimum),
+      );
       button('Recheck against ' + minimum, () => actions.recheck());
     } else if (state.kind === 'broken') {
       heading(
@@ -247,6 +262,7 @@ export function overview(
         }
       if (sample) finish();
       else {
+        if (actions.unchanged) note('Same path and version');
         const target = state.selected;
         const label =
           target.method === 'npm' && target.version && stableVersion(target.version)
@@ -263,13 +279,24 @@ export function overview(
   }
 
   function update(target: DoctorLauncher, minimum?: string) {
-    heading('Preview update');
-    add(root, 'code', target.path, 'entry-path');
     if (!preview) {
-      add(root, 'p', 'Check for updates with the original installer for this path.');
-      recheck(minimum ? { action: 'update', target, minimum } : undefined);
+      const check = installerCheck(data, target);
+      heading(check.title);
+      add(root, 'code', target.path, 'entry-path');
+      instructions(root, check, false, 'Copy check command');
+      button(
+        'Recheck setup',
+        () => actions.recheck(),
+        check.command ? 'quiet' : 'pill primary result-action',
+      );
+      if (minimum)
+        button('I updated · Verify version', () =>
+          actions.recheck({ action: 'update', target, minimum }),
+        );
       return;
     }
+    heading('Preview update');
+    add(root, 'code', target.path, 'entry-path');
     const panel = document.createElement('div');
     panel.hidden = true;
     const next = () => actions.recheck({ action: 'update', target, minimum });
@@ -280,11 +307,11 @@ export function overview(
       (active) => {
         panel.hidden = !active;
       },
-      minimum ? next : () => actions.recheck(),
+      () => actions.recheck(),
     );
     root.append(panel);
     instructions(panel, updateStep(preview, minimum), false);
-    panel.append(primary('Recheck setup', next));
+    panel.append(primary('I updated · Verify version', next));
   }
 
   async function checkUpdate(target: DoctorLauncher, check: HTMLButtonElement) {
@@ -301,7 +328,9 @@ export function overview(
       // Restart, report navigation and a new analysis can all race the request.
       if (!check.isConnected) return;
       back = home;
-      actions.remember(order === 1 ? { action: 'update', target, minimum: version } : undefined);
+      actions.remember(
+        order === 1 ? { action: 'update', target, minimum: version, previewOnly: true } : undefined,
+      );
       if (order !== 1) {
         heading(order === 0 ? 'Up to date' : 'Ahead of npm latest', 'ok');
         installation(listing(), target);

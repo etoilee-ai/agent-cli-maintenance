@@ -1,5 +1,5 @@
 import test from 'node:test';
-import { supportsFix } from '../src/advice.ts';
+import { compareStable, supportsFix } from '../src/advice.ts';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 const read = (file) => readFileSync('dist/' + file, 'utf8');
@@ -29,7 +29,10 @@ for (const path of ['', 'claude-code/', 'codex/']) {
     assert.doesNotMatch(html, /\bCatch\b/);
     if (path) {
       const command = html.match(/<code id="command"[^>]*>([^<]+)<\/code>/)[1];
-      const suffix = ' doctor ' + path.slice(0, -1) + ' --probe';
+      const interactive = process.env.LOCAL_DOCTOR
+        ? html.includes('data-guided="true"')
+        : compareStable('0.6.5', cli.version) === 1;
+      const suffix = ' doctor ' + path.slice(0, -1) + ' --probe' + (interactive ? ' --interactive' : '');
       assert.ok(command.endsWith(suffix));
       assert.ok(html.includes('id="recheck"'));
       // LOCAL_FIX can be scoped to the build command. Both local preview modes are valid.

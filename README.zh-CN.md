@@ -11,11 +11,11 @@
 支持 macOS（Apple 芯片或 Intel）和 Windows x64。使用 Node.js 20+，在出现问题的终端中任选一条命令。`npx` 会下载工具。**`--probe` 会运行可用的启动器来读取版本。** 如果还不确定是否信任它们，去掉 `--probe` 先检查文件。
 
 ```sh
-npx @etoilee-ai/agent-cli-maintenance@0.6.5 doctor claude-code --probe --human
-npx @etoilee-ai/agent-cli-maintenance@0.6.5 doctor codex --probe --human
+npx @etoilee-ai/agent-cli-maintenance@0.6.6 doctor claude-code --probe --human
+npx @etoilee-ai/agent-cli-maintenance@0.6.6 doctor codex --probe --human
 ```
 
-去掉 `--human` 即可获得网页检查器需要的 JSON，粘贴后只在当前标签页分析。省略 `claude-code` 或 `codex` 可同时检查两者。
+去掉 `--human` 即可获得 JSON。点击网页的 **Paste & analyze** 或手动粘贴，只在当前标签页分析。省略 `claude-code` 或 `codex` 可同时检查两者。单独检查一个 CLI 时，可以把 `--human` 换成 `--interactive`，按 **c** 再回车复制报告。
 
 按结果卡上的提示操作，或点 **View full report** 查看详情。对于通过 npm 安装的稳定版，点击 **Check for updates** 后，网页只用官方包名向 npm 查询最新版。其他安装方式沿用各自的更新渠道。
 
@@ -24,11 +24,11 @@ npx @etoilee-ai/agent-cli-maintenance@0.6.5 doctor codex --probe --human
 要更改安装，请先核对路径。用 macOS 的 `type -a claude` 或 PowerShell 的 `Get-Command claude -All` 查看实际顺序。检查 Codex 时把 `claude` 换成 `codex`。再任选一条命令[预览修复](docs/node.md#interactive-repair-in-the-npm-cli)。
 
 ```sh
-npx @etoilee-ai/agent-cli-maintenance@0.6.5 fix claude-code
-npx @etoilee-ai/agent-cli-maintenance@0.6.5 fix codex
+npx @etoilee-ai/agent-cli-maintenance@0.6.6 fix claude-code
+npx @etoilee-ai/agent-cli-maintenance@0.6.6 fix codex
 ```
 
-交互菜单先列出路径。输入 `UPDATE` 才会执行更新，输入 `MOVE` 才会备份符合条件的失效链接。回车可取消预览。
+交互菜单先列出路径。按 **m** 查看更多操作。输入 `UPDATE` 才会执行更新，输入 `MOVE` 才会备份符合条件的失效链接。回车可取消预览。
 
 ## 开发者接入
 

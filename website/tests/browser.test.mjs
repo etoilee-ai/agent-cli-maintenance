@@ -22,12 +22,14 @@ async function exercise(agent) {
   };
   const press = (s) => {
     const button = [...document.querySelectorAll('button')].find(
-      (b) => b.getClientRects().length && b.textContent.startsWith(s),
+      (b) => b.getClientRects().length && b.textContent.trim().startsWith(s),
     );
     if (!button) throw Error('Missing button ' + s + ' in ' + text());
     button.click();
   };
   const check = (value) => {
+    if (query('#input-error').dataset.summary) press('Paste a new report');
+    if (query('#json').hidden) press('Paste manually');
     query('#json').value = value;
     query('#json').dispatchEvent(new Event('input'));
     press('Analyze results');
@@ -42,21 +44,20 @@ async function exercise(agent) {
     owner: null,
   };
   const native = { ...npm, path: '~/.local/bin/' + cmd, method: 'native' };
-  const report = (rows, extra = {}) =>
-    check(
-      JSON.stringify({
-        provider,
-        os: 'macos',
-        arch: 'aarch64',
-        probed: true,
-        selection_problem: null,
-        automatic_update: true,
-        manual_reason: null,
-        findings: [],
-        launchers: rows,
-        ...extra,
-      }),
-    );
+  const json = (rows, extra = {}) =>
+    JSON.stringify({
+      provider,
+      os: 'macos',
+      arch: 'aarch64',
+      probed: true,
+      selection_problem: null,
+      automatic_update: true,
+      manual_reason: null,
+      findings: [],
+      launchers: rows,
+      ...extra,
+    });
+  const report = (rows, extra) => check(json(rows, extra));
   const select = (i) => document.querySelectorAll('.shell-picker input')[i].click();
   let requests = 0;
   window.fetch = async (url) => {
@@ -64,12 +65,34 @@ async function exercise(agent) {
     if (!url.endsWith(pkg.replace('/', '%2f') + '/latest')) throw Error(url);
     return Response.json({ name: pkg, version: '1.2.0' });
   };
+  let clipboard;
+  let reads = 0;
+  Object.defineProperty(navigator, 'clipboard', {
+    value: {
+      readText: async () => {
+        reads++;
+        if (!clipboard) throw Error('permission denied');
+        return clipboard;
+      },
+    },
+  });
+  const paste = async () => {
+    press('Paste & analyze');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  if (reads) throw Error('Unrequested clipboard read');
+  await paste();
+  expect('Clipboard unavailable');
   check('Agent Doctor / ' + otherName + ' · 1 launcher\nFiles only.');
   expect('Copy ' + otherName + ' JSON command');
   const retry = () => query('#input-error code').textContent;
   if (!retry().endsWith('doctor ' + other)) throw Error(retry());
   query('#probe').click();
   if (!retry().endsWith('doctor ' + other + ' --probe')) throw Error(retry());
+  check('Agent Doctor / ' + otherName + '\n✓ Report ready · Files only\n~/bin/tool');
+  expect('Copy ' + otherName + ' JSON command');
+  if (!retry().endsWith('doctor ' + other) || query('#probe').checked) throw Error(retry());
+  query('#probe').click();
   report([native]);
   expect('View full report');
   press('Review native update');
@@ -90,16 +113,39 @@ async function exercise(agent) {
   select(0);
   expect('back on PATH');
   press('Finish');
-  report([npm, { ...native, selected: false }]);
+  report([native, { ...npm, version: '1.2.0', selected: false }], {
+    findings: [{ code: 'older_selected_version', severity: 'warning', launcher: null }],
+  });
   press('Choose a version');
   select(1);
-  press('Review PATH order');
-  expect(native.path);
+  expect('Your shell uses the newer version');
+  expect('Keep npm 1.2.0');
+  if (text().includes('Copy test command') || text().includes('fix ' + agent))
+    throw Error('Alternate shell result exposed a repair');
+  press('Review ' + (codex ? 'Standalone' : 'Native'));
+  expect('Copy test command');
   select(0);
   expect('Which copy do you want to use?');
-  press('← Back');
-  press('Keep current version');
+  select(1);
+  press('Keep npm 1.2.0');
+  clipboard = json([npm]);
+  await paste();
+  expect(provider + ' is ready');
+  press('View full report');
+  press('Recheck setup');
   report([npm]);
+  expect('Same path and version');
+  expect('Check for updates');
+  press('View changes');
+  if (text().includes('Expected a newer version')) throw Error('Unexpected update advice');
+  press('Clear & start over');
+  report([native], { automatic_update: false, manual_reason: 'custom_path' });
+  press('Review native update');
+  expect('AGENT_CLI_' + cmd.toUpperCase() + '_PATH');
+  press('← Back');
+  press('Start new check');
+  await paste();
+  if (reads !== 3) throw Error('Unexpected clipboard reads');
   if (requests) throw Error('Unexpected registry access');
   press('Check for updates');
   await new Promise((resolve) => setTimeout(resolve, 20));
@@ -115,9 +161,28 @@ async function exercise(agent) {
   };
   checkFullReport();
   press('Preview update');
+  select(2);
+  press('Fix PATH');
+  press('Recheck setup');
+  report([native]);
+  expect('Selected path changed');
+  if (text().includes('wasn’t confirmed') || text().includes('--npm-target'))
+    throw Error('Applied preview to a different launcher');
+  press('Recheck setup');
+  report([npm, { ...native, version: '2.0.0', selected: false }], {
+    findings: [{ code: 'older_selected_version', severity: 'warning', launcher: null }],
+  });
+  expect('Older local version selected');
+  expect('npm target · 1.2.0');
+  if (text().includes('wasn’t confirmed')) throw Error('Preview reported a failed change');
+  press('Recheck setup');
+  report([npm]);
+  expect('Ready to update');
+  if (text().includes('Update incomplete')) throw Error('No update attempted');
+  press('Preview update');
   select(0);
   expect('fix ' + agent + ' --npm-target 1.2.0');
-  press('Recheck setup');
+  press('I updated · Verify version');
   report([{ ...npm, version: '1.1.0' }]);
   expect('Update incomplete');
   checkFullReport();
@@ -131,6 +196,22 @@ async function exercise(agent) {
   press('I see 1.2.0');
   expect('Update verified');
   if (requests !== 1) throw Error('Unexpected registry requests');
+  press('Finish');
+  report([npm], { automatic_update: false, manual_reason: 'missing_manager' });
+  press('Check for updates');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  press('Review installer');
+  expect('npm not found');
+  expect('type -a npm');
+  expect('Copy check command');
+  if (text().includes('fix ' + agent)) throw Error('Manual plan exposed an update');
+  press('← Back');
+  press('Back to result');
+  press('Start new check');
+  clipboard = 'x'.repeat(1024 * 1024 + 1);
+  await paste();
+  expect('exceeds 1 MiB');
+  if (query('#json').value) throw Error('Oversized report retained');
 }
 
 for (const agent of ['codex', 'claude-code']) {

@@ -38,6 +38,9 @@ let agent = checker.dataset.agent as Agent;
 let product = providers[agent];
 const form = document.querySelector('form')!;
 const input = document.querySelector('textarea')!;
+const paste = document.querySelector<HTMLButtonElement>('#paste')!;
+const manualPaste = document.querySelector<HTMLButtonElement>('#manual-paste')!;
+let readId = 0;
 const error = document.querySelector<HTMLElement>('.alert')!;
 const results = document.querySelector<HTMLElement>('#results')!;
 const report = results.querySelector<HTMLElement>('.report')!;
@@ -268,6 +271,7 @@ function options(more: Step[], sample: boolean) {
 const footer = results.querySelector<HTMLElement>('.formbuttons')!;
 
 function show(data: DoctorReport, sample: boolean) {
+  readId++;
   form.hidden = true;
   results.hidden = false;
   const change = !sample && lastReport ? comparison(lastReport, data) : null;
@@ -277,11 +281,16 @@ function show(data: DoctorReport, sample: boolean) {
     data,
     checker.dataset.tool!,
     checker.dataset.guided === 'true',
-    change?.unchanged,
+    change?.unchanged && !!pending && !pending.goal.previewOnly,
   );
 
   const state = resultFor(data, plan, result, sample ? undefined : pending?.goal);
   const goalForReport = () => (sample ? undefined : npmGoal(data, pending));
+  function selectGoal(next?: Goal) {
+    if (!next) return;
+    if (next.action === 'update' && pending && goalForReport()) pending.goal.previewOnly = false;
+    else pending = { before: data, goal: next };
+  }
   const [firstStep, ...more] = plan.steps.map((step) => updateStep(step, goalForReport()));
   if (!sample) {
     input.value = '';
@@ -356,13 +365,14 @@ function show(data: DoctorReport, sample: boolean) {
   if (state) {
     footer.hidden = true;
     overview(report, state, data, plan, sample, {
+      unchanged: !!change?.unchanged && !pending,
       finish: returnToForm,
       remember: (goal) => {
         pending = goal ? { before: data, goal } : undefined;
       },
       details,
       recheck: (next) => {
-        if (next && state.kind !== 'incomplete') pending = { before: data, goal: next };
+        selectGoal(next);
         startRecheck(data.probed);
       },
     });
@@ -395,6 +405,7 @@ function show(data: DoctorReport, sample: boolean) {
   const panel = document.createElement('section');
   panel.className = 'next';
   if (change) showChange(change);
+  if (result === 'preview' && goalForReport()) add(report, 'p', 'npm target · ' + goalForReport());
   if (pending && (result === 'missed' || result === 'mismatch')) {
     add(
       report,
@@ -465,10 +476,10 @@ function show(data: DoctorReport, sample: boolean) {
         recheck.hidden = !!selection;
       },
       () => {
-        if (selection && !(selection.action === 'update' && goalForReport()))
-          pending = { before: data, goal: selection };
+        selectGoal(selection);
         startRecheck(true);
       },
+      returnToForm,
     );
   }
   if (firstStep.offPath && more.length) {
@@ -557,10 +568,13 @@ function setError(message: string) {
 }
 
 function summaryHelp(target: Agent) {
+  input.hidden = analyzeButton.hidden = paste.hidden = true;
+  manualPaste.hidden = false;
+  manualPaste.textContent = 'Paste a new report';
   error.replaceChildren();
   error.dataset.summary = target;
   const name = providers[target].provider;
-  const title = name + ' summary detected';
+  const title = name + ' needs a JSON report';
   add(error, 'strong', title);
   instructions(
     error,
@@ -593,6 +607,8 @@ function analyze(target: Agent) {
     if (err instanceof TerminalSummary) {
       if (err.filesOnly) setProbe(false);
       summaryHelp(agents.find((key) => providers[key].provider === err.provider) ?? agent);
+      error.querySelector('button')?.focus();
+      return;
     } else if (err instanceof ReportMismatch) {
       const next = agents.find((key) => providers[key].provider === err.provider);
       if (next) {
@@ -606,8 +622,48 @@ function analyze(target: Agent) {
   }
 }
 
+function pasteMode(manual: boolean) {
+  readId++;
+  paste.disabled = false;
+  input.hidden = analyzeButton.hidden = !manual;
+  manualPaste.hidden = paste.hidden = manual;
+  manualPaste.textContent = 'Paste manually';
+}
+
+manualPaste.onclick = () => {
+  const retry = !!error.dataset.summary;
+  setError('');
+  input.value = '';
+  pasteMode(!retry);
+  (retry ? paste : input).focus();
+};
+paste.onclick = async () => {
+  const id = ++readId;
+  paste.disabled = true;
+  let value: string;
+  try {
+    value = await navigator.clipboard.readText();
+  } catch {
+    if (id !== readId) return;
+    pasteMode(true);
+    setError('Clipboard unavailable. Paste the JSON manually.');
+    input.focus();
+    return;
+  }
+  if (id !== readId) return;
+  pasteMode(true);
+  setError('');
+  if (tooLarge(value)) {
+    setError(sizeError);
+    input.focus();
+    return;
+  }
+  input.value = value;
+  analyze(agent);
+};
 form.onsubmit = (event) => {
   event.preventDefault();
+  if (input.hidden) return;
   analyze(suggestedAgent ?? agent);
 };
 input.onpaste = (event) => {
@@ -646,6 +702,7 @@ recheck.onclick = () => {
 
 function startRecheck(withVersions: boolean) {
   if (!lastReport) return;
+  pasteMode(false);
   report.replaceChildren();
   archive.replaceChildren();
   const card = add(archive, 'div', '', 'report');
@@ -664,6 +721,7 @@ function startRecheck(withVersions: boolean) {
 }
 
 function resetChecker() {
+  pasteMode(false);
   clearPrevious();
   setProbe(probe.defaultChecked);
   input.value = '';
@@ -674,6 +732,7 @@ function resetChecker() {
 }
 function returnToForm() {
   if (reset.dataset.sample === 'true' && !results.hidden) {
+    paste.disabled = false;
     results.hidden = true;
     report.replaceChildren();
     form.hidden = false;
@@ -693,14 +752,20 @@ function setProbe(enabled: boolean) {
   rerun.textContent =
     pending && !enabled
       ? 'Files only. To verify the change, turn on Check versions if you trust every launcher.'
-      : pending?.goal.minimum
-        ? 'Recheck ' +
-          pending.goal.target.path +
-          ' against ' +
-          pending.goal.minimum +
-          '. Paste the new JSON below.'
-        : 'Run the command again and paste the new JSON to compare with your previous report.';
-  command.textContent = command.dataset.prefix! + agent + (enabled ? ' --probe' : '');
+      : pending?.goal.previewOnly
+        ? 'Check the selected path again before updating.'
+        : pending?.goal.minimum
+          ? 'Recheck ' +
+            pending.goal.target.path +
+            ' against ' +
+            pending.goal.minimum +
+            '. Paste the new JSON below.'
+          : 'Run the command again and paste the new JSON to compare with your previous report.';
+  command.textContent =
+    command.dataset.prefix! +
+    agent +
+    (enabled ? ' --probe' : '') +
+    (command.dataset.interactive === 'true' ? ' --interactive' : '');
   copy.textContent = 'Copy';
 }
 probe.onchange = () => {

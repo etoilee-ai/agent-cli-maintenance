@@ -2,11 +2,11 @@
 
 Three static Astro pages for the Agent CLI Maintenance project. The browser reads pasted reports locally. No backend, analytics or model API is required. The only promotional destination is HeyDeer.
 
-Both checkers suggest `doctor <provider> --probe` by default. This runs available launchers to read their versions. Uncheck **Check versions** before copying to inspect files only. The CLI itself still requires an explicit `--probe` to run launchers.
+Both checkers suggest `doctor <provider> --probe` by default. This runs available launchers to read their versions. Uncheck **Check versions** before copying to inspect files only. For npm versions after 0.6.5, the command adds `--interactive` for optional clipboard transfer. The checker reads the clipboard only on **Paste & analyze**. Use **Paste manually** if clipboard access is unavailable.
 
 The result card highlights the next action. Use **View full report** for all launchers and guidance. Analysis is offline. For a measured stable npm installation, clicking **Check for updates** requests the official package’s latest version from registry.npmjs.org without sending the report, installed version or paths. Other installation methods use their original installer. The page never changes a local installation.
 
-If you paste a terminal summary, use the suggested JSON command to retry. With multiple measured copies on PATH, confirm your shell selection to compare eligible directories. Review any PATH change yourself, reopen the terminal and recheck against your choice. The checker keeps the original goal and latest report in memory until you finish, clear or leave the page. Only fixed directory templates can produce a copyable PATH test. Custom paths get manual guidance. The optional npm target comes from the validated registry response.
+If you paste a terminal summary, use the suggested JSON command to retry. With multiple measured copies on PATH, keep the one your terminal already uses or review the other directory. Test a trusted change before saving it. The checker keeps the original goal and latest report in memory until you finish, clear or leave the page. Only fixed directory templates can produce a copyable PATH test. Custom paths get manual guidance. The optional npm target comes from the validated registry response. Choose **I updated · Verify version** after updating in the terminal. A PATH recheck alone keeps the update available.
 
 ## Local preview on macOS
 

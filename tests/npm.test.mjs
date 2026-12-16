@@ -153,6 +153,7 @@ function fixSession(answers, overrides = {}) {
   const launch = { executable: '/bin/codex', resolved: '/bin/codex', method: 'native', ...overrides.launch };
   const calls = [];
   const output = [];
+  const prompts = [];
   const invoke = async (op, agent, options) => {
     assert.equal(agent, overrides.agent ?? 'codex');
     calls.push([op, options]);
@@ -168,7 +169,7 @@ function fixSession(answers, overrides = {}) {
         ],
       },
       resolve: options.bindProbe ? { ...launch, probe_key: 'fixture-key' } : launch,
-      inspect: { ...launch, version: '0.9.0' },
+      inspect: { ...launch, version: overrides.version ?? '0.9.0' },
       plan: {
         executable: launch.executable,
         method: 'native',
@@ -190,11 +191,15 @@ function fixSession(answers, overrides = {}) {
   return {
     calls,
     output,
+    prompts,
     done: guide(overrides.agent ?? 'codex', {
       npmTarget: overrides.npmTarget,
       invoke,
       print: line => output.push(line),
-      ask: async () => answers.shift() ?? '',
+      ask: async question => {
+        prompts.push(question);
+        return answers.shift() ?? '';
+      },
       request:
         overrides.request ??
         (async () => {
@@ -550,7 +555,7 @@ test('fix isolates rejected desktop entries and version failures but stops on st
   }
 });
 
-const { doctorPath, palette, summary, help } = await import(pathToFileURL(join(root, 'npm/terminal.mjs')).href);
+const { doctorPath, palette, summary, help, offerReport } = await import(pathToFileURL(join(root, 'npm/terminal.mjs')).href);
 
 test('npx removes only its own PATH prefix, retaining project bins on the original PATH', async () => {
   const { win32, posix } = await import('node:path');
@@ -612,6 +617,7 @@ test('doctor human and JSON modes agree in an npx project without probing inject
     }
     const args = ['doctor', 'claude-code', '--probe'];
     const report = JSON.parse(check(args));
+    assert.deepEqual(JSON.parse(check([...args, '--interactive'])), report);
     assert.equal(report.launchers.find(r => r.selected).version, '2.1.89');
     assert.match(check([...args, '--human']), /2\.1\.89.*Selected by Doctor/);
     assert.match(check(['doctor', 'claude-code', '--human']), /Files only/);
@@ -690,6 +696,63 @@ test('only a measured outdated npm copy gets an update recommendation, and faile
 });
 
 for (const [agent, pkg] of [['codex', '@openai/codex'], ['claude-code', '@anthropic-ai/claude-code']]) {
+  test(agent + ' copies only on request and falls back to complete JSON', async () => {
+    const report = {
+      provider: agent === 'codex' ? 'Codex' : 'Claude Code',
+      probed: true,
+      launchers: [{ selected: true, path: '~/测试/bin/' + agent, version: '1.2.0' }],
+    };
+    for (const key of ['', 'v', 'c', 'C']) {
+      const lines = [], copied = [];
+      await offerReport(report, {
+        ask: async () => key,
+        print: line => lines.push(line),
+        ui: palette({}),
+        copy: json => { copied.push(json); return key === 'C'; },
+      });
+      const json = JSON.stringify(report);
+      assert.deepEqual(copied, key.toLowerCase() === 'c' ? [json] : []);
+      assert.equal(lines.includes(json), key === 'v' || key === 'c');
+      assert.equal(lines.join(' ').includes('✓ Copied'), key === 'C');
+    }
+    for (const args of [[], [agent, '--human'], [agent, '--probe', '--probe']]) {
+      const invalid = spawnSync(process.execPath, [join(root, 'npm/cli.mjs'), 'doctor', ...args, '--interactive'],
+        { encoding: 'utf8', timeout: 5000 });
+      assert.equal(invalid.status, 2, invalid.stderr);
+    }
+  });
+
+  test(agent + ' finishes at or above the npm goal and keeps manual options available', async () => {
+    const executable = join(process.env.PATH.split(process.platform === 'win32' ? ';' : ':').find(isAbsolute),
+      agent === 'codex' ? 'codex' : 'claude');
+    for (const version of ['1.2.0', '1.3.0']) {
+      const run = fixSession(['v', 'y', 'm', 'p', ''], {
+        agent, version, launch: {method: 'npm', executable, resolved: executable}, npmTarget: '1.2.0',
+      });
+      await run.done;
+      const text = run.output.join('\n');
+      assert.match(text, /Update goal reached[\s\S]*Target +1\.2\.0[\s\S]*\[Enter\] Finish/);
+      assert.doesNotMatch(text, /Preview npm update/);
+      assert.match(text, /Review cleanup[\s\S]*Check the shell/);
+      assert.ok(!run.calls.some(([op]) => op === 'plan' || op === 'update'));
+    }
+  });
+
+  test(agent + ' walks through the local check, review and fresh shell verification', async () => {
+    const command = agent === 'codex' ? 'codex' : 'claude';
+    const executable = join(process.env.PATH.split(process.platform === 'win32' ? ';' : ':').find(isAbsolute), command);
+    const run = fixSession(['V', 'Y', 'L', 'U', 'UPDATE', 'p'], {
+      agent, launch: {method: 'npm', executable, resolved: executable},
+      plan: {method: 'npm'}, request: async () => Response.json({name: pkg, version: '1.0.0'}),
+    });
+    await run.done;
+    assert.match(run.output.join('\n'), /1 Check[\s\S]*2 Review[\s\S]*3 Verify[\s\S]*Verified update/);
+    assert.match(run.output.join('\n'), new RegExp(command + ' --version'));
+    assert.match(run.prompts.at(-1), /I see 1\.0\.0.*Different result/);
+    assert.equal(run.calls.filter(([op]) => op === 'update').length, 1);
+    assert.equal(run.calls.at(-1)[0], 'resolve');
+  });
+
   test(agent + ' reports the advertised npm goal and requires a fresh preview and UPDATE for a retry', async () => {
     const npm = { agent, launch: { method: 'npm' }, plan: { method: 'npm' } };
     for (const online of [true, false]) {

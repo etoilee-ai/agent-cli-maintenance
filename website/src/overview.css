@@ -375,6 +375,25 @@
 .shell-help:empty {
   display: none;
 }
+.shell-help h3 {
+  margin-bottom: 14px;
+}
+.shell-version {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.shell-help .quiet {
+  display: block;
+  margin: 14px auto;
+  color: var(--soft);
+}
+.shell-help .result-action {
+  margin-top: 18px;
+}
+@media (max-width: 650px) {
+  .shell-version .result-version {
+    grid-column: 2;
+  }
+}
 .shell-help,
 .shell-note,
 .path-test,
@@ -434,4 +453,34 @@
 }
 #input-error[data-summary] .instructions {
   color: var(--soft);
+}
+.copy-hint {
+  font-size: 14px;
+  color: var(--soft);
+  margin: 0 0 12px;
+}
+#command {
+  text-wrap: balance;
+}
+.copy-hint kbd {
+  font: 600 13px var(--mono);
+  padding: 1px 5px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+#paste {
+  width: 100%;
+  min-height: 54px;
+  font-weight: 650;
+  font-size: 18px;
+  gap: 10px;
+}
+#manual-paste {
+  color: var(--soft);
+  min-height: 44px;
+}
+.checker form:has([data-summary]) .copy-hint,
+.checker form:has([data-summary]) #example {
+  display: none;
 }

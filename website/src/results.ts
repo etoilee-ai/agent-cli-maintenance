@@ -10,13 +10,13 @@ import {
 } from './advice.ts';
 
 type Outcome = ReturnType<typeof outcome>;
-type Success = Exclude<Outcome, 'missed' | 'mismatch' | 'unmeasured' | null>;
+type Success = Exclude<Outcome, 'preview' | 'missed' | 'mismatch' | 'unmeasured' | null>;
 type Selection = { selected: DoctorLauncher };
 export type Result =
   | ({ kind: 'ready' | 'coexist' | 'path' } & Selection)
   | ({ kind: 'choose'; choices: NonNullable<ReturnType<typeof pathChoices>> } & Selection)
   | ({ kind: 'verify'; success: Success } & Selection)
-  | ({ kind: 'incomplete'; minimum: string; previous: string } & Selection)
+  | ({ kind: 'available' | 'incomplete'; minimum: string; previous: string } & Selection)
   | { kind: 'broken'; broken: DoctorLauncher; selected?: DoctorLauncher };
 
 // Use the full diagnosis for ambiguous reports. A compact success must never
@@ -30,7 +30,7 @@ export function resultFor(
   const rows = data.launchers;
   const selected = rows.find((row) => row.selected);
   if (
-    result === 'missed' &&
+    (result === 'missed' || (result === 'preview' && plan.tone === 'good')) &&
     goal?.action === 'update' &&
     goal.minimum &&
     goal.target.method === 'npm' &&
@@ -45,8 +45,14 @@ export function resultFor(
     data.findings.every((f) => f.severity === 'info') &&
     compareStable(selected.version, goal.minimum) === 1
   )
-    return { kind: 'incomplete', selected, minimum: goal.minimum, previous: goal.target.version };
+    return {
+      kind: result === 'preview' ? 'available' : 'incomplete',
+      selected,
+      minimum: goal.minimum,
+      previous: goal.target.version,
+    };
   if (
+    result === 'preview' ||
     result === 'missed' ||
     result === 'unmeasured' ||
     result === 'mismatch' ||
