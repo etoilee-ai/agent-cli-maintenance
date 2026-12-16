@@ -60,3 +60,6 @@ export const providers = {
 export type Agent = keyof typeof providers;
 export const agents = Object.keys(providers) as Agent[];
 export const url = (agent?: Agent) => (agent ? base + agent + '/' : base);
+
+export const developers = base + 'developers/';
+export const languages = ['TypeScript', 'Rust', 'Swift'] as const;

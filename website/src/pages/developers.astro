@@ -1,0 +1,93 @@
+---
+import Layout from '../components/Layout.astro'
+import { languages, repo } from '../site'
+
+const docs = repo + '/blob/main/docs/'
+const examples = {
+  TypeScript: {
+    setup: 'Use Node.js 20+ and an ES module on macOS or Windows x64. The npm package includes the native executable.',
+    install: 'npm install @etoilee-ai/agent-cli-maintenance',
+    guide: docs + 'node.md#typed-asynchronous-client',
+    code: `import { run } from '@etoilee-ai/agent-cli-maintenance/client';
+
+const result = await run('doctor', 'codex');
+if (result.kind === 'error') {
+  console.error(result.error);
+} else {
+  console.log(result.value.launchers);
+}`,
+  },
+  Rust: {
+    setup: 'Use Rust 1.97+ on macOS or Windows x64. This example is synchronous. In an async host, use client.spawn to keep blocking work off the event loop.',
+    install: 'cargo add agent-cli-maintenance',
+    guide: docs + 'rust.md#recommended-facade',
+    code: `use agent_cli_maintenance::{MaintenanceClient, OperationOptions, providers};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = MaintenanceClient::from_process()?;
+    let report = client.doctor(
+        providers::CODEX, &OperationOptions::default(), false,
+    )?;
+    println!("{:?}", report.launchers);
+    Ok(())
+}`,
+  },
+  Swift: {
+    setup: 'On macOS 13+ with Swift 6, add this repository in SwiftPM and link AgentCLIMaintenance. Bundle the matching native executable and pass its URL to this function.',
+    install: repo + '.git',
+    guide: repo + '/tree/main/examples/swift-app',
+    code: `import AgentCLIMaintenance
+import Foundation
+
+func checkCodex(bundledTool: URL) async throws {
+    let client = MaintenanceClient(executable: bundledTool)
+    let report = try await client.doctor(.codex)
+    print(report.value.launchers)
+}`,
+  },
+}
+---
+<Layout developerPage>
+  <div class="lead">
+    <h1>Agent CLI <span>Maintenance</span></h1>
+    <p>Find the copy of Claude Code or Codex CLI your app launches. These examples list local launchers without running them.</p>
+    <div class="center">
+      {languages.map(language=><a class="pill" href={'#'+language.toLowerCase()}>{language}</a>)}
+      <a class="pill" href={docs+'protocol.md#doctor-reports'}>JSON protocol ↗</a>
+    </div>
+  </div>
+  {languages.map(language=>{
+    const example = examples[language]
+    return (
+      <section class="section two" id={language.toLowerCase()}>
+        <div>
+          <div class="eyebrow">Quick start</div>
+          <h2>{language}</h2>
+          <p>{example.setup}</p>
+          <a class="inline" href={example.guide}>{language} integration guide ↗</a>
+        </div>
+        <div class="editor">
+          <pre><code>{example.install}</code></pre>
+          <pre><code>{example.code}</code></pre>
+        </div>
+      </section>
+    )
+  })}
+  <section class="section">
+    <h2>From diagnosis to an update</h2>
+    <p>For Claude Code, replace the Codex provider with <code>'claude-code'</code> in TypeScript,
+      <code>providers::CLAUDE_CODE</code> in Rust or <code>.claudeCode</code> in Swift.</p>
+    <p>Run the check in your app’s launch environment. Your terminal may use a different PATH.
+      Doctor paths are for display only. Use <a href={docs+'protocol.md#choosing-among-installations'}>discovery</a> to select a launcher.</p>
+    <p>Preview an update for that installation, get confirmation and verify the path and version afterward.
+      See the <a href={docs+'examples.md'}>runnable examples</a> for updates, cancellation and recovery.</p>
+  </section>
+</Layout>
+<style>
+  .center { margin-top: 24px; }
+  .section { border-top: 1px solid var(--line); padding-block: clamp(32px, 5vw, 60px); scroll-margin-top: 16px; }
+  .section:target .eyebrow:before { background: #b5aafa; }
+  .two { grid-template-columns: 2fr minmax(0, 3fr); }
+  .section p a { color: var(--blueink); text-decoration: underline; }
+  pre + pre { border-top: 1px solid var(--line); background: var(--paper); }
+</style>

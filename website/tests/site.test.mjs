@@ -8,14 +8,15 @@ const origin = process.env.SITE_ORIGIN ?? 'https://etoilee-ai.github.io';
 const base = process.env.SITE_BASE ?? '/agent-cli-maintenance/';
 const sitemap = read('sitemap.xml');
 const titles = new Set();
-for (const path of ['', 'claude-code/', 'codex/']) {
+const checkers = ['claude-code/', 'codex/'];
+for (const path of ['', ...checkers, 'developers/']) {
   test('static metadata and paths for ' + base + path, () => {
     const html = read(path + 'index.html');
     const url = new URL(base + path, origin).href;
     assert.ok(sitemap.includes('<loc>' + url + '</loc>'));
     assert.ok(html.includes('rel="canonical" href="' + url + '"'));
     assert.ok(html.includes('property="og:url" content="' + url + '"'));
-    assert.equal(html.match(/<h1>/g).length, 1);
+    assert.equal(html.match(/<h1\b/g).length, 1);
     const title = html.match(/<title>(.*?)<\/title>/)[1];
     assert.ok(!titles.has(title));
     titles.add(title);
@@ -27,7 +28,8 @@ for (const path of ['', 'claude-code/', 'codex/']) {
     assert.ok(existsSync('dist/' + new URL(schema.image).pathname.slice(base.length)));
     assert.ok(html.includes('https://heydeer.ai/'));
     assert.doesNotMatch(html, /\bCatch\b/);
-    if (path) {
+    assert.ok(html.includes('href="' + base + 'developers/"'));
+    if (checkers.includes(path)) {
       const command = html.match(/<code id="command"[^>]*>([^<]+)<\/code>/)[1];
       const interactive = process.env.LOCAL_DOCTOR
         ? html.includes('data-guided="true"')
@@ -47,7 +49,27 @@ for (const path of ['', 'claude-code/', 'codex/']) {
     }
     for (const [, link] of html.matchAll(/(?:src|href)="(\/[^"]*)"/g)) {
       assert.ok(link.startsWith(base), link);
-      assert.ok(existsSync('dist/' + link.slice(base.length)), link);
+      const [file, id] = link.slice(base.length).split('#');
+      assert.ok(existsSync('dist/' + file), link);
+      if (id) assert.ok(read(file + 'index.html').includes('id="' + id + '"'), link);
     }
   });
 }
+
+test('home links both checkers and all quick starts before the PATH simulator', () => {
+  const home = read('index.html');
+  const [entries, simulator] = home.split('<main>')[1].split('id="simulator"');
+  for (const path of checkers) {
+    assert.ok(entries.includes('href="' + base + path + '"'));
+    assert.ok(simulator.includes('data-demo="' + path.slice(0, -1) + '"'));
+  }
+  assert.ok(entries.includes('href="#simulator"'));
+  const guides = read('developers/index.html').replaceAll('&#39;', "'");
+  for (const lang of ['typescript', 'rust', 'swift']) {
+    assert.ok(entries.includes('href="' + base + 'developers/#' + lang + '"'));
+    assert.ok(guides.includes('href="#' + lang + '"'));
+  }
+  assert.match(guides, /run\('doctor', 'codex'\)/);
+  assert.match(guides, /client\.doctor\(\s*providers::CODEX/);
+  assert.match(guides, /try await client\.doctor\(\.codex\)/);
+});

@@ -1,6 +1,6 @@
 # Agent Doctor
 
-Three static Astro pages for the Agent CLI Maintenance project. The browser reads pasted reports locally. No backend, analytics or model API is required. The only promotional destination is HeyDeer.
+The static Astro homepage links to the two CLI checkers, the PATH simulator and a developer page with TypeScript, Rust and Swift quick starts. The browser reads pasted reports locally. No backend, analytics or model API is required. The only promotional destination is HeyDeer.
 
 Both checkers suggest `doctor <provider> --probe` by default. This runs available launchers to read their versions. Uncheck **Check versions** before copying to inspect files only. For npm versions after 0.6.5, the command adds `--interactive` for optional clipboard transfer. The checker reads the clipboard only on **Paste & analyze**. Use **Paste manually** if clipboard access is unavailable.
 
