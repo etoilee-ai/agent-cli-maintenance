@@ -26,8 +26,6 @@ for (const path of ['', ...checkers, 'developers/']) {
     );
     assert.equal(schema.url, url);
     assert.ok(existsSync('dist/' + new URL(schema.image).pathname.slice(base.length)));
-    assert.ok(html.includes('https://heydeer.ai/'));
-    assert.doesNotMatch(html, /\bCatch\b/);
     assert.ok(html.includes('href="' + base + 'developers/"'));
     if (checkers.includes(path)) {
       const command = html.match(/<code id="command"[^>]*>([^<]+)<\/code>/)[1];
@@ -58,6 +56,27 @@ for (const path of ['', ...checkers, 'developers/']) {
     }
   });
 }
+
+test('both languages link to the same two developer tools on every page', () => {
+  for (const prefix of ['', 'zh-cn/']) {
+    for (const path of ['', ...checkers, 'developers/']) {
+      const html = read(prefix + path + 'index.html');
+      const nav = html.match(/<nav\b[^>]*>(.*?)<\/nav>/s)[1];
+      assert.ok(nav.includes('href="#tools"'));
+      assert.ok(nav.includes(prefix ? '更多工具' : 'More tools'));
+      const tools = html.match(/<section [^>]*id="tools"[^>]*>(.*?)<\/section>/s)[1];
+      const links = [...tools.matchAll(/<a [^>]*href="([^"]+)".*?<\/a>/gs)];
+      assert.equal(links.length, 2);
+      assert.equal(links[0][1], 'https://github.com/etoilee-ai/catch');
+      assert.equal(
+        links[1][1].replaceAll('&amp;', '&'),
+        'https://heydeer.ai/?utm_source=agent-doctor&utm_medium=referral&utm_content=review',
+      );
+      assert.ok(links[0][0].includes(prefix ? '对话搜索' : 'Chat search'));
+      assert.ok(links[1][0].includes(prefix ? '代码审查' : 'Code review'));
+    }
+  }
+});
 
 test('localized demo links and social previews', () => {
   const images = new Set();

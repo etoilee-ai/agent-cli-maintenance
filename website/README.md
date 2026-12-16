@@ -1,6 +1,6 @@
 # Agent Doctor
 
-The static Astro homepage links to the two CLI checkers, the PATH simulator and a developer page with TypeScript, Rust and Swift quick starts. The browser reads pasted reports locally. No backend, analytics or model API is required. The only promotional destination is HeyDeer.
+The static Astro homepage links to the two CLI checkers, the PATH simulator and a developer page with TypeScript, Rust and Swift quick starts. The browser reads pasted reports locally. No backend, analytics or model API is required. The **More tools** link jumps to cards for Catch (conversation search) and HeyDeer (pull request review). All logos and illustrations are served locally.
 
 English uses the original URLs. Simplified Chinese is available under `/zh-cn/` relative to the site base. The header switches languages on the same page. Keep both strings in each `t(english, chinese)` call up to date. Only translate interface text. Commands, protocol fields and pasted values must stay unchanged.
 

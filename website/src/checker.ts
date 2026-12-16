@@ -639,7 +639,7 @@ function selectAgent(next: Agent) {
     image,
   });
   document.querySelectorAll<HTMLAnchorElement>('nav a').forEach((link) => {
-    if (link.pathname === url(agent)) link.setAttribute('aria-current', 'page');
+    if (!link.hash && link.pathname === url(agent)) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   });
   document.querySelector('#agent-name')!.textContent = product.name;

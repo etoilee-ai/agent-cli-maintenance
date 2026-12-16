@@ -1,0 +1,191 @@
+---
+import { translate, type Locale } from '../locale'
+import { base, review } from '../site'
+
+interface Props { locale: Locale }
+const t = translate(Astro.props.locale)
+const tools = [
+  {
+    name: 'Catch',
+    logo: 'catch.png',
+    illustration: 'chat.svg',
+    href: 'https://github.com/etoilee-ai/catch',
+    category: t('Chat search', '对话搜索'),
+    description: t(
+      'Search past Claude Code conversations from Codex.',
+      '在 Claude Code 里聊过的需求，换到 Codex 也能查到原话。',
+    ),
+    action: t('View on GitHub', '在 GitHub 查看'),
+  },
+  {
+    name: 'HeyDeer',
+    logo: 'deer.svg',
+    illustration: 'review.svg',
+    href: review + '&utm_content=review',
+    category: t('Code review', '代码审查'),
+    description: t(
+      'Get automatic GitHub PR reviews. Free for open source.',
+      '合并前自动审查 GitHub PR，指出潜在问题。开源项目免费。',
+    ),
+    action: t('Visit HeyDeer', '访问 HeyDeer'),
+  },
+]
+---
+<section id="tools" aria-labelledby="tools-title">
+  <h2 id="tools-title">{t('More developer tools', '更多开发工具')}</h2>
+  <div class="tool-grid">
+    {tools.map(tool => (
+      <a class="tool-card" href={tool.href} target="_blank" rel="noopener noreferrer">
+        <div class="tool-brand">
+          <img src={base + tool.logo} alt="" width="36" height="36"/>
+          <h3>{tool.name}</h3>
+          <span>{tool.category}</span>
+        </div>
+        <p>{tool.description}</p>
+        <span class="tool-action">
+          {tool.action}
+          <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 13 13 3M4 3h9v9"/>
+          </svg>
+        </span>
+        <img class="illustration" src={base + tool.illustration} width="168" height="136" alt="" loading="lazy"/>
+      </a>
+    ))}
+  </div>
+</section>
+
+<style>
+  h2 {
+    text-align: center;
+    font-size: clamp(22px, 3vw, 26px);
+    margin-bottom: 20px;
+    line-height: 1.3;
+    font-weight: 700;
+  }
+  .tool-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 1fr;
+    gap: 22px;
+  }
+  .tool-card {
+    --accent: #5b40ab;
+    --line: #dfd8fa;
+    --tile: #edeaff;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    position: relative;
+    isolation: isolate;
+    gap: 12px;
+    padding: clamp(18px, 2.1vw, 26px);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    background: #f7f6ff;
+  }
+  .tool-card:last-child {
+    --accent: #875500;
+    --line: #f0deb0;
+    --tile: #fff1d2;
+    background: #fffaf0;
+  }
+  .tool-card::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: conic-gradient(var(--tile) 25%, transparent 0 50%, var(--tile) 0 75%, transparent 0) 0 0 / 18px 18px;
+    mask-image: linear-gradient(90deg, transparent 31%, black 92%);
+    z-index: -1;
+  }
+  .tool-card:is(:hover, :focus-visible) {
+    filter: none;
+    text-decoration: none;
+    border-color: var(--accent);
+    box-shadow: 0 3px 0 var(--line);
+  }
+  .tool-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .tool-brand img {
+    border-radius: 28%;
+    box-shadow: 0 0 0 1px #0001;
+  }
+  h3 {
+    font-size: 24px;
+    line-height: 1;
+    letter-spacing: -0.04em;
+  }
+  .tool-brand span {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent);
+    padding: 3px 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: #ffffff83;
+  }
+  p {
+    max-width: 67%;
+    color: #504e49;
+    font-size: clamp(14px, 1.35vw, 16px);
+    line-height: 1.6;
+    text-wrap: balance;
+  }
+  .tool-action {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--accent);
+    font-weight: 650;
+    margin-top: auto;
+  }
+  .illustration {
+    position: absolute;
+    top: 50%;
+    right: 3%;
+    width: 32%;
+    height: auto;
+    transform: translateY(-50%);
+    z-index: -1;
+  }
+  @media (max-width: 1000px) {
+    .tool-brand {
+      gap: 8px;
+    }
+    .tool-brand img {
+      width: 30px;
+      height: 30px;
+    }
+    h3 {
+      font-size: 21px;
+    }
+    .tool-brand span {
+      font-size: 11px;
+      padding: 2px 6px;
+    }
+    .tool-card {
+      border-radius: 16px;
+      gap: 10px;
+    }
+    p {
+      max-width: 73%;
+    }
+    .illustration {
+      right: 1%;
+      width: min(26%, 124px);
+      top: 55%;
+    }
+  }
+  @media (max-width: 765px) {
+    .tool-grid {
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+    .tool-action {
+      font-size: 13px;
+    }
+  }
+</style>

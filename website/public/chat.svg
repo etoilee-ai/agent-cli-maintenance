@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 168 136">
+  <defs><path id="star" d="M6 0h3v6h6v3H9v6H6V9H0V6h6z"/></defs>
+  <use href="#star" x="135" y="9" fill="#977de5"/>
+  <use href="#star" x="14" y="94" fill="#efb440"/>
+  <path d="M34 16h68v4h5v5h4v39h-5v5H66v6h-7v6H46V69H32v-5h-5V23h7z" fill="#b5a5fa" transform="translate(0 5)"/>
+  <path d="M32 15h72v5h5v40h-5v5H65v5h-7v5H47V65H32v-5h-5V20h5z" stroke="#383049" stroke-width="3.6" fill="white"/>
+  <svg viewBox="0 0 24 24" width="25" height="25" x="37" y="27"><path stroke="#e17d52" stroke-width="3.2" d="M12 0v24M0 12h24M6 1.6l12 20.8M1.6 6l20.8 12M1.6 18 22.4 6M6 22.4 18 1.6"/></svg>
+  <path d="M69 35h27M69 45h17" stroke="#b6a5eb" stroke-width="5"/>
+  <path d="M72 63h70v5h6v39h-6v5h-12v11h-11v-5h-6v-6H72v-5h-6V68h6z" fill="#b5a5fa" transform="translate(0 5)"/>
+  <path d="M72 63h70v5h6v39h-6v5h-12v11h-11v-5h-6v-6H72v-5h-6V68h6z" fill="white" stroke="#383049" stroke-width="3.6"/>
+  <svg viewBox="0 0 24 24" width="29" height="29" x="76" y="73"><path d="M6 20C.5 19 0 12 4 10 4 1 17 0 19 9 26 12 22 20 18 20Z" fill="#669ffd"/><path d="m7 10 3 3-3 3m5 0h5" stroke="#fff" stroke-width="1.8" fill="none"/></svg>
+  <path d="M111 83h26M111 93h18" stroke="#b6a5eb" stroke-width="5"/>
+  <path d="M28 74v9h9v6h13" stroke="#8264ce" stroke-width="3" stroke-dasharray="4 3" fill="none"/>
+</svg>
