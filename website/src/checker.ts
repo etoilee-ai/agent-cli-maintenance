@@ -2,20 +2,22 @@ import type { DoctorLauncher, DoctorReport } from '../../npm/protocol';
 import {
   advice,
   comparison,
-  confirmationSteps,
-  installationName,
+  type Step,
   outcome,
   pathChoices,
   type Goal,
   type Change,
 } from './advice';
 import { add, instructions } from './presentation';
-import { confirmPath, guide, progress } from './guide';
+import { guide } from './guide';
+import { overview } from './overview';
+import { resultFor } from './results';
 import { agents, providers, url, type Agent } from './site';
 import {
   aliasPage,
   diagnosis,
   entryName,
+  groupLaunchers,
   evidence,
   issues,
   manual,
@@ -195,9 +197,9 @@ function launcherDetails(
     add(item, 'p', manual[data.manual_reason]);
 }
 
-function showChange(change: Change, data: DoctorReport, success = false) {
+function showChange(change: Change) {
   const panel = add(report, 'section', '', 'change');
-  if (!success) add(panel, 'h3', change.headline);
+  add(panel, 'h3', change.headline);
   const columns = add(panel, 'div', '', 'compare');
   for (const [label, row] of [
     ['Previous check', change.old],
@@ -207,7 +209,6 @@ function showChange(change: Change, data: DoctorReport, success = false) {
     add(cell, 'small', label);
     if (change.pathChange && row)
       add(cell, 'strong', row.on_path ? 'On PATH' : 'Not on PATH', row.on_path ? 'good' : 'bad');
-    else if (success && row) add(cell, 'strong', installationName(data, row));
     add(cell, 'strong', row?.version ?? (row ? 'Not measured' : 'No default'));
     if (row) add(cell, 'code', row.path);
   }
@@ -215,33 +216,52 @@ function showChange(change: Change, data: DoctorReport, success = false) {
   if (change.note) add(panel, 'p', change.note);
 }
 
+function launcherList(parent: HTMLElement, data: DoctorReport) {
+  const groups = groupLaunchers(data);
+  groups.forEach((group, index) => {
+    const { rows, selected, attention, name } = group;
+    const first = rows[0];
+    const details = add(parent, 'details', '');
+    details.open = selected || attention || (index === 0 && !groups[0].selected);
+    const toggle = add(details, 'summary', '');
+    const info = add(toggle, 'span', '', 'entry-name');
+    add(info, 'strong', name);
+    if (selected) add(info, 'span', 'Selected by Doctor', 'active');
+    if (attention) add(info, 'span', 'Needs review', 'bad');
+    if (first.owner) {
+      const types = [...new Set(rows.filter((r) => r.desktop).map(entryName))];
+      add(
+        info,
+        'small',
+        [rows.length + (rows.length === 1 ? ' launcher' : ' launchers'), ...types].join(' · '),
+      );
+    } else if (!selected && first.method) {
+      add(info, 'code', first.path, 'preview-path');
+    }
+    const shared = sharedEvidence(rows);
+    versionLabel(toggle, shared, data.probed);
+    if (first.owner) add(details, 'p', 'Managed by ' + first.owner + '. Update through the app.');
+    for (const row of rows) launcherDetails(details, row, data, rows.length > 1, !shared);
+  });
+}
+
+function options(more: Step[], sample: boolean) {
+  if (more.length) {
+    const extras = add(report, 'details', '', 'more-actions');
+    add(extras, 'summary', 'More options (' + more.length + ')');
+    for (const step of more) {
+      const item = add(extras, 'details', '');
+      add(item, 'summary', step.title);
+      instructions(item, step, sample);
+    }
+  }
+}
+
+const footer = results.querySelector<HTMLElement>('.formbuttons')!;
+
 function show(data: DoctorReport, sample: boolean) {
   form.hidden = true;
   results.hidden = false;
-  report.replaceChildren();
-  const { groups, title, summary, detail, warning } = diagnosis(data);
-  const count = data.launchers.length;
-  const measured = data.launchers.filter((row) => row.version).length;
-  const platform = data.os === 'macos' ? 'macOS' : data.os === 'windows' ? 'Windows' : data.os;
-  const arch = data.os === 'macos' && data.arch === 'aarch64' ? 'Apple silicon' : data.arch;
-  add(
-    report,
-    'div',
-    [
-      sample ? 'Example' : 'Your report',
-      platform,
-      arch,
-      count + (count === 1 ? ' launcher' : ' launchers'),
-      ...(data.probed && count
-        ? [
-            measured === count
-              ? 'Versions checked'
-              : measured + ' of ' + count + ' versions checked',
-          ]
-        : []),
-    ].join(' · '),
-    'eyebrow',
-  );
   const change = !sample && lastReport ? comparison(lastReport, data) : null;
   const result = !sample && lastReport ? outcome(lastReport, data, goal) : null;
   const plan = advice(
@@ -250,109 +270,139 @@ function show(data: DoctorReport, sample: boolean) {
     checker.dataset.guided === 'true',
     change?.unchanged,
   );
+
+  const state = resultFor(data, plan, result);
   const [firstStep, ...more] = plan.steps;
-  const heading = document.createElement('h2');
-  heading.tabIndex = -1;
-  const success = result === 'restored' || result === 'switched' || result === 'updated';
-  const selected = data.launchers.find((row) => row.selected);
-  const panel = document.createElement('section');
-  panel.className = 'next';
-  if (success && change && selected) {
-    const restored = result === 'restored';
-    if (!restored) progress(report, 3);
-    add(
-      report,
-      'strong',
-      restored
-        ? 'PATH updated'
-        : result === 'updated'
-          ? 'Version updated'
-          : 'Selected path verified',
-      'health good',
-    );
-    heading.textContent = restored
-      ? product.name + ' is now on PATH'
-      : 'Doctor now selects ' + installationName(data, selected) + ' ' + selected.version;
-    report.append(heading);
-    showChange(change, data, true);
-    if (data.findings.some((item) => item.code === 'older_selected_version'))
-      add(report, 'p', messages.older_selected_version, 'bad');
-    if (restored) {
-      add(report, 'p', '✓ The selected path is unchanged.');
-      add(report, 'p', '✓ Doctor read the version successfully.');
-    } else if (result === 'switched') {
-      add(report, 'p', '✓ The previous launcher is no longer selected.');
-      if (
-        data.launchers.some((row) => row.path === change.old?.path && !row.problem && row.version)
-      )
-        add(report, 'p', '✓ Both installations are still available.');
-    }
-    panel.classList.add('confirmed');
-    const [lookup, version] = confirmationSteps(data, selected, restored);
-    add(panel, 'h3', lookup.title);
-    instructions(panel, lookup, false);
-    if (version) {
-      const matched = confirmPath(panel, selected.path);
-      const check = add(panel, 'div', '');
-      check.hidden = true;
-      instructions(check, version, false);
-      matched.onchange = () => {
-        check.hidden = !matched.checked;
-        reset.classList.toggle('primary', matched.checked);
-        reset.textContent = matched.checked ? 'Finish ✓' : 'Clear & start over';
+  if (!sample) {
+    input.value = '';
+    clearPrevious();
+    lastReport = data;
+    setError('');
+  }
+  reset.dataset.sample = String(sample);
+  reset.textContent = sample ? 'Check my setup →' : 'Clear & start over';
+  reset.classList.toggle('primary', sample);
+  recheck.hidden = sample;
+  const revisit = state?.kind === 'verify' && !!pathChoices(data);
+  recheck.textContent = revisit ? 'Back to choices' : 'Recheck setup →';
+  recheck.dataset.choices = String(revisit);
+  recheck.classList.remove('primary');
+
+  function details(back?: () => void) {
+    report.replaceChildren();
+    report.className = 'report';
+    footer.hidden = false;
+    if (back) {
+      const action = add(report, 'button', '← Back to result', 'back');
+      action.type = 'button';
+      action.onclick = () => {
+        footer.hidden = true;
+        back();
       };
     }
+    const count = data.launchers.length;
+    const measured = data.launchers.filter((row) => row.version).length;
+    const platform = data.os === 'macos' ? 'macOS' : data.os === 'windows' ? 'Windows' : data.os;
+    const arch = data.os === 'macos' && data.arch === 'aarch64' ? 'Apple silicon' : data.arch;
+    add(
+      report,
+      'div',
+      [
+        sample ? 'Example' : 'Your report',
+        platform,
+        arch,
+        count + (count === 1 ? ' launcher' : ' launchers'),
+        ...(data.probed && count
+          ? [
+              measured === count
+                ? 'Versions checked'
+                : measured + ' of ' + count + ' versions checked',
+            ]
+          : []),
+      ].join(' · '),
+      'eyebrow',
+    );
+
+    if (back) {
+      if (change) showChange(change);
+      const info = add(report, 'h2', 'Report details');
+      launcherList(report, data);
+      options(plan.steps, sample);
+      info.tabIndex = -1;
+      info.focus({ preventScroll: true });
+      report.scrollIntoView({ block: 'start' });
+    }
+  }
+
+  if (state) {
+    footer.hidden = true;
+    overview(report, state, data, plan, sample, {
+      finish: returnToForm,
+      details,
+      recheck: (next) => {
+        goal = next;
+        startRecheck(data.probed);
+      },
+    });
+    return;
+  }
+
+  details();
+  const { title, summary, detail, warning } = diagnosis(data);
+  const selected = data.launchers.find((row) => row.selected);
+  const heading = document.createElement('h2');
+  heading.tabIndex = -1;
+  const panel = document.createElement('section');
+  panel.className = 'next';
+  if (change) showChange(change);
+  if (result === 'missed' || result === 'mismatch')
+    add(
+      report,
+      'p',
+      result === 'missed'
+        ? 'The requested change wasn’t confirmed. Review the current path and measured version.'
+        : 'Different agent or platform. This report can’t verify the previous choice.',
+      'bad',
+    );
+  const offPath = firstStep.offPath;
+  if (
+    result !== 'missed' &&
+    result !== 'mismatch' &&
+    (!change?.unchanged || plan.tone !== 'neutral')
+  )
+    add(report, 'strong', plan.status, 'health ' + plan.tone);
+  heading.textContent = offPath ? product.name + ' is installed but off PATH' : title;
+  report.append(heading);
+  const callout = add(report, 'div', '', warning ? 'callout warning' : 'callout');
+  if (offPath) {
+    add(
+      callout,
+      'p',
+      'Doctor found this installation, but your shell may not find it when you type ' +
+        product.command +
+        '.',
+    );
+    add(callout, 'code', selected!.path, 'entry-path');
   } else {
-    if (change) showChange(change, data);
-    if (result === 'missed' || result === 'mismatch')
-      add(
-        report,
-        'p',
-        result === 'missed'
-          ? 'The requested change wasn’t confirmed. Review the current path and measured version.'
-          : 'Different agent or platform. This report can’t verify the previous choice.',
-        'bad',
-      );
-    const offPath = firstStep.offPath;
-    if (
-      result !== 'missed' &&
-      result !== 'mismatch' &&
-      (!change?.unchanged || plan.tone !== 'neutral')
-    )
-      add(report, 'strong', plan.status, 'health ' + plan.tone);
-    heading.textContent = offPath ? product.name + ' is installed but off PATH' : title;
-    report.append(heading);
-    const callout = add(report, 'div', '', warning ? 'callout warning' : 'callout');
-    if (offPath) {
-      add(
-        callout,
-        'p',
-        'Doctor found this installation, but your shell may not find it when you type ' +
-          product.command +
-          '.',
-      );
-      add(callout, 'code', selected!.path, 'entry-path');
-    } else {
-      add(callout, 'strong', summary);
-      add(callout, 'p', detail);
-    }
-    if ((result === 'missed' || result === 'mismatch') && plan.tone === 'good') {
-      add(panel, 'h3', 'Review the selected launcher');
-      add(
-        panel,
-        'p',
-        'Compare the path and version to the copy you intended to use. Check aliases and any explicit path overrides.',
-      );
-    } else {
-      add(panel, 'h3', firstStep.title);
-      instructions(panel, firstStep, sample);
-    }
+    add(callout, 'strong', summary);
+    add(callout, 'p', detail);
+  }
+  if ((result === 'missed' || result === 'mismatch') && plan.tone === 'good') {
+    add(panel, 'h3', 'Review the selected launcher');
+    add(
+      panel,
+      'p',
+      'Compare the path and version to the copy you intended to use. Check aliases and any explicit path overrides.',
+    );
+  } else {
+    add(panel, 'h3', firstStep.title);
+    instructions(panel, firstStep, sample);
   }
   report.append(panel);
   if (sample)
     add(panel, 'small', 'Example only. Check your setup for commands tailored to your report.');
   const choices = pathChoices(data);
-  if (choices && !success) {
+  if (choices) {
     guide(
       panel,
       data,
@@ -377,40 +427,9 @@ function show(data: DoctorReport, sample: boolean) {
       recheck.focus({ preventScroll: true });
     };
   }
-  groups.forEach((group, index) => {
-    const { rows, selected, attention, name } = group;
-    const first = rows[0];
-    const details = add(report, 'details', '');
-    details.open = selected || attention || (index === 0 && !groups[0].selected);
-    const toggle = add(details, 'summary', '');
-    const info = add(toggle, 'span', '', 'entry-name');
-    add(info, 'strong', name);
-    if (selected) add(info, 'span', 'Selected by Doctor', 'active');
-    if (attention) add(info, 'span', 'Needs review', 'bad');
-    if (first.owner) {
-      const types = [...new Set(rows.filter((r) => r.desktop).map(entryName))];
-      add(
-        info,
-        'small',
-        [rows.length + (rows.length === 1 ? ' launcher' : ' launchers'), ...types].join(' · '),
-      );
-    } else if (!selected && first.method) {
-      add(info, 'code', first.path, 'preview-path');
-    }
-    const shared = sharedEvidence(rows);
-    versionLabel(toggle, shared, data.probed);
-    if (first.owner) add(details, 'p', 'Managed by ' + first.owner + '. Update through the app.');
-    for (const row of rows) launcherDetails(details, row, data, rows.length > 1, !shared);
-  });
-  if (more.length) {
-    const extras = add(report, 'details', '', 'more-actions');
-    add(extras, 'summary', 'More options (' + more.length + ')');
-    for (const step of more) {
-      const item = add(extras, 'details', '');
-      add(item, 'summary', step.title);
-      instructions(item, step, sample);
-    }
-  }
+
+  launcherList(report, data);
+  options(more, sample);
   const canProbe =
     !data.probed &&
     data.launchers.some((row) => !row.problem && (!row.desktop || row.owner)) &&
@@ -420,26 +439,8 @@ function show(data: DoctorReport, sample: boolean) {
     action.type = 'button';
     action.onclick = () => startRecheck(true);
   }
-  recheck.hidden = sample;
-  recheck.dataset.choices = String(!!(success && choices));
-  recheck.textContent = success && choices ? 'Back to choices' : 'Recheck setup →';
-  recheck.classList.toggle(
-    'primary',
-    !firstStep.probe && !success && !choices && !firstStep.offPath,
-  );
-  if (!sample) {
-    input.value = '';
-    clearPrevious();
-    lastReport = data;
-    setError('');
-  }
-  reset.classList.toggle('primary', sample || result === 'restored');
-  reset.dataset.sample = String(sample);
-  reset.textContent = sample
-    ? 'Check my setup →'
-    : result === 'restored'
-      ? 'Done'
-      : 'Clear & start over';
+
+  recheck.classList.toggle('primary', !firstStep.probe && !choices && !firstStep.offPath);
   heading.focus({ preventScroll: true });
   report.scrollIntoView({ block: 'start' });
 }
@@ -587,12 +588,12 @@ recheck.onclick = () => {
 };
 
 function startRecheck(withVersions: boolean) {
-  report
-    .querySelectorAll('.next, .more-actions, .change, .journey')
-    .forEach((node) => node.remove());
+  if (!lastReport) return;
+  report.replaceChildren();
+  archive.replaceChildren();
   const card = add(archive, 'div', '', 'report');
-  card.append(...Array.from(report.childNodes));
-  card.querySelector('.eyebrow')!.textContent = 'Previous report · ' + product.name;
+  add(card, 'div', 'Previous report · ' + product.name, 'eyebrow');
+  launcherList(card, lastReport);
   previous.hidden = clear.hidden = false;
   previous.open = false;
   results.hidden = true;

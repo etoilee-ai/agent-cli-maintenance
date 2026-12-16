@@ -13,6 +13,8 @@ export type Step = {
   command?: string;
   probe?: boolean;
   update?: boolean;
+  preview?: boolean;
+  cleanup?: boolean;
   offPath?: boolean;
 };
 export type Advice = { status: string; tone: 'good' | 'review' | 'bad' | 'neutral'; steps: Step[] };
@@ -179,6 +181,7 @@ export function advice(
     )
       steps.unshift({
         title: 'Review broken links',
+        cleanup: true,
         text: 'Choose [c] first to check whether a broken link can be backed up. If prompted, confirm [v] only if you trust every launcher it lists. It runs each one to check versions. Once the selected launcher passes, choose [c] again. A backup requires separate confirmation.',
         command: tool + ' fix ' + agent,
       });
@@ -266,6 +269,7 @@ export function advice(
         ? {
             title: 'Review an update',
             update: true,
+            preview: true,
             text:
               'Once the shell path matches, choose [u] to preview the update. Check the selected path and ' +
               origin +
@@ -274,6 +278,7 @@ export function advice(
           }
         : {
             title: 'Preview an update',
+            preview: true,
             text:
               'Match the plan’s executable to the intended path and confirm the ' +
               origin +
@@ -318,9 +323,11 @@ export function advice(
 
 // Only order measured stable versions. Do not rank metadata, prereleases,
 // or arbitrary strings in pasted reports.
-function compareStable(from: string, to: string) {
-  const stable = /^(0|[1-9]\d{0,19})\.(0|[1-9]\d{0,19})\.(0|[1-9]\d{0,19})$/;
-  if (!stable.test(from) || !stable.test(to)) return null;
+export function stableVersion(version: string) {
+  return /^(0|[1-9]\d{0,19})\.(0|[1-9]\d{0,19})\.(0|[1-9]\d{0,19})$/.test(version);
+}
+export function compareStable(from: string, to: string) {
+  if (!stableVersion(from) || !stableVersion(to)) return null;
   const a = from.split('.').map(BigInt);
   const b = to.split('.').map(BigInt);
   const i = a.findIndex((v, index) => v !== b[index]);
@@ -396,7 +403,11 @@ export function comparison(before: DoctorReport, after: DoctorReport) {
 }
 
 type Launcher = DoctorReport['launchers'][number];
-export type Goal = { action: 'switch' | 'update'; target: Launcher };
+export type Goal = {
+  action: 'switch' | 'update' | 'path' | 'repair';
+  target: Launcher;
+  minimum?: string;
+};
 
 export function installationName(data: DoctorReport, row: Launcher) {
   const names = {
@@ -487,17 +498,35 @@ export function outcome(before: DoctorReport, after: DoctorReport, goal?: Goal) 
   if (!change) return goal ? 'mismatch' : null;
   const { current, old, pathChange } = change;
   const missed = goal ? 'missed' : null;
-  if (!current || !old || !reliable(after) || !directory(after, current)) return missed;
+  if (!current || !reliable(after) || !directory(after, current)) return missed;
+  if (!old || goal?.action === 'repair') {
+    const broken = before.launchers.find((row) => row.path === current.path);
+    if (
+      (!goal || (goal.action === 'repair' && goal.target.path === current.path)) &&
+      broken?.problem === 'broken_launcher' &&
+      !broken.owner &&
+      !broken.desktop &&
+      (!broken.method || broken.method === current.method)
+    )
+      return 'repaired';
+    return missed;
+  }
   if (goal && (current.path !== goal.target.path || current.method !== goal.target.method))
     return 'missed';
   if (goal?.action === 'update') {
+    if (goal.minimum) {
+      const reached = compareStable(goal.minimum, current.version!);
+      if (reached === null || reached < 0) return 'missed';
+    }
     return old.version &&
       compareStable(old.version, current.version!) === 1 &&
       old.path === current.path
       ? 'updated'
       : 'missed';
   }
-  if (pathChange && !goal && old.method === current.method) return 'restored';
+  if (pathChange && (!goal || goal.action === 'path') && old.method === current.method)
+    return 'restored';
+  if (goal?.action === 'path') return 'missed';
   const peer = pathChoices(before)?.alternatives.find(
     ({ row }) =>
       row.path === current.path && row.method === current.method && row.version === current.version,

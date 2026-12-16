@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.6.4
+
+- Both the Codex and Claude Code checkers show a single next step for a ready CLI, normal desktop coexistence, an available update, a missing PATH entry, competing versions, a broken launcher and a verified fix. Open **View full report** for paths and diagnostics.
+- Choose **Check for updates** for a measured stable npm installation to compare it with the official package on npm. Only the package name is requested. Other installations keep their own update channel.
+- Preview changes before applying them in your terminal. Recheck the intended installation and confirm the shell result before finishing. A version below the advertised update no longer counts as reaching that target.
+
 ## 0.6.3
 
 - Agent Doctor flags independent installations outside PATH, even after a successful version check. Compare the shell result, review PATH and recheck to see when the same launcher becomes available.

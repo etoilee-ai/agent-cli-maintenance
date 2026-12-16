@@ -26,7 +26,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agent-cli-contract"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "semver",
  "serde",
@@ -35,7 +35,7 @@ dependencies = [
 
 [[package]]
 name = "agent-cli-maintenance"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "agent-cli-contract",
  "core-foundation 0.10.1",

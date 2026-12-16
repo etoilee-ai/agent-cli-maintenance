@@ -36,6 +36,7 @@ export function guide(
   sample: boolean,
   setGoal: (goal?: Goal) => void,
   recheck: () => void,
+  finish?: () => void,
 ) {
   const name = installationName(data, current);
   const windows = data.os === 'windows';
@@ -106,6 +107,7 @@ export function guide(
       area.replaceChildren();
       title('Keep both installations');
       add(area, 'p', 'No changes needed. Your terminal will keep using the current copy.');
+      if (finish && !sample) button('Done', 'pill primary', finish);
       button('Back to choices', 'pill', choose);
     });
   }
