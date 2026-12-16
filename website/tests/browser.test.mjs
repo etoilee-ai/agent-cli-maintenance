@@ -84,6 +84,15 @@ async function exercise(agent) {
   };
   await new Promise((resolve) => window.addEventListener('pageshow', resolve, { once: true }));
   if (reads) throw Error('Unrequested clipboard read');
+  function checkWindowsNpm() {
+    const path = 'C:/Users/dev/npm/node_modules/' + pkg + '/bin/' + cmd + '.exe';
+    report([{ ...npm, path, on_path: false }], { os: 'windows', arch: 'x86_64' });
+    expect('1.0.0 · ' + (chinese ? '版本检查成功' : 'Version check passed'));
+    expect(chinese ? '请确认终端实际运行' : 'Confirm which copy your terminal runs');
+    expect('Get-Command ' + cmd + ' -All');
+    expect('node_modules');
+    press(chinese ? '清空并重新开始' : 'Clear & start over');
+  }
   if (chinese) {
     expect('选中了较旧版本');
     if (query('#sample-links').hidden || query('.language').search !== '?demo=1')
@@ -96,6 +105,7 @@ async function exercise(agent) {
     query('#example').click();
     expect('选中了较旧版本');
     press('检查本机安装');
+    checkWindowsNpm();
     await paste();
     expect('无法读取剪贴板');
     check('Agent Doctor / ' + otherName + ' · 1 launcher\nFiles only.');
@@ -115,6 +125,8 @@ async function exercise(agent) {
     expect('哪条路径排在第一位');
     select(0);
     expect('fix ' + agent + ' --npm-target 1.2.0');
+    expect('输入 UPDATE');
+    expect('按回车键取消');
     press('已更新，验证版本');
     report([{ ...npm, version: '1.1.0' }]);
     expect('更新未完成');
@@ -122,6 +134,7 @@ async function exercise(agent) {
     if (requests !== 1) throw Error('Unexpected registry requests');
     return;
   }
+  checkWindowsNpm();
   await paste();
   expect('Clipboard unavailable');
   check('Agent Doctor / ' + otherName + ' · 1 launcher\nFiles only.');
@@ -223,6 +236,8 @@ async function exercise(agent) {
   press('Preview update');
   select(0);
   expect('fix ' + agent + ' --npm-target 1.2.0');
+  expect('type UPDATE');
+  expect('press Enter to cancel');
   press('I updated · Verify version');
   report([{ ...npm, version: '1.1.0' }]);
   expect('Update incomplete');

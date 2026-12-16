@@ -484,15 +484,19 @@ function show(data: DoctorReport, sample: boolean) {
     );
   }
   const offPath = firstStep.offPath;
+  const checkedVersion = result !== 'missed' && result !== 'mismatch' && plan.checkedNpmVersion;
   if (
     result !== 'missed' &&
     result !== 'mismatch' &&
+    !checkedVersion &&
     (!change?.unchanged || plan.tone !== 'neutral')
   )
     add(report, 'strong', plan.status, 'health ' + plan.tone);
-  heading.textContent = offPath
-    ? product.name + t(' is installed but off PATH', ' 已安装，但不在 PATH 中')
-    : title;
+  heading.textContent = checkedVersion
+    ? product.name + ' ' + checkedVersion + ' · ' + plan.status
+    : offPath
+      ? product.name + t(' is installed but off PATH', ' 已安装，但不在 PATH 中')
+      : title;
   report.append(heading);
   const callout = add(report, 'div', '', warning ? 'callout warning' : 'callout');
   if (offPath) {
@@ -505,6 +509,12 @@ function show(data: DoctorReport, sample: boolean) {
       ),
     );
     add(callout, 'code', selected!.path, 'entry-path');
+  } else if (checkedVersion) {
+    add(
+      callout,
+      'strong',
+      t('Confirm which copy your terminal runs.', '请确认终端实际运行的是哪一份安装。'),
+    );
   } else {
     add(callout, 'strong', summary);
     add(callout, 'p', detail);

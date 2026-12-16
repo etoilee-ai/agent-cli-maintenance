@@ -123,6 +123,11 @@ test('English and Chinese pages link to each other and keep navigation in the cu
       assert.ok(chinese.includes('href="' + base + 'zh-cn/' + destination + '"'));
     }
     if (checkers.includes(path)) {
+      for (const html of [english, chinese]) {
+        const published = html.includes('data-prefix="npx ');
+        assert.equal(html.includes('Ok to proceed?'), published);
+        if (published) assert.ok(html.includes('<kbd>y</kbd>'));
+      }
       assert.match(chinese, /会运行每个可用的 CLI/);
       assert.match(chinese, /粘贴并分析/);
       assert.match(chinese, /常见问题/);
