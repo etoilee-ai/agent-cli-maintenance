@@ -926,7 +926,7 @@ details p,
 .promo .pill {
   margin-top: 22px;
 }
-.review {
+.promo .review {
   background: white;
   border: 1px solid #ebdfba;
   border-radius: 16px;
@@ -934,25 +934,25 @@ details p,
   padding: 20px;
   min-width: 0;
 }
-.review div {
+.promo .review div {
   margin-bottom: 16px;
 }
-.review small {
+.promo .review small {
   margin-left: auto;
   color: var(--soft);
 }
-.review code {
+.promo .review code {
   background: var(--sub);
   font-size: 12px;
   padding: 8px 12px;
   display: block;
 }
-.review .diff {
+.promo .review .diff {
   background: #e5f8ea;
   color: #256240;
   margin-bottom: 18px;
 }
-.review p {
+.promo .review p {
   font-size: 13px;
   margin-top: 5px;
 }
@@ -1364,5 +1364,213 @@ footer .row {
   }
   .instructions .command .pill {
     max-width: none;
+  }
+}
+
+.alert:has(.instructions) {
+  background: #fff9e6;
+  border: 1px solid #f3e6b6;
+  border-radius: 13px;
+  color: var(--ink);
+  padding: 16px;
+  margin-top: 16px;
+}
+.alert .pill,
+.next .instructions .pill {
+  background: var(--pop);
+  color: var(--on);
+  border-color: transparent;
+}
+.report {
+  overflow-wrap: anywhere;
+}
+.report .confirmed {
+  background: #edf8f2;
+  border-color: #cce7d9;
+}
+.confirmed .instructions .pill {
+  color: var(--paper);
+  background: var(--ink);
+}
+.match {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  cursor: pointer;
+  padding-top: 14px;
+}
+.match input {
+  flex: 0 0 auto;
+  accent-color: var(--green);
+}
+.next:has(.choices:not([hidden])) {
+  background: none;
+  padding: 0;
+  border: none;
+}
+.choices {
+  margin-top: 20px;
+  scroll-margin: 12px;
+}
+.choices h3 {
+  font-size: 23px;
+  line-height: 1.15;
+  margin-bottom: 12px;
+}
+.choice {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  text-align: left;
+  gap: 5px 14px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  padding: 15px;
+  margin-top: 10px;
+  font-size: 16px;
+}
+.choice.preferred,
+.choice:hover {
+  background: #fff9e5;
+  border-color: #e1b023;
+  text-decoration: none;
+}
+.choice span,
+.choice b {
+  grid-row: 1 / 3;
+  font-size: 19px;
+}
+.choice span {
+  display: grid;
+  place-items: center;
+  background: var(--tile);
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+}
+.choice.preferred span {
+  background: var(--pop);
+}
+.choice b {
+  grid-column: 3;
+}
+.choice small {
+  margin: 0;
+  font-size: 14px;
+}
+.inventory,
+.choices .compare {
+  background: var(--sub);
+  border-radius: 12px;
+  padding: 0 16px;
+  margin: 14px 0;
+}
+.inventory > div {
+  padding: 12px 0;
+  display: grid;
+  align-items: center;
+  gap: 4px 10px;
+  grid-template-columns: auto 1fr minmax(0, auto);
+}
+.inventory > div + div {
+  border-top: 1px solid var(--line);
+}
+.inventory .measured {
+  grid-column: 3;
+  text-align: right;
+  font-weight: bold;
+}
+.inventory .entry-path {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.inventory small {
+  font-weight: 600;
+  margin: 0;
+}
+.inventory small.good {
+  color: var(--green);
+}
+.choices .compare {
+  padding-block: 16px;
+}
+.choices .compare strong {
+  font: inherit;
+  font-weight: 600;
+}
+.choices .compare code {
+  margin-top: 8px;
+}
+.directions {
+  padding-left: 20px;
+}
+.directions li {
+  margin-bottom: 12px;
+}
+.choices > .pill {
+  margin: 16px 8px 0 0;
+  background: var(--paper);
+  border-color: var(--line);
+}
+.choices > .pill.primary {
+  background: var(--pop);
+  border-color: #eac044;
+}
+.journey {
+  list-style: none;
+  display: flex;
+  padding: 0;
+  margin: 16px 0;
+  gap: 8px;
+  font-size: 13px;
+}
+.journey li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.journey li:not(:last-child) {
+  flex: 1;
+}
+.journey li:not(:last-child)::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  background: var(--line);
+}
+.journey span {
+  display: grid;
+  place-items: center;
+  background: var(--tile);
+  border-radius: 50%;
+  width: 21px;
+  height: 21px;
+}
+.journey [aria-current] span {
+  background: var(--pop);
+}
+@media (max-width: 430px) {
+  .journey li {
+    flex-direction: column;
+  }
+  .journey li:last-child {
+    flex: 1;
+  }
+  .choice {
+    gap: 6px;
+    padding: 10px;
+  }
+  .choice span {
+    width: 26px;
+    height: 30px;
+  }
+  .inventory > div {
+    grid-template-columns: 1fr auto;
+  }
+  .inventory .measured {
+    grid-column: 1 / -1;
+    text-align: left;
   }
 }

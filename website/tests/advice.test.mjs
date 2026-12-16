@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advice, comparison, supportsFix } from '../src/advice.ts';
+import { advice, comparison, supportsFix, pathChoices, outcome, confirmationSteps } from '../src/advice.ts';
 
 const local = { selected: true, path: '~/.local/bin/codex', method: 'native', version: '1.0.0' };
 const npm = { ...local, selected: false, path: '~/npm/bin/codex', method: 'npm', version: '1.1.0' };
@@ -150,4 +150,126 @@ test('primary action follows the diagnosis and keeps file-only reports away from
   assert.equal(guide([local, broken]).steps[0].title, 'Review broken links');
   const failed = guide([local, broken], { findings: [{ code: 'probe_failed', launcher: 0 }] });
   assert.ok(!commands(failed).includes('tool fix codex'));
+});
+
+test('PATH evidence is distinct from successful version checks and absent evidence', () => {
+  const missing = report([{ ...local, on_path: false }]);
+  const restored = report([{ ...local, on_path: true }]);
+  const plan = advice(missing, 'tool', true);
+  assert.equal(plan.status, 'Not on PATH');
+  assert.deepEqual(commands(plan), ['type -a codex']);
+  assert.equal(plan.steps[1].title, 'Review PATH');
+  const change = comparison(missing, restored);
+  assert.equal(change.headline, 'Now on PATH');
+  assert.equal(change.unchanged, false);
+  assert.equal(change.note, '');
+  assert.equal(outcome(missing, restored), 'restored');
+  assert.equal(outcome(restored, missing), null);
+  assert.equal(comparison(restored, missing).headline, 'No longer on PATH');
+  assert.equal(outcome(report([local]), restored), null);
+  assert.equal(
+    outcome(missing, report([{ ...local, on_path: true, version: null }], { probed: false })),
+    null,
+  );
+  assert.equal(
+    advice(report([{ ...app, selected: true, on_path: false }]), 'tool', true).steps[0].title,
+    'Keep app-managed copies',
+  );
+  assert.equal(
+    advice(
+      report([{ ...local, on_path: false }], { findings: [{ code: 'requires_pin', launcher: 0 }] }),
+      'tool',
+      true,
+    ).steps.length,
+    1,
+  );
+});
+
+test('guide compares actual measured choices and verifies the requested goal on recheck', () => {
+  const from = { ...local, on_path: true };
+  const to = { ...npm, on_path: true };
+  const first = report([from, to], { findings: [{ code: 'older_selected_version' }] });
+  const second = report([
+    { ...from, selected: false },
+    { ...to, selected: true },
+  ]);
+  const goal = { action: 'switch', target: to };
+  const choices = pathChoices(first);
+  assert.equal(choices.from, '~/.local/bin');
+  assert.deepEqual(choices.alternatives, [{ row: to, to: '~/npm/bin', newer: true }]);
+  assert.equal(outcome(first, second), 'switched');
+  assert.equal(outcome(first, second, goal), 'switched');
+  assert.equal(outcome(first, first, goal), 'missed');
+  for (const diff of [
+    { path: '/other/codex' },
+    { method: 'native' },
+    { version: '1.2.0' },
+    { on_path: false },
+    { version: null },
+  ])
+    assert.equal(outcome(first, report([{ ...to, selected: true, ...diff }]), goal), 'missed');
+  assert.equal(outcome(first, { ...second, arch: 'x86_64' }, goal), 'mismatch');
+  assert.equal(outcome(first, { ...second, provider: 'Claude Code' }, goal), 'mismatch');
+  assert.equal(outcome(first, { ...second, findings: [{ code: 'probe_failed' }] }, goal), 'missed');
+  const update = { action: 'update', target: from };
+  assert.equal(outcome(first, first, update), 'missed');
+  assert.equal(outcome(first, second, update), 'missed');
+  assert.equal(outcome(first, report([{ ...from, version: '1.2.3' }]), update), 'updated');
+  assert.equal(outcome(first, report([{ ...from, version: '1.2.3-rc.1' }]), update), 'missed');
+  assert.equal(
+    advice({ ...first, automatic_update: false }, 'tool', true).steps.some((s) => s.update),
+    false,
+  );
+});
+
+test('equal versions still require a shell lookup before the final version check', () => {
+  const same = { ...npm, version: local.version };
+  const data = report([local, same]);
+  const checks = (options, restored = false) =>
+    confirmationSteps({ ...data, ...options }, local, restored).map((step) => step.command);
+  assert.deepEqual(checks({}), ['type -a codex', 'codex --version']);
+  assert.deepEqual(checks({ provider: 'Claude Code', os: 'windows' }), [
+    'Get-Command claude -All',
+    'claude --version',
+  ]);
+  assert.deepEqual(checks({}, true), ['type -a codex']);
+});
+
+test('reordering requires two distinct, trusted, reproducible PATH directories', () => {
+  const from = { ...local, on_path: true };
+  const to = { ...npm, on_path: true };
+  for (const diff of [
+    { method: null },
+    { version: null },
+    { version: '1.0.0\u202e' },
+    { on_path: false },
+    { on_path: undefined },
+    { path: from.path },
+    { path: '/Applications/Example.app/Contents/codex' },
+    { path: '~/project/node_modules/.bin/codex' },
+    { aliases: ['~/alias/bin/codex'] },
+    { desktop: {} },
+    { owner: 'ChatGPT' },
+    { problem: 'missing_runtime' },
+  ]) {
+    assert.equal(pathChoices(report([from, { ...to, ...diff }])), undefined);
+  }
+  for (const opts of [
+    { probed: false },
+    { selection_problem: 'invalid_override' },
+    { findings: [{ code: 'desktop_unverified' }] },
+    { findings: [{ code: 'requires_pin', launcher: 0 }] },
+    { findings: [{ code: 'requires_pin', launcher: 1 }] },
+  ])
+    assert.equal(pathChoices(report([from, to], opts)), undefined);
+  const windows = report(
+    [
+      { ...from, path: 'C:/Native/codex.exe' },
+      { ...to, path: 'C:/npm/codex.cmd' },
+    ],
+    { os: 'windows' },
+  );
+  assert.equal(pathChoices(windows).alternatives[0].to, 'C:\\npm');
+  windows.launchers[1].path = 'c:/native/codex.cmd';
+  assert.equal(pathChoices(windows), undefined);
 });

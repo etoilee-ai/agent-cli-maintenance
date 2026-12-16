@@ -136,6 +136,18 @@ export function tooLarge(input: string) {
   return input.length > limit || new TextEncoder().encode(input).length > limit;
 }
 
+export class TerminalSummary extends Error {
+  readonly filesOnly: boolean;
+  constructor(text: string) {
+    super('You pasted a terminal summary');
+    // Older summaries omit the mode when no launchers were found.
+    this.filesOnly =
+      /^Files only\.|^! Desktop publisher unverified|^Agent Doctor[^\n]*·\s*0 launchers?\b/m.test(
+        text,
+      );
+  }
+}
+
 export function parseReport(input: string, provider: string): DoctorReport {
   if (tooLarge(input)) throw new Error(sizeError);
   if (!input.trim()) throw new Error('Paste the output from step 1, or try the example.');
@@ -143,6 +155,9 @@ export function parseReport(input: string, provider: string): DoctorReport {
   try {
     data = JSON.parse(input);
   } catch {
+    const plain = input.trimStart().replace(/\u001b\[[\d;]*m/g, '');
+    if (/^Agent Doctor\s*\/\s*(Codex|Claude Code)\s*·/.test(plain))
+      throw new TerminalSummary(plain);
     throw new Error('Invalid JSON. Copy the entire object, without the terminal prompt.');
   }
   if (object(data) && Array.isArray(data.reports)) {

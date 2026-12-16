@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { constants } from 'node:os';
 import { executablePath } from './index.mjs';
 import { display, doctorPath, help, palette, summary } from './terminal.mjs';
@@ -15,6 +16,8 @@ if (op === 'doctor' || op === 'fix') {
 if (op === 'fix') {
   const { interactiveFix } = await import('./fix.mjs');
   await interactiveFix(args);
+} else if (op === 'doctor' && args.length === 1 && ['--help', '-h'].includes(args[0])) {
+  console.log(help(ui));
 } else if (op === 'doctor' && args.includes('--human')) {
   await humanDoctor();
 } else if (
@@ -62,11 +65,12 @@ async function humanDoctor() {
   process.on('SIGTERM', cancel);
   try {
     const reports = [];
+    const { name, version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)));
     for (const agent of agents.length ? agents : ['codex', 'claude-code']) {
       const result = await run('doctor', agent, { probe, signal: controller.signal });
       if (result.kind === 'error') throw new Error(result.error.error + ' — ' + result.error.detail);
       if (!result.ok) throw new Error('Doctor could not complete the check.');
-      reports.push(summary(result.value, ui));
+      reports.push(summary(result.value, ui, 'npx ' + name + '@' + version));
     }
     console.log(reports.join('\n\n'));
   } catch (error) {

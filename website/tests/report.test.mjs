@@ -7,6 +7,7 @@ import {
   evidence,
   parseReport,
   sharedEvidence,
+  TerminalSummary,
 } from '../src/report.ts';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -292,4 +293,36 @@ test('a large alias list renders in bounded batches without losing entries', () 
   assert.equal(aliasPage(aliases, 0).items.length, 8);
   assert.equal(aliasPage(aliases, 8).remaining, 99984);
   assert.deepEqual(aliasPage(['x', 'y', 'z'], 2), { items: ['z'], remaining: 0 });
+});
+
+test('legacy empty summaries and mixed reports retry without running launchers', () => {
+  const empty = 'Agent Doctor  /  Codex · 0 launchers\n! No usable default · missing_cli';
+  const other = 'Agent Doctor  /  Claude Code · 1 launcher\n✓ All versions checked';
+  for (const summary of [empty, other + '\n\n' + empty, empty.replace('·', '\x1b[90m·')])
+    assert.throws(
+      () => parseReport(summary, 'Codex'),
+      (err) => err instanceof TerminalSummary && err.filesOnly,
+    );
+});
+
+test('recognizes terminal summaries without accepting non-JSON reports', () => {
+  for (const provider of ['Claude Code', 'Codex']) {
+    for (const title of ['Agent Doctor', '\x1b[1mAgent Doctor\x1b[0m']) {
+      assert.throws(
+        () => parseReport(title + '  /  ' + provider + ' · 1 launcher', provider),
+        /terminal summary/,
+      );
+    }
+  }
+  assert.throws(() => parseReport('{"title":"Agent Doctor"', 'Codex'), /Invalid JSON/);
+  for (const line of [
+    'Files only. Add --probe if you trust every launcher.',
+    '\x1b[31m! Desktop publisher unverified\x1b[0m',
+    '✓ All versions checked',
+  ]) {
+    assert.throws(
+      () => parseReport('Agent Doctor  /  Codex · 1 launcher\n' + line, 'Codex'),
+      (err) => err instanceof TerminalSummary && err.filesOnly === !line.startsWith('✓'),
+    );
+  }
 });
