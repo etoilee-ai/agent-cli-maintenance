@@ -24,6 +24,12 @@ function shellLookup(data: DoctorReport) {
   return data.os === 'windows' ? 'Get-Command ' + name + ' -All' : 'type -a ' + name;
 }
 
+// Windows npm can expose a shim on PATH while Doctor selects its nested
+// package executable. The executable's own directory is not the shim's.
+export function insidePackage(row: Launcher) {
+  return /(?:^|[\\/])node_modules[\\/]/i.test(row.path);
+}
+
 export function confirmationSteps(
   data: DoctorReport,
   selected: Launcher,
@@ -189,6 +195,25 @@ export function advice(
   }
   const app = !!(selected.owner || selected.desktop);
   const manager = selected.method;
+  if (!app && !localBin && insidePackage(selected)) {
+    steps.push(
+      {
+        title: 'Check the npm launcher',
+        text: 'Check the first shell result. The npm shim can be on PATH even when the package executable is not. Keep node_modules off PATH.',
+        command: shellLookup(data),
+      },
+      {
+        title: 'Check the npm prefix',
+        text: windows
+          ? 'For a global install, look for ' +
+            name +
+            '.cmd in this prefix. Compare it with the shell result.'
+          : 'For a global install, compare the shell result with the launcher in this prefix’s bin directory.',
+        command: 'npm prefix -g',
+      },
+    );
+    return result('Check the npm shim', 'review');
+  }
   if (!app && selected.on_path === false) {
     steps.push({
       ...path,
@@ -196,7 +221,7 @@ export function advice(
       title: 'Check your terminal',
       text: 'Run this where the command failed. Check aliases and explicit CLI overrides before editing PATH.',
     });
-    if (!localBin && manager && !pins.has(rows.indexOf(selected)))
+    if (launcherDirectory(data, selected))
       steps.push({
         title: 'Review PATH',
         text:
@@ -422,16 +447,19 @@ export function installationName(data: DoctorReport, row: Launcher) {
 // A PATH hit can refer to an alias. Never suggest a directory order for an
 // ambiguous path, a project shim, a pinned sibling or an app-internal binary.
 function directory(data: DoctorReport, row: Launcher) {
+  if (row.on_path !== true || !row.version || !/^[\dA-Za-z][\dA-Za-z.+-]{0,127}$/.test(row.version))
+    return;
+  return launcherDirectory(data, row);
+}
+
+function launcherDirectory(data: DoctorReport, row: Launcher) {
   const index = data.launchers.indexOf(row);
   if (
-    row.on_path !== true ||
     !row.method ||
     row.owner ||
     row.desktop ||
     row.aliases?.length ||
     row.problem ||
-    !row.version ||
-    !/^[\dA-Za-z][\dA-Za-z.+-]{0,127}$/.test(row.version) ||
     data.findings.some((f) => f.code === 'requires_pin' && f.launcher === index)
   )
     return;
@@ -461,9 +489,8 @@ function directory(data: DoctorReport, row: Launcher) {
   return parts.join(windows ? '\\' : '/');
 }
 
-function reliable(data: DoctorReport) {
+function reliableSelection(data: DoctorReport) {
   return (
-    data.probed &&
     !data.selection_problem &&
     !data.findings.some(
       (f) =>
@@ -476,7 +503,7 @@ function reliable(data: DoctorReport) {
 
 export function pathChoices(data: DoctorReport) {
   const current = data.launchers.find((r) => r.selected);
-  if (!current || !reliable(data)) return;
+  if (!current || !data.probed || !reliableSelection(data)) return;
   const from = directory(data, current);
   if (!from) return;
   const alternatives = data.launchers.flatMap((row) => {
@@ -498,7 +525,19 @@ export function outcome(before: DoctorReport, after: DoctorReport, goal?: Goal) 
   if (!change) return goal ? 'mismatch' : null;
   const { current, old, pathChange } = change;
   const missed = goal ? 'missed' : null;
-  if (!current || !reliable(after) || !directory(after, current)) return missed;
+  if (!current || !reliableSelection(after)) return missed;
+  if (!after.probed) {
+    if (
+      goal &&
+      current.on_path &&
+      current.path === goal.target.path &&
+      (!goal.target.method || current.method === goal.target.method) &&
+      launcherDirectory(after, current)
+    )
+      return 'unmeasured';
+    return missed;
+  }
+  if (!directory(after, current)) return missed;
   if (!old || goal?.action === 'repair') {
     const broken = before.launchers.find((row) => row.path === current.path);
     if (

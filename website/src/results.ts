@@ -2,7 +2,7 @@ import type { DoctorLauncher, DoctorReport } from '../../npm/protocol';
 import { compareStable, pathChoices, type Advice, type outcome } from './advice.ts';
 
 type Outcome = ReturnType<typeof outcome>;
-type Success = Exclude<Outcome, 'missed' | 'mismatch' | null>;
+type Success = Exclude<Outcome, 'missed' | 'mismatch' | 'unmeasured' | null>;
 type Selection = { selected: DoctorLauncher };
 export type Result =
   | ({ kind: 'ready' | 'coexist' | 'path' } & Selection)
@@ -17,6 +17,7 @@ export function resultFor(data: DoctorReport, plan: Advice, result: Outcome): Re
   const selected = rows.find((row) => row.selected);
   if (
     result === 'missed' ||
+    result === 'unmeasured' ||
     result === 'mismatch' ||
     data.findings.some((f) => f.code === 'desktop_unverified') ||
     rows.some((r) => r.desktop && !r.owner) ||

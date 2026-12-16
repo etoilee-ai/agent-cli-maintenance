@@ -124,6 +124,53 @@ for (const [provider, cmd, agent, owner, pkg] of [
     },
   );
 
+  test(
+    provider + ' checks the Windows npm shim without adding the package directory to PATH',
+    () => {
+      for (const base of ['C:\\Users\\test\\npm\\node_modules\\', '~/npm/NODE_MODULES/']) {
+        const nested = { ...npm, path: base + pkg + '/bin/' + cmd + '.exe', on_path: false };
+        const data = report([nested], { os: 'windows' });
+        assert.equal(display(data), undefined);
+        assert.deepEqual(
+          plan(data).steps.map((s) => s.command),
+          ['Get-Command ' + cmd + ' -All', 'npm prefix -g'],
+        );
+        assert.match(plan(data).steps[0].text, /shim/);
+        assert.equal(
+          plan(data).steps.some((s) => s.offPath),
+          false,
+        );
+      }
+    },
+  );
+
+  test(provider + ' can inspect files after a repair and verify the original goal later', () => {
+    const files = { ...native, version: null };
+    const after = report([files], { probed: false });
+    for (const action of ['path', 'repair']) {
+      const target =
+        action === 'path'
+          ? { ...files, on_path: false }
+          : { ...files, selected: false, method: null, problem: 'broken_launcher' };
+      const before = report([target], { probed: false });
+      const goal = { action, target };
+      assert.equal(display(before).kind, action === 'path' ? 'path' : 'broken');
+      const result = outcome(before, after, goal);
+      assert.equal(result, 'unmeasured');
+      assert.equal(display(after, result), undefined);
+      assert.equal(outcome(before, after), null);
+      assert.equal(
+        outcome(before, report([{ ...files, path: npm.path }], { probed: false }), goal),
+        'missed',
+      );
+      assert.equal(
+        outcome(before, { ...after, findings: [finding('desktop_unverified', 'warning')] }, goal),
+        'missed',
+      );
+      assert.equal(outcome(before, ready, goal), action === 'path' ? 'restored' : 'repaired');
+    }
+  });
+
   test(provider + ' fixes PATH and verifies only the intended path on macOS and Windows', () => {
     for (const [os, path] of [
       ['macos', native.path],

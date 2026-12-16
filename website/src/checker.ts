@@ -2,6 +2,7 @@ import type { DoctorLauncher, DoctorReport } from '../../npm/protocol';
 import {
   advice,
   comparison,
+  insidePackage,
   type Step,
   outcome,
   pathChoices,
@@ -168,7 +169,12 @@ function launcherDetails(
   if (row.on_path)
     add(label, 'span', row.aliases?.length ? 'On PATH directly or via alias' : 'On PATH');
   else if (row.on_path === false && !row.desktop && !row.owner)
-    add(label, 'span', 'Not on PATH', 'bad');
+    add(
+      label,
+      'span',
+      insidePackage(row) ? 'Package executable' : 'Not on PATH',
+      insidePackage(row) ? '' : 'bad',
+    );
   if (separateVersions) versionLabel(label, evidence(row), data.probed);
   add(item, 'code', row.path || 'No path available', 'entry-path');
   if (row.aliases?.length) {
@@ -275,8 +281,12 @@ function show(data: DoctorReport, sample: boolean) {
   const [firstStep, ...more] = plan.steps;
   if (!sample) {
     input.value = '';
-    clearPrevious();
-    lastReport = data;
+    // Retain the original target across optional files-only checks. The
+    // measured report must still be compared to the pre-repair installation.
+    if (result !== 'unmeasured') {
+      clearPrevious();
+      lastReport = data;
+    }
     setError('');
   }
   reset.dataset.sample = String(sample);
@@ -286,6 +296,7 @@ function show(data: DoctorReport, sample: boolean) {
   const revisit = state?.kind === 'verify' && !!pathChoices(data);
   recheck.textContent = revisit ? 'Back to choices' : 'Recheck setup →';
   recheck.dataset.choices = String(revisit);
+  recheck.dataset.filesOnly = String(!data.probed);
   recheck.classList.remove('primary');
 
   function details(back?: () => void) {
@@ -348,6 +359,24 @@ function show(data: DoctorReport, sample: boolean) {
   }
 
   details();
+  if (result === 'unmeasured') {
+    const h = add(report, 'h2', 'Check the version to verify');
+    if (change) showChange(change);
+    add(
+      report,
+      'p',
+      'Only check versions if you trust every launcher. This runs each available CLI.',
+    );
+    const action = add(report, 'button', 'Get version check command →', 'pill primary');
+    action.type = 'button';
+    action.onclick = () => startRecheck(true);
+    launcherList(report, data);
+    recheck.textContent = 'Recheck files only';
+    h.tabIndex = -1;
+    h.focus({ preventScroll: true });
+    report.scrollIntoView({ block: 'start' });
+    return;
+  }
   const { title, summary, detail, warning } = diagnosis(data);
   const selected = data.launchers.find((row) => row.selected);
   const heading = document.createElement('h2');
@@ -584,7 +613,7 @@ recheck.onclick = () => {
     const current = lastReport;
     clearPrevious();
     show(current, false);
-  } else startRecheck(!!lastReport?.probed);
+  } else startRecheck(recheck.dataset.filesOnly !== 'true');
 };
 
 function startRecheck(withVersions: boolean) {
@@ -633,6 +662,10 @@ function setProbe(enabled: boolean) {
   probeOn.hidden = !enabled;
   probeOff.hidden = enabled;
   rerun.hidden = previous.hidden;
+  rerun.textContent =
+    goal && !enabled
+      ? 'Files only. To verify the change, turn on Check versions if you trust every launcher.'
+      : 'Run the command again and paste the new JSON to compare with your previous report.';
   command.textContent = command.dataset.prefix! + agent + (enabled ? ' --probe' : '');
   copy.textContent = 'Copy';
 }
