@@ -1,6 +1,7 @@
 import type { DoctorLauncher, DoctorReport } from '../../npm/protocol';
 import {
   stableVersion,
+  updateStep,
   confirmationSteps,
   installationName,
   compareStable,
@@ -59,6 +60,7 @@ function row(
 
 type Handlers = {
   finish: () => void;
+  remember: (goal?: Goal) => void;
   details: (back: () => void) => void;
   recheck: (goal?: Goal) => void;
 };
@@ -281,13 +283,7 @@ export function overview(
       minimum ? next : () => actions.recheck(),
     );
     root.append(panel);
-    // The only dynamic argument is a validated stable version from the official
-    // registry. Native plan-only previews and pasted report values never supply it.
-    const command =
-      minimum && stableVersion(minimum) && preview.update && preview.command
-        ? preview.command + ' --npm-target ' + minimum
-        : preview.command;
-    instructions(panel, { ...preview, command }, false);
+    instructions(panel, updateStep(preview, minimum), false);
     panel.append(primary('Recheck setup', next));
   }
 
@@ -305,6 +301,7 @@ export function overview(
       // Restart, report navigation and a new analysis can all race the request.
       if (!check.isConnected) return;
       back = home;
+      actions.remember(order === 1 ? { action: 'update', target, minimum: version } : undefined);
       if (order !== 1) {
         heading(order === 0 ? 'Up to date' : 'Ahead of npm latest', 'ok');
         installation(listing(), target);

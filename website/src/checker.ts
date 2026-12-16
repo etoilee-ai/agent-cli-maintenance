@@ -3,6 +3,8 @@ import {
   advice,
   comparison,
   insidePackage,
+  npmGoal,
+  updateStep,
   type Step,
   outcome,
   pathChoices,
@@ -279,7 +281,8 @@ function show(data: DoctorReport, sample: boolean) {
   );
 
   const state = resultFor(data, plan, result, sample ? undefined : pending?.goal);
-  const [firstStep, ...more] = plan.steps;
+  const goalForReport = () => (sample ? undefined : npmGoal(data, pending));
+  const [firstStep, ...more] = plan.steps.map((step) => updateStep(step, goalForReport()));
   if (!sample) {
     input.value = '';
     // The most recent report drives the diff and probe defaults. Keep the
@@ -338,7 +341,12 @@ function show(data: DoctorReport, sample: boolean) {
       if (change) showChange(change);
       const info = add(report, 'h2', 'Report details');
       launcherList(report, data);
-      options(plan.steps, sample);
+      const minimum = goalForReport();
+      if (minimum) add(report, 'p', 'npm target · ' + minimum);
+      options(
+        plan.steps.map((step) => updateStep(step, minimum)),
+        sample,
+      );
       info.tabIndex = -1;
       info.focus({ preventScroll: true });
       report.scrollIntoView({ block: 'start' });
@@ -349,6 +357,9 @@ function show(data: DoctorReport, sample: boolean) {
     footer.hidden = true;
     overview(report, state, data, plan, sample, {
       finish: returnToForm,
+      remember: (goal) => {
+        pending = goal ? { before: data, goal } : undefined;
+      },
       details,
       recheck: (next) => {
         if (next && state.kind !== 'incomplete') pending = { before: data, goal: next };
@@ -454,7 +465,8 @@ function show(data: DoctorReport, sample: boolean) {
         recheck.hidden = !!selection;
       },
       () => {
-        if (selection) pending = { before: data, goal: selection };
+        if (selection && !(selection.action === 'update' && goalForReport()))
+          pending = { before: data, goal: selection };
         startRecheck(true);
       },
     );

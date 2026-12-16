@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advice, confirmationSteps, npmShimPrefix, outcome } from '../src/advice.ts';
+import {
+  advice,
+  npmGoal,
+  updateStep,
+  confirmationSteps,
+  npmShimPrefix,
+  outcome,
+} from '../src/advice.ts';
 import { parseReport, groupLaunchers } from '../src/report.ts';
 import { resultFor, npmLatest } from '../src/results.ts';
 
@@ -322,6 +329,20 @@ for (const [provider, cmd] of [
       launchers: [target],
       findings: [],
     };
+    const pending = { before, goal };
+    const preview = plan(before).steps.find((step) => step.update);
+    assert.match(updateStep(preview, npmGoal(before, pending)).command, / --npm-target 1[.]2[.]0$/);
+    assert.equal(updateStep(preview, '1.2.0;echo'), preview);
+    const nativePlan = advice(before, 'tool', false).steps.find((step) => step.preview);
+    assert.equal(updateStep(nativePlan, goal.minimum), nativePlan);
+    for (const diff of [
+      { provider: 'other' },
+      { os: 'windows' },
+      { arch: 'x86_64' },
+      { launchers: [{ ...target, method: 'native' }] },
+      { launchers: [{ ...target, path: '/other' }] },
+    ])
+      assert.equal(npmGoal({ ...before, ...diff }, pending), undefined);
     const check = (changes, extra = {}) => {
       const data = {
         ...before,

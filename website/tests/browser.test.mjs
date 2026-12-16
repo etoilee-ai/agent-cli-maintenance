@@ -103,12 +103,24 @@ async function exercise(agent) {
   if (requests) throw Error('Unexpected registry access');
   press('Check for updates');
   await new Promise((resolve) => setTimeout(resolve, 20));
+  const checkFullReport = () => {
+    press('View full report');
+    query('.more-actions > summary').click();
+    const update = [...document.querySelectorAll('.more-actions details summary')].find(
+      (s) => s.textContent === 'Review an update',
+    );
+    update.click();
+    expect('fix ' + agent + ' --npm-target 1.2.0');
+    press('← Back to result');
+  };
+  checkFullReport();
   press('Preview update');
   select(0);
   expect('fix ' + agent + ' --npm-target 1.2.0');
   press('Recheck setup');
   report([{ ...npm, version: '1.1.0' }]);
   expect('Update incomplete');
+  checkFullReport();
   press('Recheck against 1.2.0');
   query('#probe').click();
   report([{ ...npm, version: null }], { probed: false });

@@ -383,6 +383,32 @@ export function advice(
   return result(rows.length > 1 ? 'Normal coexistence' : 'Version check passed', 'good');
 }
 
+// Only a validated registry goal can extend the guided npm preview. A
+// different path, provider or platform must keep its own update instructions.
+export function npmGoal(data: DoctorReport, pending?: { before: DoctorReport; goal: Goal }) {
+  if (!pending) return;
+  const { before, goal } = pending;
+  const row = data.launchers.find((r) => r.selected);
+  if (
+    goal.action === 'update' &&
+    goal.minimum &&
+    stableVersion(goal.minimum) &&
+    before.provider === data.provider &&
+    before.os === data.os &&
+    before.arch === data.arch &&
+    row?.method === 'npm' &&
+    goal.target.method === 'npm' &&
+    row.path === goal.target.path
+  )
+    return goal.minimum;
+}
+
+export function updateStep(step: Step, minimum?: string): Step {
+  return step.update && step.preview && step.command && minimum && stableVersion(minimum)
+    ? { ...step, command: step.command + ' --npm-target ' + minimum }
+    : step;
+}
+
 // Only order measured stable versions. Do not rank metadata, prereleases,
 // or arbitrary strings in pasted reports.
 export function stableVersion(version: string) {
