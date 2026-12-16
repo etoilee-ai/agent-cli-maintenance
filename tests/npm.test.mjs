@@ -258,7 +258,7 @@ test('fix keeps network and probe opt-ins separate and compares only validated n
   assert.ok(local.calls.every(([, options]) => !options.probe));
   const online = fixSession(['v', 'y', 'l', ''], {
     request,
-    launch: { executable: process.execPath, resolved: process.execPath },
+    launch: { method: 'npm', executable: process.execPath, resolved: process.execPath },
   });
   await online.done;
   assert.equal(requests, 1);
@@ -352,7 +352,7 @@ test(
     assert.match(output.join(' '), /Version unchanged.*1\.2\.3/);
     let menuReturns = 0;
     const backAtMenu = question => {
-      assert.match(question, /Choose an action/);
+      assert.match(question, /\[d\] Details/);
       menuReturns++;
       return '';
     };
@@ -423,11 +423,11 @@ test('first install preview refreshes discovery and waits for explicit probe con
   ]) {
     let scans = 0,
       plans = 0;
-    const answers = ['i', consent, ''];
+    const answers = appears ? ['y', ''] : ['i', consent, 'unexpected'];
     await guide('codex', {
       print: () => {},
       ask: async question => {
-        if (question.includes('[y/N]')) assert.match(question, /version probe/);
+        if (!appears) assert.match(question, /version probe/);
         return answers.shift() ?? '';
       },
       invoke: async op => {
@@ -440,6 +440,7 @@ test('first install preview refreshes discovery and waits for explicit probe con
     });
     assert.equal(scans, 2);
     assert.equal(plans, !appears && consent === 'y' ? 1 : 0);
+    if (!appears) assert.deepEqual(answers, ['unexpected']);
   }
 });
 
@@ -455,7 +456,7 @@ test('fix refreshes the default after probing and never reorders pinned siblings
   };
   const old = row('codex.cmd', true);
   const current = row('codex.exe');
-  const answers = ['v', 'y', 'p', 'l', ''];
+  const answers = ['v', 'y', 'd', 'l', 'p'];
   const output = [];
   let scanned = 0,
     inspected = 0;
@@ -496,7 +497,7 @@ test('fix isolates rejected desktop entries and version failures but stops on st
     method: 'native',
   }));
   async function exercise(failure, output, inspected) {
-    const answers = ['v', 'y', 'l', 'p', ''];
+    const answers = ['v', 'y', 'd', 'l', 'p'];
     await guide('codex', {
       print: line => output.push(line),
       ask: async () => answers.shift() ?? '',
@@ -619,7 +620,7 @@ test('doctor human and JSON modes agree in an npx project without probing inject
     const report = JSON.parse(check(args));
     assert.deepEqual(JSON.parse(check([...args, '--interactive'])), report);
     assert.equal(report.launchers.find(r => r.selected).version, '2.1.89');
-    assert.match(check([...args, '--human']), /2\.1\.89.*Selected by Doctor/);
+    assert.match(check([...args, '--human']), /Claude Code · ✓ 2\.1\.89\n  ~\/bin\/claude\n$/);
     assert.match(check(['doctor', 'claude-code', '--human']), /Files only/);
     rmSync(launcher);
     const missing = check([...args, '--human']);
@@ -636,7 +637,9 @@ test('doctor human and JSON modes agree in an npx project without probing inject
   });
 
 test('ordinary Y confirms a probe while cancel and empty cleanup return to the menu', async () => {
-  const session = fixSession(['v', 'Y', 'u', '', 'c', 'p', '']);
+  const session = fixSession(['v', 'Y', 'u', '', 'c', 'p'], {
+    launch: { method: 'npm' }, plan: { method: 'npm' },
+  });
   await session.done;
   assert.ok(session.calls.some(([op]) => op === 'inspect'));
   assert.ok(!session.calls.some(([op]) => op === 'update'));
@@ -682,14 +685,14 @@ test('only a measured outdated npm copy gets an update recommendation, and faile
   );
   for (const method of ['native', 'npm']) {
     queries = 0;
-    const run = fixSession(['v', 'y', 'l', 'l', ''], {
+    const run = fixSession(method === 'npm' ? ['v', 'y', 'l', 'l', ''] : ['l', 'v', 'y'], {
       launch: { method, executable, resolved: executable },
       request,
     });
     await run.done;
     const output = run.output.join('\n');
-    assert.equal(output.includes('Recommended\n[u] Preview npm update'), method === 'npm');
-    assert.doesNotMatch(output.split('No version assumed.').at(-1), /Preview npm update/);
+    assert.equal(output.includes('↑ npm update available'), method === 'npm');
+    assert.doesNotMatch(output.split('No version assumed.').at(-1), /↑ npm update available/);
     assert.doesNotMatch(output, /No repair required/);
     assert.ok(!run.calls.some(([op]) => op === 'update' || op === 'plan'));
   }
@@ -722,35 +725,124 @@ for (const [agent, pkg] of [['codex', '@openai/codex'], ['claude-code', '@anthro
     }
   });
 
-  test(agent + ' finishes at or above the npm goal and keeps manual options available', async () => {
-    const executable = join(process.env.PATH.split(process.platform === 'win32' ? ';' : ':').find(isAbsolute),
-      agent === 'codex' ? 'codex' : 'claude');
-    for (const version of ['1.2.0', '1.3.0']) {
-      const run = fixSession(['v', 'y', 'm', 'p', ''], {
-        agent, version, launch: {method: 'npm', executable, resolved: executable}, npmTarget: '1.2.0',
+  const command = agent === 'codex' ? 'codex' : 'claude';
+  const executable = join(process.env.PATH.split(process.platform === 'win32' ? ';' : ':').find(isAbsolute), command);
+  const local = { agent, launch: { executable, resolved: executable } };
+  const npmInstall = { agent, launch: { ...local.launch, method: 'npm' }, plan: { method: 'npm' } };
+
+  test(agent + ' shows the measured path and version without a menu in healthy human reports', () => {
+    const selected = { selected: true, version: '1.1.0', path: executable };
+    const report = { provider: agent === 'codex' ? 'Codex' : 'Claude Code',
+      probed: true, launchers: [selected], findings: [] };
+    const text = summary(report, palette({}));
+    assert.ok(text.includes(executable));
+    assert.match(text, /✓ 1\.1\.0/);
+    assert.equal(text.split('\n').length, 2);
+    const other = { version: '1.1.0', path: '/other' };
+    const multiple = summary({ ...report, launchers: [other, selected] }, palette({}));
+    assert.ok(multiple.includes(executable));
+    assert.match(multiple, /\+ 1 other launcher/);
+    assert.doesNotMatch(multiple, /\/other|Next|PATH/);
+  });
+
+  test(agent + ' binds one visible version check to one consent and exits immediately', async () => {
+    const answers = ['Y', 'p'];
+    const run = fixSession(answers, local);
+    await run.done;
+    assert.deepEqual(answers, ['p']);
+    assert.equal(run.prompts.length, 1);
+    assert.match(run.prompts[0], /Trust.*version.*\[y\/N\]/);
+    const text = run.output.join('\n');
+    assert.ok(text.includes(executable));
+    assert.match(text, /0\.9\.0[\s\S]*✓ Version checked/);
+    assert.doesNotMatch(text, /1 Check|Recommended|Review PATH|Finish/);
+    assert.equal(run.calls.filter(([op]) => op === 'inspect').length, 1);
+    assert.equal(run.calls.filter(([op]) => op === 'discover').length, 2);
+    assert.ok(!run.calls.some(([op]) => op === 'plan' || op === 'update'));
+    for (const answers of [[''], ['n'], ['d', 'y', ''], ['m', '', '']]) {
+      const declined = fixSession(answers, local);
+      await declined.done;
+      assert.ok(!declined.calls.some(([op]) => op === 'inspect'));
+    }
+  });
+
+  test(agent + ' leaves additional launchers behind details and never blindly probes them', async () => {
+    const other = join(dirname(executable), 'other');
+    for (const expand of [false, true]) {
+      const output = [], prompts = [];
+      const answers = expand ? ['d', 'v', 'n', ''] : [''];
+      await guide(agent, {
+        print: line => output.push(line),
+        ask: async question => { prompts.push(question); return answers.shift() ?? ''; },
+        invoke: async (op, provider, options) => {
+          assert.equal(provider, agent);
+          assert.ok(['discover', 'resolve'].includes(op));
+          const launch = file => ({ executable: file, resolved: file, method: 'native' });
+          const value = op === 'discover'
+            ? { candidates: [other, executable].map(file => ({ launch: launch(file), probe: { status: 'not_requested' } })) }
+            : { ...launch(options.rememberedLauncher ?? executable), probe_key: options.rememberedLauncher };
+          return { kind: 'response', ok: true, value };
+        },
       });
+      assert.match(prompts[0], /\[Enter\] Finish.*\[d\] Details/);
+      const text = output.join('\n');
+      assert.ok(text.includes(executable));
+      assert.match(text, /1 other launcher/);
+      assert.equal(text.includes(other), expand);
+      if (expand) assert.ok(prompts.some(line => line.includes('Run these launchers')));
+    }
+  });
+
+  test(agent + ' shows PATH once and exits even if p is repeated', async () => {
+    for (const prefix of [[], ['d'], ['m']]) {
+      const answers = [...prefix, 'p', 'p'];
+      const run = fixSession(answers, local);
       await run.done;
+      const check = process.platform === 'win32' ? 'Get-Command ' + command + ' -All' : 'type -a ' + command;
       const text = run.output.join('\n');
-      assert.match(text, /Update goal reached[\s\S]*Target +1\.2\.0[\s\S]*\[Enter\] Finish/);
-      assert.doesNotMatch(text, /Preview npm update/);
-      assert.match(text, /Review cleanup[\s\S]*Check the shell/);
+      assert.equal(text.split(check).length - 1, 1);
+      assert.ok(text.includes('Compare the first result with ' + executable));
+      assert.deepEqual(answers, ['p']);
+      assert.ok(!run.calls.some(([op]) => op === 'inspect' || op === 'update'));
+    }
+  });
+
+  test(agent + ' finishes at or above the npm goal without another question', async () => {
+    for (const version of ['1.2.0', '1.3.0']) {
+      const run = fixSession(['y'], { ...npmInstall, version, npmTarget: '1.2.0' });
+      await run.done;
+      assert.match(run.output.join('\n'), /Update goal reached.*Target 1\.2\.0/);
+      assert.equal(run.prompts.length, 1);
       assert.ok(!run.calls.some(([op]) => op === 'plan' || op === 'update'));
     }
   });
 
-  test(agent + ' walks through the local check, review and fresh shell verification', async () => {
-    const command = agent === 'codex' ? 'codex' : 'claude';
-    const executable = join(process.env.PATH.split(process.platform === 'win32' ? ';' : ':').find(isAbsolute), command);
-    const run = fixSession(['V', 'Y', 'L', 'U', 'UPDATE', 'p'], {
-      agent, launch: {method: 'npm', executable, resolved: executable},
-      plan: {method: 'npm'}, request: async () => Response.json({name: pkg, version: '1.0.0'}),
-    });
-    await run.done;
-    assert.match(run.output.join('\n'), /1 Check[\s\S]*2 Review[\s\S]*3 Verify[\s\S]*Verified update/);
-    assert.match(run.output.join('\n'), new RegExp(command + ' --version'));
-    assert.match(run.prompts.at(-1), /I see 1\.0\.0.*Different result/);
-    assert.equal(run.calls.filter(([op]) => op === 'update').length, 1);
-    assert.equal(run.calls.at(-1)[0], 'resolve');
+  test(agent + ' separates the npm lookup, update preview and binding confirmation', async () => {
+    for (const [answers, online, preview, updated] of [
+      [['y', 'n'], false, false, false],
+      [['y', 'y', ''], true, false, false],
+      [['y', 'y', 'y', 'y'], true, true, false],
+      [['y', 'y', 'y', 'UPDATE'], true, true, true],
+    ]) {
+      let queries = 0;
+      const run = fixSession([...answers], {
+        ...npmInstall, request: async () => {
+          queries++;
+          return Response.json({ name: pkg, version: '1.0.0' });
+        },
+      });
+      await run.done;
+      assert.equal(queries, Number(online));
+      assert.equal(run.calls.filter(([op]) => op === 'plan').length, Number(preview));
+      assert.equal(run.calls.filter(([op]) => op === 'update').length, Number(updated));
+      assert.match(run.prompts[1], /online/);
+      if (online) assert.match(run.prompts[2], /Review update/);
+      if (preview) assert.match(run.prompts[3], /Type UPDATE/);
+      if (updated) {
+        assert.equal(run.prompts.length, 4);
+        assert.match(run.output.join('\n'), /Verified update.*0\.9\.0 → 1\.0\.0\nOpen a new terminal/);
+      }
+    }
   });
 
   test(agent + ' reports the advertised npm goal and requires a fresh preview and UPDATE for a retry', async () => {

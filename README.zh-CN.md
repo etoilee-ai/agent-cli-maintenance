@@ -14,8 +14,8 @@
 在 macOS 或 Windows x64 上，使用 Node.js 20+ 在出问题的终端任选一条命令。`npx` 会下载工具。**`--probe` 会运行可用的启动器来读取版本。** 如果不确定是否信任它们，去掉 `--probe` 先检查文件。
 
 ```sh
-npx @etoilee-ai/agent-cli-maintenance@0.6.6 doctor claude-code --probe --human
-npx @etoilee-ai/agent-cli-maintenance@0.6.6 doctor codex --probe --human
+npx @etoilee-ai/agent-cli-maintenance@0.6.7 doctor claude-code --probe --human
+npx @etoilee-ai/agent-cli-maintenance@0.6.7 doctor codex --probe --human
 ```
 
 <details>
@@ -30,11 +30,11 @@ npx @etoilee-ai/agent-cli-maintenance@0.6.6 doctor codex --probe --human
 要更改安装，请先核对路径。用 macOS 的 `type -a claude` 或 PowerShell 的 `Get-Command claude -All` 查看实际顺序。检查 Codex 时把 `claude` 换成 `codex`。再任选一条命令[预览修复](docs/node.md#interactive-repair-in-the-npm-cli)。
 
 ```sh
-npx @etoilee-ai/agent-cli-maintenance@0.6.6 fix claude-code
-npx @etoilee-ai/agent-cli-maintenance@0.6.6 fix codex
+npx @etoilee-ai/agent-cli-maintenance@0.6.7 fix claude-code
+npx @etoilee-ai/agent-cli-maintenance@0.6.7 fix codex
 ```
 
-交互菜单先列出路径。按 **m** 查看更多操作。输入 `UPDATE` 才会执行更新，输入 `MOVE` 才会备份符合条件的失效链接。回车可取消预览。
+本地检查正常时会自动结束。运行 `fix` 后，确认信任所列路径再按 **y**。按 **d** 查看其他安装和更新预览等操作。查询 npm 版本可自行选择。输入 `UPDATE` 才会执行更新，输入 `MOVE` 才会备份符合条件的失效链接。回车可取消。
 
 </details>
 

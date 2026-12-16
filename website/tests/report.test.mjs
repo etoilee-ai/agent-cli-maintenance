@@ -310,6 +310,10 @@ test('recognizes terminal summaries without accepting non-JSON reports', () => {
   for (const provider of ['Claude Code', 'Codex']) {
     for (const title of ['Agent Doctor', '\x1b[1mAgent Doctor\x1b[0m']) {
       assert.throws(
+        () => parseReport(title + ' / ' + provider + ' · ✓ 1.0.0\n  ~/bin/tool', provider),
+        (error) => error instanceof TerminalSummary && error.provider === provider && !error.filesOnly,
+      );
+      assert.throws(
         () => parseReport(title + '  /  ' + provider + ' · 1 launcher', provider),
         /terminal summary/,
       );

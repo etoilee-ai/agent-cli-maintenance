@@ -14,8 +14,8 @@ Find the copy of **Claude Code** or **Codex CLI** your terminal or app launches 
 On macOS or Windows x64 with Node.js 20+, run either command in the affected terminal. `npx` downloads the tool. **`--probe` runs available launchers to read their versions.** Omit it to check files first if you are unsure which launchers to trust.
 
 ```sh
-npx @etoilee-ai/agent-cli-maintenance@0.6.6 doctor claude-code --probe --human
-npx @etoilee-ai/agent-cli-maintenance@0.6.6 doctor codex --probe --human
+npx @etoilee-ai/agent-cli-maintenance@0.6.7 doctor claude-code --probe --human
+npx @etoilee-ai/agent-cli-maintenance@0.6.7 doctor codex --probe --human
 ```
 
 <details>
@@ -30,11 +30,11 @@ If the shell finds a different copy or no command, choose that result to review 
 Before changing anything, compare the selection with `type -a claude` on macOS or `Get-Command claude -All` in PowerShell. Substitute `codex` for `claude` as needed. Then [preview a repair](docs/node.md#interactive-repair-in-the-npm-cli) with either command.
 
 ```sh
-npx @etoilee-ai/agent-cli-maintenance@0.6.6 fix claude-code
-npx @etoilee-ai/agent-cli-maintenance@0.6.6 fix codex
+npx @etoilee-ai/agent-cli-maintenance@0.6.7 fix claude-code
+npx @etoilee-ai/agent-cli-maintenance@0.6.7 fix codex
 ```
 
-The interactive menu starts with a file inventory. Use **m** for more options. Type `UPDATE` to authorize an update or `MOVE` to back up an eligible broken link. Press Enter to cancel a preview.
+A healthy local check ends automatically. In `fix`, answer **y** only for a path you trust. Press **d** for other installations and actions, including update previews. Checking npm online is optional. Type `UPDATE` to authorize an update or `MOVE` to back up an eligible broken link. Press Enter to decline.
 
 </details>
 
