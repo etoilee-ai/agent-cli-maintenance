@@ -51,6 +51,9 @@ const faq=[
           <code id="command" data-prefix={prefix} data-interactive={String(interactive)}>{command}</code>
           <button class="pill" type="button" id="copy" aria-describedby="trust" aria-live="polite">{t('Copy', '复制')}</button>
         </div>
+        {!local && <p class="copy-hint install-hint">
+          {t('If npx asks “Ok to proceed?” the first time, check the package name, then press ', '首次运行时，如果 npx 提示“Ok to proceed?”，核对包名后按 ')}<kbd>y</kbd>{t(' and Enter.', ' 再按回车键。')}
+        </p>}
         <div class="paste-label">
           <div class="step"><i>2</i>{t('Analyze your report', '分析报告')}</div>
           <span id="privacy">{t('Local to this tab. Nothing is uploaded.', '仅在当前标签页分析，不会上传。')}</span>

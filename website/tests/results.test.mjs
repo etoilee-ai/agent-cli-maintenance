@@ -143,6 +143,16 @@ for (const [provider, cmd, agent, owner, pkg] of [
           ['Get-Command ' + cmd + ' -All', 'npm prefix -g'],
         );
         assert.match(plan(data).steps[0].text, /shim/);
+        assert.equal(plan(data).checkedNpmVersion, nested.version);
+        for (const uncertain of [
+          report([{ ...nested, version: null }], { os: 'windows', probed: false }),
+          report([{ ...nested, method: null }], { os: 'windows' }),
+          report([nested, { ...native, selected: false }], { os: 'windows' }),
+          report([nested], { os: 'windows', findings: [finding('probe_failed', 'error', 0)] }),
+          report([nested], { os: 'windows', findings: [finding('requires_pin', 'info', 0)] }),
+          report([nested], { os: 'windows', findings: [finding('different_versions', 'warning')] }),
+        ])
+          assert.equal(plan(uncertain).checkedNpmVersion, undefined);
         assert.equal(
           plan(data).steps.some((s) => s.offPath),
           false,

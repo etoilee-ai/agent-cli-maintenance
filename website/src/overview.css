@@ -459,6 +459,9 @@
   color: var(--soft);
   margin: 0 0 12px;
 }
+.copy-hint.install-hint {
+  margin: -10px 0 20px;
+}
 #command {
   text-wrap: balance;
 }

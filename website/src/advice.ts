@@ -20,6 +20,7 @@ export type Step = {
 };
 export type Advice = {
   status: string;
+  checkedNpmVersion?: string;
   tone: 'good' | 'review' | 'bad' | 'neutral';
   steps: Step[];
 };
@@ -355,6 +356,20 @@ export function advice(
         command: 'npm prefix -g',
       },
     );
+    // A measured package version does not prove which shim the shell runs.
+    if (
+      data.probed &&
+      manager === 'npm' &&
+      rows.length === 1 &&
+      !selected.aliases?.length &&
+      measured(selected) &&
+      npmShimPrefix(data, selected) &&
+      data.findings.length === 0
+    )
+      return {
+        ...result(t('Version check passed', '版本检查成功'), 'neutral'),
+        checkedNpmVersion: selected.version!,
+      };
     return result(t('Check the npm shim', '检查 npm 转发脚本'), 'review');
   }
   if (!app && selected.on_path === false) {
@@ -456,16 +471,10 @@ export function advice(
             title: t('Review an update', '查看更新方案'),
             update: true,
             preview: true,
-            text:
-              t(
-                'Once the shell path matches, choose [u] to preview the update. Check the selected path and ',
-                'Shell 路径一致后，选择 [u] 预览更新。确认前请核对所选路径和',
-              ) +
-              origin +
-              t(
-                ' before confirming. The tool rechecks the target and verifies the result.',
-                '。工具会重新检查目标并验证结果。',
-              ),
+            text: t(
+              `Only run launchers you trust. Follow the prompts to preview the update. If needed, press d for Details and choose Preview update. Check the path and ${origin}, then type UPDATE to proceed or press Enter to cancel.`,
+              `只运行可信的启动器。按终端提示预览更新，若未看到预览选项，按 d 打开 Details，选择 Preview update。核对路径及安装来源（${origin}）后，输入 UPDATE 执行更新，或直接按回车键取消。`,
+            ),
             command: tool + ' fix ' + agent,
           }
         : {

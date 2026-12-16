@@ -204,15 +204,6 @@ export function guide(
       title(t('Update ', '更新 ') + name);
       add(area, 'code', current.path, 'entry-path');
       instructions(area, update, sample);
-      if (!sample)
-        add(
-          area,
-          'p',
-          t(
-            'Only type UPDATE after confirming the target in the terminal.',
-            '请先在终端确认更新目标，再输入 UPDATE。',
-          ),
-        );
     }
     button(t('Back to choices', '返回选择'), 'pill', choose);
     if (!sample) {
