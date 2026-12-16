@@ -138,8 +138,16 @@ export function tooLarge(input: string) {
 
 export class TerminalSummary extends Error {
   readonly filesOnly: boolean;
+  readonly provider?: string;
   constructor(text: string) {
     super('You pasted a terminal summary');
+    const names = new Set(
+      Array.from(
+        text.matchAll(/^Agent Doctor[ \t]*\/[ \t]*(Codex|Claude Code)[ \t]*·/gm),
+        (m) => m[1],
+      ),
+    );
+    if (names.size === 1) this.provider = [...names][0];
     // Older summaries omit the mode when no launchers were found.
     this.filesOnly =
       /^Files only\.|^! Desktop publisher unverified|^Agent Doctor[^\n]*·\s*0 launchers?\b/m.test(

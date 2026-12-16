@@ -33,7 +33,7 @@ if (op === 'fix') {
       console.log(
         JSON.stringify({
           ...JSON.parse(result.stdout),
-          fix: 'fix <codex|claude-code> (interactive terminal only)',
+          fix: 'fix <codex|claude-code> [--npm-target X.Y.Z] (interactive terminal only)',
           human: 'doctor [codex|claude-code] [--probe] --human',
         }),
       );

@@ -50,7 +50,7 @@ const copyLink = document.querySelector<HTMLButtonElement>('#copy-link')!;
 const reset = document.querySelector<HTMLButtonElement>('#reset')!;
 const recheck = document.querySelector<HTMLButtonElement>('#recheck')!;
 let lastReport: DoctorReport | undefined;
-let goal: Goal | undefined;
+let pending: { before: DoctorReport; goal: Goal } | undefined;
 const command = document.querySelector<HTMLElement>('#command')!;
 const probe = document.querySelector<HTMLInputElement>('#probe')!;
 const probeOn = document.querySelector<HTMLElement>('#probe-on')!;
@@ -269,7 +269,8 @@ function show(data: DoctorReport, sample: boolean) {
   form.hidden = true;
   results.hidden = false;
   const change = !sample && lastReport ? comparison(lastReport, data) : null;
-  const result = !sample && lastReport ? outcome(lastReport, data, goal) : null;
+  const before = pending?.before ?? lastReport;
+  const result = !sample && before ? outcome(before, data, pending?.goal) : null;
   const plan = advice(
     data,
     checker.dataset.tool!,
@@ -277,16 +278,15 @@ function show(data: DoctorReport, sample: boolean) {
     change?.unchanged,
   );
 
-  const state = resultFor(data, plan, result);
+  const state = resultFor(data, plan, result, sample ? undefined : pending?.goal);
   const [firstStep, ...more] = plan.steps;
   if (!sample) {
     input.value = '';
-    // Retain the original target across optional files-only checks. The
-    // measured report must still be compared to the pre-repair installation.
-    if (result !== 'unmeasured') {
-      clearPrevious();
-      lastReport = data;
-    }
+    // The most recent report drives the diff and probe defaults. Keep the
+    // original target separately until the user finishes or chooses a new one.
+    lastReport = data;
+    previous.hidden = clear.hidden = true;
+    archive.replaceChildren();
     setError('');
   }
   reset.dataset.sample = String(sample);
@@ -351,7 +351,7 @@ function show(data: DoctorReport, sample: boolean) {
       finish: returnToForm,
       details,
       recheck: (next) => {
-        goal = next;
+        if (next && state.kind !== 'incomplete') pending = { before: data, goal: next };
         startRecheck(data.probed);
       },
     });
@@ -384,7 +384,15 @@ function show(data: DoctorReport, sample: boolean) {
   const panel = document.createElement('section');
   panel.className = 'next';
   if (change) showChange(change);
-  if (result === 'missed' || result === 'mismatch')
+  if (pending && (result === 'missed' || result === 'mismatch')) {
+    add(
+      report,
+      'code',
+      'Target · ' +
+        pending.goal.target.path +
+        (pending.goal.minimum ? ' ≥ ' + pending.goal.minimum : ''),
+      'entry-path',
+    );
     add(
       report,
       'p',
@@ -393,6 +401,7 @@ function show(data: DoctorReport, sample: boolean) {
         : 'Different agent or platform. This report can’t verify the previous choice.',
       'bad',
     );
+  }
   const offPath = firstStep.offPath;
   if (
     result !== 'missed' &&
@@ -416,6 +425,7 @@ function show(data: DoctorReport, sample: boolean) {
     add(callout, 'strong', summary);
     add(callout, 'p', detail);
   }
+  const choices = pathChoices(data);
   if ((result === 'missed' || result === 'mismatch') && plan.tone === 'good') {
     add(panel, 'h3', 'Review the selected launcher');
     add(
@@ -423,15 +433,15 @@ function show(data: DoctorReport, sample: boolean) {
       'p',
       'Compare the path and version to the copy you intended to use. Check aliases and any explicit path overrides.',
     );
-  } else {
+  } else if (!choices || sample) {
     add(panel, 'h3', firstStep.title);
     instructions(panel, firstStep, sample);
   }
   report.append(panel);
   if (sample)
     add(panel, 'small', 'Example only. Check your setup for commands tailored to your report.');
-  const choices = pathChoices(data);
   if (choices) {
+    let selection: Goal | undefined;
     guide(
       panel,
       data,
@@ -440,10 +450,13 @@ function show(data: DoctorReport, sample: boolean) {
       sample,
       (selectedGoal) => {
         if (sample) return;
-        goal = selectedGoal;
-        recheck.hidden = !!goal;
+        selection = selectedGoal;
+        recheck.hidden = !!selection;
       },
-      () => startRecheck(true),
+      () => {
+        if (selection) pending = { before: data, goal: selection };
+        startRecheck(true);
+      },
     );
   }
   if (firstStep.offPath && more.length) {
@@ -524,27 +537,30 @@ function selectAgent(next: Agent) {
 }
 
 function setError(message: string) {
+  delete error.dataset.summary;
   suggestedAgent = undefined;
   analyzeButton.textContent = analyzeLabel;
   error.textContent = message;
   input.setAttribute('aria-invalid', String(!!message));
 }
 
-function summaryHelp(title: string) {
+function summaryHelp(target: Agent) {
   error.replaceChildren();
+  error.dataset.summary = target;
+  const name = providers[target].provider;
+  const title = name + ' summary detected';
   add(error, 'strong', title);
   instructions(
     error,
     {
       title,
-      text:
-        'Run Doctor without --human, then paste the JSON output here.' +
-        (probe.checked
-          ? ' This runs available launchers. Uncheck Check versions above if unsure.'
-          : ' This checks files without running the launchers.'),
-      command: command.textContent!,
+      text: probe.checked
+        ? 'Runs ' + name + ' launchers. Use only if trusted.'
+        : 'Files only. Paste the JSON output here.',
+      command: command.dataset.prefix! + target + (probe.checked ? ' --probe' : ''),
     },
     false,
+    'Copy ' + name + ' JSON command',
   );
 }
 
@@ -564,7 +580,7 @@ function analyze(target: Agent) {
     setError(err instanceof Error ? err.message : 'Check the report format.');
     if (err instanceof TerminalSummary) {
       if (err.filesOnly) setProbe(false);
-      summaryHelp(err.message);
+      summaryHelp(agents.find((key) => providers[key].provider === err.provider) ?? agent);
     } else if (err instanceof ReportMismatch) {
       const next = agents.find((key) => providers[key].provider === err.provider);
       if (next) {
@@ -601,7 +617,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-example]').forEach((button) 
 
 function clearPrevious() {
   lastReport = undefined;
-  goal = undefined;
+  pending = undefined;
   previous.hidden = clear.hidden = true;
   previous.open = false;
   archive.replaceChildren();
@@ -663,16 +679,22 @@ function setProbe(enabled: boolean) {
   probeOff.hidden = enabled;
   rerun.hidden = previous.hidden;
   rerun.textContent =
-    goal && !enabled
+    pending && !enabled
       ? 'Files only. To verify the change, turn on Check versions if you trust every launcher.'
-      : 'Run the command again and paste the new JSON to compare with your previous report.';
+      : pending?.goal.minimum
+        ? 'Recheck ' +
+          pending.goal.target.path +
+          ' against ' +
+          pending.goal.minimum +
+          '. Paste the new JSON below.'
+        : 'Run the command again and paste the new JSON to compare with your previous report.';
   command.textContent = command.dataset.prefix! + agent + (enabled ? ' --probe' : '');
   copy.textContent = 'Copy';
 }
 probe.onchange = () => {
   setProbe(probe.checked);
-  const title = error.querySelector('strong')?.textContent;
-  if (title) summaryHelp(title);
+  const target = agents.find((key) => key === error.dataset.summary);
+  if (target) summaryHelp(target);
   else if (!previous.hidden) setError('');
 };
 window.addEventListener('pageshow', () => setProbe(probe.checked));

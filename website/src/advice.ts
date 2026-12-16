@@ -504,7 +504,7 @@ function independentTarget(data: DoctorReport, row: Launcher) {
   );
 }
 
-function launcherDirectory(data: DoctorReport, row: Launcher) {
+export function launcherDirectory(data: DoctorReport, row: Launcher) {
   if (!independentTarget(data, row)) return;
   const windows = data.os === 'windows';
   if (!windows && row.path.includes('\\')) return;
@@ -521,7 +521,8 @@ function launcherDirectory(data: DoctorReport, row: Launcher) {
           !part ||
           part === '.' ||
           part === '..' ||
-          /\.app$|^node_modules$|[\p{C}\p{Zl}\p{Zp}]/iu.test(part),
+          /\.app$|^node_modules$|[\p{C}\p{Zl}\p{Zp}]/iu.test(part) ||
+          part.includes(windows ? ';' : ':'),
       )
   )
     return;
@@ -532,7 +533,33 @@ function launcherDirectory(data: DoctorReport, row: Launcher) {
   return parts.join(windows ? '\\' : '/');
 }
 
-function reliableSelection(data: DoctorReport) {
+// Only fixed, familiar directories have copyable tests. A pasted path is
+// never shell syntax, even if the report claims the CLI was measured.
+export function pathTest(data: DoctorReport, row: Launcher) {
+  const dir = launcherDirectory(data, row);
+  if (!dir) return;
+  const windows = data.os === 'windows';
+  const lookup = shellLookup(data);
+  const directories = new Map([
+    ['~/.local/bin', '$HOME/.local/bin'],
+    ['~/bin', '$HOME/bin'],
+    ['~/.npm-global/bin', '$HOME/.npm-global/bin'],
+    ['/opt/homebrew/bin', '/opt/homebrew/bin'],
+    ['/usr/local/bin', '/usr/local/bin'],
+  ]);
+  const winDirs = new Map([
+    ['~\\.local\\bin', '$HOME\\.local\\bin'],
+    ['~\\bin', '$HOME\\bin'],
+    ['~\\appdata\\roaming\\npm', '$HOME\\AppData\\Roaming\\npm'],
+  ]);
+  const literal = windows ? winDirs.get(dir.toLowerCase()) : directories.get(dir);
+  const exportLine =
+    literal &&
+    (windows ? '$env:Path = "' + literal + ';$env:Path"' : 'export PATH="' + literal + ':$PATH"');
+  return { dir, windows, exportLine, command: exportLine && exportLine + '\n' + lookup };
+}
+
+export function reliableSelection(data: DoctorReport) {
   return (
     !data.selection_problem &&
     !data.findings.some(

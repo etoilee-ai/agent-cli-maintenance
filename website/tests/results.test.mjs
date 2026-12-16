@@ -299,3 +299,57 @@ test('no registry request can be directed by report content', async () => {
   );
   assert.equal(calls, 0);
 });
+
+for (const [provider, cmd] of [
+  ['Codex', 'codex'],
+  ['Claude Code', 'claude'],
+]) {
+  test(provider + ' keeps incomplete updates separate from other verification failures', () => {
+    const target = {
+      selected: true,
+      method: 'npm',
+      path: '~/bin/' + cmd,
+      on_path: true,
+      version: '1.0.0',
+    };
+    const goal = { action: 'update', target, minimum: '1.2.0' };
+    const before = {
+      provider,
+      os: 'macos',
+      arch: 'aarch64',
+      probed: true,
+      automatic_update: true,
+      launchers: [target],
+      findings: [],
+    };
+    const check = (changes, extra = {}) => {
+      const data = {
+        ...before,
+        launchers: [{ ...target, version: '1.1.0', ...changes }],
+        ...extra,
+      };
+      return resultFor(data, plan(data), outcome(before, data, goal), goal);
+    };
+    for (const version of ['1.0.0', '1.1.0']) {
+      const state = check({ version });
+      assert.equal(state.kind, 'incomplete');
+      assert.equal(state.minimum, '1.2.0');
+      assert.equal(state.previous, '1.0.0');
+    }
+    assert.equal(check({ version: '1.2.0' }).success, 'updated');
+    for (const row of [
+      { path: '/bin/' + cmd },
+      { method: 'native' },
+      { on_path: false },
+      { aliases: ['~/alias'] },
+      { version: '1.1.0-rc' },
+    ])
+      assert.equal(check(row), undefined);
+    for (const extra of [
+      { arch: 'x86_64' },
+      { findings: [finding('probe_failed', 'warning', 0)] },
+      { selection_problem: 'invalid_override' },
+    ])
+      assert.equal(check({}, extra), undefined);
+  });
+}

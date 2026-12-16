@@ -31,23 +31,10 @@
   stroke-linejoin: round;
   flex: none;
 }
-.result-more,
 .demo-flag {
   position: absolute;
   top: 12px;
   color: var(--soft);
-}
-.result-more {
-  right: 12px;
-  width: 44px;
-  height: 44px;
-  letter-spacing: 2px;
-  font-weight: 700;
-  border-radius: 50%;
-}
-.result-more:hover {
-  background: var(--sub);
-  text-decoration: none;
 }
 .demo-flag {
   left: 18px;
@@ -302,4 +289,149 @@
   .version-diff svg {
     transform: rotate(90deg);
   }
+}
+
+.report.compact:not(.followup) {
+  display: flex;
+  flex-direction: column;
+}
+.report-link {
+  order: 1;
+}
+.compact .restart {
+  order: 2;
+  font-size: 14px;
+  margin-top: 0;
+}
+.compact .result-note:has(+ .result-list) {
+  margin: -20px auto 12px;
+}
+.version-diff.goal-diff {
+  border: 0;
+  text-align: center;
+}
+.goal-diff small,
+.goal-diff code {
+  display: block;
+}
+.goal-diff small {
+  font-size: 15px;
+}
+.goal-diff > div:first-child code {
+  color: var(--ink);
+}
+.shell-picker {
+  margin: 14px 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.shell-picker legend,
+.path-test h3 {
+  font-weight: 650;
+  font-size: 20px;
+  padding: 0;
+}
+.shell-picker label,
+.dir-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 9px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  padding: 13px 14px;
+  font-size: 16px;
+  font-weight: 550;
+}
+.shell-picker label {
+  cursor: pointer;
+}
+.shell-picker input {
+  accent-color: var(--ink);
+  margin: 0;
+  width: 17px;
+  height: 17px;
+}
+.shell-picker code,
+.dir-row code {
+  margin-left: auto;
+  font-size: 14px;
+  font-weight: 400;
+}
+.shell-picker label:has(:checked) {
+  background: #fff9e6;
+  border-color: #d9b54c;
+}
+.shell-picker .command {
+  margin: 10px 0 16px;
+}
+.shell-picker .command code {
+  margin-left: 0;
+  font-size: 16px;
+}
+.shell-help:empty {
+  display: none;
+}
+.shell-help,
+.shell-note,
+.path-test,
+.save-path {
+  margin-top: 16px;
+}
+.shell-help p,
+.shell-note {
+  color: var(--soft);
+}
+.path-test .entry-path {
+  white-space: pre-wrap;
+}
+.dir-row {
+  justify-content: space-between;
+  background: var(--sub);
+  margin-block: 15px;
+}
+.instructions .command.copy-next {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  gap: 16px;
+}
+.copy-next code {
+  width: 100%;
+  padding: 14px;
+  background: var(--sub);
+  color: var(--ink);
+  border-radius: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  border: 1px solid var(--line);
+}
+.instructions .command.copy-next .pill {
+  background: var(--pop);
+  color: var(--on);
+  border-color: #eac044;
+  font-weight: 650;
+  font-size: 18px;
+  width: 100%;
+  min-height: 52px;
+  box-shadow: 0 3px #edc13c;
+  white-space: normal;
+}
+.report .save-path summary {
+  display: flex;
+  justify-content: space-between;
+}
+#input-error[data-summary] {
+  font-size: 18px;
+  color: var(--ink);
+}
+#input-error[data-summary] .instructions {
+  color: var(--soft);
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advice, comparison, supportsFix, pathChoices, outcome, confirmationSteps } from '../src/advice.ts';
+import { advice, comparison, pathTest, supportsFix, pathChoices, outcome, confirmationSteps } from '../src/advice.ts';
 
 const local = { selected: true, path: '~/.local/bin/codex', method: 'native', version: '1.0.0' };
 const npm = { ...local, selected: false, path: '~/npm/bin/codex', method: 'npm', version: '1.1.0' };
@@ -273,3 +273,19 @@ test('reordering requires two distinct, trusted, reproducible PATH directories',
   windows.launchers[1].path = 'c:/native/codex.cmd';
   assert.equal(pathChoices(windows), undefined);
 });
+
+for (const [provider, cmd] of [['Codex','codex'], ['Claude Code','claude']]) {
+  test(provider + ' offers temporary PATH tests only from fixed directory templates', () => {
+    function check(path, os = 'macos', extra = {}) {
+      const row = {...local, path, on_path:false, ...extra};
+      return pathTest(report([row], {os,provider}), row)?.command;
+    }
+    assert.equal(check('~/.local/bin/' + cmd), 'export PATH="$HOME/.local/bin:$PATH"\ntype -a ' + cmd);
+    assert.equal(check('~/AppData/Roaming/npm/' + cmd + '.cmd','windows'),
+      '$env:Path = "$HOME\\AppData\\Roaming\\npm;$env:Path"\nGet-Command ' + cmd + ' -All');
+    for(const dir of ['~/$(echo bad)', '~/bad:bin', '~/node_modules/.bin', '/foo.app/bin', '~/custom', '~/bin/..', '~/.local/BIN'])
+      assert.equal(check(dir + '/' + cmd), undefined);
+    assert.equal(check('~/.local/bin/' + cmd,'macos',{aliases:['~/also']}),undefined);
+    assert.equal(check('~/bin/x;bad/' + cmd + '.exe','windows'),undefined);
+  });
+}
