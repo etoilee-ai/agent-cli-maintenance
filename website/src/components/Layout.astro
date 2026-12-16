@@ -1,5 +1,6 @@
 ---
-import { agents, base, pageUrl, repo, review, site, type Agent } from '../site'
+import { agents, base, pageUrl, repo, site, type Agent } from '../site'
+import Tools from './Tools.astro'
 import Star from './Star.astro'
 import '../style.css'
 import { locales, type Locale } from '../locale'
@@ -59,6 +60,11 @@ const schema = {
       <a href={url()} aria-current={!agent && !developerPage?'page':undefined}>{t('Overview', '首页')}</a>
       {agents.map(key=><a href={url(key)} aria-current={key===agent?'page':undefined}>{providers[key].name}</a>)}
       <a href={developers} aria-current={developerPage?'page':undefined}>{t('Developers', '开发者')}</a>
+      <a href="#tools" class="tools-link">
+        <img src={base+'catch.png'} alt="" width="20" height="20"/>
+        <img src={base+'deer.svg'} alt="" width="20" height="20"/>
+        {t('More tools', '更多工具')} <span aria-hidden="true">↓</span>
+      </a>
     </nav>
     <div class="row actions">
       <a class="language" href={pathFor(other)} lang={other} hreflang={other}>{t('简体中文', 'English')}</a>
@@ -69,16 +75,13 @@ const schema = {
     <slot/>
     {!developerPage && <noscript>{t('Enable JavaScript to use the simulator and analyze reports locally. You can still read the commands and guides below.', '启用 JavaScript 即可使用模拟器并在本地分析报告。也可以直接阅读页面上的命令和指南。')}</noscript>}
   </main>
-  <aside class="promo">
-    <img src={base+'deer.svg'} alt="" width="24" height="24"/>
-    <p>{t('Review pull requests from Claude Code, Codex and your team with ', '用 ')}<a href={review+'&utm_content=review'}>HeyDeer ↗</a>{t('. Free for open source.', ' 审查 Claude Code、Codex 和团队提交的代码，开源项目免费使用。')}</p>
-  </aside>
+  <Tools locale={locale}/>
   <footer><a href={repo+'/blob/main/LICENSE'}>{t('Agent Doctor · MIT License', 'Agent Doctor · MIT 许可证')}</a>
     <div class="row">{agents.map(key=><a href={url(key)}>{providers[key].name}</a>)}<a href={repo}>GitHub ↗</a></div>
   </footer>
 </div>
 {!agent && <script is:inline>
-  // Keep the current quick start or simulator when changing languages.
+  // Keep the current section when changing languages.
   const languageLink = document.querySelector('a.language')
   function syncSection() {
     const section = location.hash.slice(1)
