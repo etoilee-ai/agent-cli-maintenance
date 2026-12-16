@@ -16,7 +16,7 @@ export type Result =
   | ({ kind: 'ready' | 'coexist' | 'path' } & Selection)
   | ({ kind: 'choose'; choices: NonNullable<ReturnType<typeof pathChoices>> } & Selection)
   | ({ kind: 'verify'; success: Success } & Selection)
-  | ({ kind: 'incomplete'; minimum: string; previous: string } & Selection)
+  | ({ kind: 'available' | 'incomplete'; minimum: string; previous: string } & Selection)
   | { kind: 'broken'; broken: DoctorLauncher; selected?: DoctorLauncher };
 
 // Use the full diagnosis for ambiguous reports. A compact success must never
@@ -45,7 +45,12 @@ export function resultFor(
     data.findings.every((f) => f.severity === 'info') &&
     compareStable(selected.version, goal.minimum) === 1
   )
-    return { kind: 'incomplete', selected, minimum: goal.minimum, previous: goal.target.version };
+    return {
+      kind: goal.previewOnly ? 'available' : 'incomplete',
+      selected,
+      minimum: goal.minimum,
+      previous: goal.target.version,
+    };
   if (
     result === 'missed' ||
     result === 'unmeasured' ||

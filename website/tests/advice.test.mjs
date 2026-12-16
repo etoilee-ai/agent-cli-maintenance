@@ -103,7 +103,7 @@ test('recheck reports path, count and actual version changes only in matching co
   assert.match(comparison(first, report([{ ...npm, selected: true }])).detail, /path changed/);
   assert.equal(comparison(first, report([])).headline, 'No default now');
   assert.ok(comparison(first, first).unchanged);
-  assert.match(comparison(first, first).note, /updated this path/);
+  assert.equal(comparison(first, first).note, '');
   const lower = comparison(first, report([{ ...local, path: '/another', version: '0.99.0' }]));
   assert.match(lower.headline, /lower/);
   assert.match(lower.detail, /path changed/);

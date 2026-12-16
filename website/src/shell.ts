@@ -93,6 +93,7 @@ export function shellChoice(
   target: DoctorLauncher,
   matched: (active: boolean) => void,
   recheck: () => void,
+  keep?: () => void,
 ) {
   const [lookup] = confirmationSteps(data, target, false);
   const prefix = npmShimPrefix(data, target);
@@ -105,6 +106,8 @@ export function shellChoice(
     label: string,
     path?: string,
     kind: 'match' | 'other' | 'missing' | 'alias' = 'other',
+    alternative?: DoctorLauncher,
+    newer?: boolean,
   ) {
     const line = add(field, 'label', '');
     const radio = add(line, 'input', '');
@@ -116,6 +119,49 @@ export function shellChoice(
       help.replaceChildren();
       matched(kind === 'match');
       if (kind === 'match') return;
+      // Only the chooser can accept a different copy. Never treat it as a
+      // match in an update preview or a post-update verification.
+      if (keep && alternative) {
+        const heading = add(
+          help,
+          'h3',
+          newer ? 'Your shell uses the newer version' : 'Your shell uses another copy',
+        );
+        const list = add(help, 'div', '', 'result-list');
+        for (const [source, row] of [
+          ['Terminal', alternative],
+          ['Doctor', target],
+        ] as const) {
+          const item = add(list, 'div', '', 'result-item shell-version');
+          const detail = add(item, 'div', '');
+          add(detail, 'strong', source + ' · ' + installationName(data, row));
+          add(detail, 'code', row.path);
+          add(
+            item,
+            'code',
+            row.version!,
+            'result-version' + (newer && row === alternative ? ' good' : ''),
+          );
+        }
+        action(
+          help,
+          'Keep ' + installationName(data, alternative) + ' ' + alternative.version,
+          keep,
+        );
+        action(
+          help,
+          'Review ' + installationName(data, target) + ' ' + target.version + ' instead',
+          () => {
+            help.replaceChildren();
+            testPath(help, data, target, recheck);
+          },
+          true,
+        );
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+        help.scrollIntoView({ block: 'nearest' });
+        return;
+      }
       if (kind === 'alias') {
         add(
           help,
@@ -138,8 +184,8 @@ export function shellChoice(
     prefix || target.path,
     'match',
   );
-  for (const { row } of pathChoices(data)?.alternatives ?? [])
-    option(installationName(data, row), row.path);
+  for (const { row, newer } of pathChoices(data)?.alternatives ?? [])
+    option(installationName(data, row), row.path, 'other', row, newer);
   option('Other path or alias', undefined, 'alias');
   option('Command not found', undefined, 'missing');
 }

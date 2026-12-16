@@ -15,7 +15,7 @@ npx @etoilee-ai/agent-cli-maintenance@0.6.5 doctor claude-code --probe --human
 npx @etoilee-ai/agent-cli-maintenance@0.6.5 doctor codex --probe --human
 ```
 
-Omit `--human` for JSON to paste into a checker. The report stays in that tab. Omit the provider to check both CLIs.
+Omit `--human` for JSON. Choose **Paste & analyze** in the checker or paste manually. The report stays in that tab. Omit the provider to check both CLIs. In versions after 0.6.5, replace `--human` with `--interactive` for one CLI and press **c** then Enter to copy the report.
 
 Follow the next step on the result card or open **View full report** for details. For stable npm installations, **Check for updates** queries npm for the official package name only. Other installations use their own update channel.
 
@@ -28,7 +28,7 @@ npx @etoilee-ai/agent-cli-maintenance@0.6.5 fix claude-code
 npx @etoilee-ai/agent-cli-maintenance@0.6.5 fix codex
 ```
 
-The interactive menu starts with a file inventory. Type `UPDATE` to authorize an update or `MOVE` to back up an eligible broken link. Press Enter to cancel a preview.
+The interactive menu starts with a file inventory. Use **m** for more options in versions after 0.6.5. Type `UPDATE` to authorize an update or `MOVE` to back up an eligible broken link. Press Enter to cancel a preview.
 
 ## For developers
 

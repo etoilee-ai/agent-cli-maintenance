@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- For both Codex and Claude Code, keep the copy your terminal already uses. Check the detected installer when a manual update is needed.
+- Rechecking PATH keeps an available npm update separate from an attempted update. Unchanged healthy reports stay compact.
+- Use npm `doctor <agent> --interactive` to copy or view the report. Choose **Paste & analyze** in the checker or paste manually. A terminal summary leads to the right JSON command.
+- Follow **Check → Review → Verify** in `fix`. Use **m** for more options. A measured npm version at or above the goal can finish without another update. Check the result in a fresh terminal and choose **p** if it differs.
+
 ## 0.6.5
 
 - Codex and Claude Code now keep your original update goal through repeated checks. See the installed and target versions together when an npm update falls short.

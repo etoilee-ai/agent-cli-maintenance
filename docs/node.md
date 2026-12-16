@@ -4,11 +4,15 @@ Install with `npm install @etoilee-ai/agent-cli-maintenance`. The package has no
 
 ## Terminal reports
 
+For a single provider, use `doctor codex --interactive` or `doctor claude-code --interactive` in the npm wrapper. Add `--probe` only for trusted launchers. Press **c** and Enter to put the full JSON (including local paths) on your system clipboard, **v** to print it or Enter to exit. In the checker, choose **Paste & analyze** or **Paste manually**. If copying fails, the terminal prints the JSON. With redirected input or output this mode emits JSON without accessing the clipboard. The native CLI and default JSON mode are unchanged.
+
 Use `agent-cli-maintenance doctor [codex|claude-code] [--probe] --human` in the npm CLI for a local summary. Omit the provider for both. Use `--probe` only if you trust the launchers. For web checkers or automation, omit `--human` to keep protocol 2 JSON and the full native options. The npm CLI shows readable help on a terminal, with `--help --json` for machine-readable help. Redirected help defaults to JSON. Set `NO_COLOR` to disable color. Redirected output and dumb terminals also omit color.
 
 For npm CLI `doctor` and `fix` sessions launched by npx, the wrapper removes the recognized temporary npm PATH prefix before discovery, probes and maintenance. It keeps any project bins already on the original PATH and explicit CLI overrides. If the prefix is unfamiliar, it keeps PATH intact. Shell functions, aliases, project launchers and editors can still change what runs. Compare the selected path with your shell before making changes. Native executables, the programmatic client and other commands continue to use their supplied environment.
 
 ## Interactive repair in the npm CLI
+
+Follow **Check → Review → Verify**. Use **m** to see all actions, or enter a shortcut directly. If the selected npm version already meets the goal, no update is needed. After updating, compare the first shell path and version in a fresh terminal. Press **p** if either differs to review the current selection.
 
 In 0.6.3, a successful version check can still show a PATH warning. Use **p** to check what your shell runs. For a single eligible npm installation, a trusted version check and an optional online comparison can suggest **u** when npm has a newer stable version. Neither check requests an update. The link backup preview lists the selected launcher, dangling link, missing target and recovery instructions before prompting for **MOVE**.
 

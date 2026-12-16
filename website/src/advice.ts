@@ -24,6 +24,44 @@ function shellLookup(data: DoctorReport) {
   return data.os === 'windows' ? 'Get-Command ' + name + ' -All' : 'type -a ' + name;
 }
 
+// Use fixed names only. Neither a path nor a manager from pasted text becomes shell input.
+export function installerCheck(data: DoctorReport, row: Launcher): Step {
+  const manager =
+    row.method === 'homebrew'
+      ? 'brew'
+      : row.method === 'winget'
+        ? 'winget'
+        : row.method === 'npm'
+          ? 'npm'
+          : undefined;
+  if (data.manual_reason === 'missing_manager' && manager) {
+    return {
+      title: manager + ' not found',
+      text: 'Check ' + manager + ' in the same terminal. Restore access to it before updating.',
+      command: data.os === 'windows' ? 'Get-Command ' + manager + ' -All' : 'type -a ' + manager,
+    };
+  }
+  if (data.manual_reason === 'requires_elevation')
+    return {
+      title: 'Administrator required',
+      text: 'Ask an administrator to update this system installation with its original installer.',
+    };
+  if (data.manual_reason === 'custom_path')
+    return {
+      title: 'Check the custom path',
+      text:
+        'Compare the first result with AGENT_CLI_' +
+        (data.provider === 'Codex' ? 'CODEX' : 'CLAUDE') +
+        '_PATH before updating.',
+      command: shellLookup(data),
+    };
+  return {
+    title: 'Confirm the installer',
+    text: 'Check the first path. Update that copy with its original installer.',
+    command: shellLookup(data),
+  };
+}
+
 // Windows npm can expose a shim on PATH while Doctor selects its nested
 // package executable. The executable's own directory is not the shim's.
 export function insidePackage(row: Launcher) {
@@ -306,10 +344,7 @@ export function advice(
     });
   }
   if (!app && (!manager || !data.automatic_update)) {
-    steps.push({
-      title: 'Confirm the installer',
-      text: 'Review the selected path and its original installer. Follow that installer’s instructions for manual updates.',
-    });
+    steps.push(installerCheck(data, selected));
   }
   if (
     !app &&
@@ -476,9 +511,7 @@ export function comparison(before: DoctorReport, after: DoctorReport) {
         ' → ' +
         remaining +
         ').'
-      : unchanged
-        ? 'Expected a newer version? Check that you updated this path.'
-        : '';
+      : '';
   return {
     headline,
     note,
@@ -495,6 +528,8 @@ export type Goal = {
   action: 'switch' | 'update' | 'path' | 'repair';
   target: Launcher;
   minimum?: string;
+  // An npm lookup remembers a comparison floor without claiming an update was attempted.
+  previewOnly?: boolean;
 };
 
 export function installationName(data: DoctorReport, row: Launcher) {

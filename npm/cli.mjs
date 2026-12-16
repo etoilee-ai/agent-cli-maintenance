@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { constants } from 'node:os';
 import { executablePath } from './index.mjs';
-import { display, doctorPath, help, palette, summary } from './terminal.mjs';
+import { display, doctorPath, help, offerReport, palette, summary } from './terminal.mjs';
 
 const [op, ...args] = process.argv.slice(2);
 const ui = palette();
@@ -18,8 +18,8 @@ if (op === 'fix') {
   await interactiveFix(args);
 } else if (op === 'doctor' && args.length === 1 && ['--help', '-h'].includes(args[0])) {
   console.log(help(ui));
-} else if (op === 'doctor' && args.includes('--human')) {
-  await humanDoctor();
+} else if (op === 'doctor' && (args.includes('--human') || args.includes('--interactive'))) {
+  await doctor();
 } else if (
   ['--help', '-h'].includes(op) &&
   (!args.length || (args.length === 1 && ['--human', '--json'].includes(args[0])))
@@ -35,6 +35,7 @@ if (op === 'fix') {
           ...JSON.parse(result.stdout),
           fix: 'fix <codex|claude-code> [--npm-target X.Y.Z] (interactive terminal only)',
           human: 'doctor [codex|claude-code] [--probe] --human',
+          interactive: 'doctor <codex|claude-code> [--probe] --interactive',
         }),
       );
     } catch (error) {
@@ -46,16 +47,19 @@ if (op === 'fix') {
   forward();
 }
 
-async function humanDoctor() {
+async function doctor() {
   const { run } = await import('./client.mjs');
   const agents = args.filter(a => !a.startsWith('--'));
   const probe = args.includes('--probe');
+  const interactive = args.includes('--interactive');
   if (
-    agents.length > 1 ||
+    (interactive ? agents.length !== 1 : agents.length > 1) ||
     agents.some(a => !['codex', 'claude-code'].includes(a)) ||
     args.length !== agents.length + 1 + Number(probe)
   ) {
-    console.error('Usage: agent-cli-maintenance doctor [codex|claude-code] [--probe] --human');
+    console.error(interactive
+      ? 'Usage: agent-cli-maintenance doctor <codex|claude-code> [--probe] --interactive'
+      : 'Usage: agent-cli-maintenance doctor [codex|claude-code] [--probe] --human');
     process.exitCode = 2;
     return;
   }
@@ -70,6 +74,22 @@ async function humanDoctor() {
       const result = await run('doctor', agent, { probe, signal: controller.signal });
       if (result.kind === 'error') throw new Error(result.error.error + ' — ' + result.error.detail);
       if (!result.ok) throw new Error('Doctor could not complete the check.');
+      if (interactive) {
+        if (!process.stdin.isTTY || !process.stdout.isTTY) return console.log(JSON.stringify(result.value));
+        const { createInterface } = await import('node:readline/promises');
+        const terminal = createInterface({ input: process.stdin, output: process.stdout });
+        terminal.on('SIGINT', cancel);
+        terminal.on('close', cancel);
+        try {
+          await offerReport(result.value, {
+            ui, print: line => console.log(line),
+            ask: question => terminal.question(question, { signal: controller.signal }),
+          });
+        } finally {
+          terminal.close();
+        }
+        return;
+      }
       reports.push(summary(result.value, ui, 'npx ' + name + '@' + version));
     }
     console.log(reports.join('\n\n'));

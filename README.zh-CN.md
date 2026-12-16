@@ -15,7 +15,7 @@ npx @etoilee-ai/agent-cli-maintenance@0.6.5 doctor claude-code --probe --human
 npx @etoilee-ai/agent-cli-maintenance@0.6.5 doctor codex --probe --human
 ```
 
-去掉 `--human` 即可获得网页检查器需要的 JSON，粘贴后只在当前标签页分析。省略 `claude-code` 或 `codex` 可同时检查两者。
+去掉 `--human` 即可获得 JSON。点击网页的 **Paste & analyze** 或手动粘贴，只在当前标签页分析。省略 `claude-code` 或 `codex` 可同时检查两者。0.6.5 之后的版本单独检查一个 CLI 时，可以把 `--human` 换成 `--interactive`，按 **c** 再回车复制报告。
 
 按结果卡上的提示操作，或点 **View full report** 查看详情。对于通过 npm 安装的稳定版，点击 **Check for updates** 后，网页只用官方包名向 npm 查询最新版。其他安装方式沿用各自的更新渠道。
 
@@ -28,7 +28,7 @@ npx @etoilee-ai/agent-cli-maintenance@0.6.5 fix claude-code
 npx @etoilee-ai/agent-cli-maintenance@0.6.5 fix codex
 ```
 
-交互菜单先列出路径。输入 `UPDATE` 才会执行更新，输入 `MOVE` 才会备份符合条件的失效链接。回车可取消预览。
+交互菜单先列出路径。0.6.5 之后的版本可按 **m** 查看更多操作。输入 `UPDATE` 才会执行更新，输入 `MOVE` 才会备份符合条件的失效链接。回车可取消预览。
 
 ## 开发者接入
 
